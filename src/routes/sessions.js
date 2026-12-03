@@ -42,6 +42,16 @@ function usableConsole(id) {
   if (occupied(c.id)) throw bad('console_busy');
   return c;
 }
+// One bill per group: rooms/tables already ended onto this session's bill ("add to another table's bill").
+// Each keeps its own playtime (time_amount) and its own discount; together they are paid with this session.
+function mergedOf(s) {
+  if (!s.invoice_id) return [];
+  return db.prepare(`SELECT m.id, m.minutes, m.time_amount, m.discount_pct, c.name console_name, c.type console_type FROM sessions m
+    JOIN consoles c ON c.id = m.console_id WHERE m.invoice_id = ? AND m.id != ? AND m.status = 'ended' ORDER BY m.id`).all(s.invoice_id, s.id)
+    .map((m) => ({ ...m, discount_amount: money((m.time_amount * (m.discount_pct || 0)) / 100) }));
+}
+const mergedTotals = (list) => ({ gross: money(list.reduce((a, m) => a + m.time_amount, 0)), discount: money(list.reduce((a, m) => a + m.discount_amount, 0)) });
+
 function withPrice(s, now = Date.now()) {
   const p = Pricing.compute(s, settings(), now);
   const inv = s.invoice_id ? db.prepare('SELECT items_amount FROM invoices WHERE id = ?').get(s.invoice_id) : null;
@@ -50,7 +60,10 @@ function withPrice(s, now = Date.now()) {
   s.overtime = p.overtime;
   s.items_amount = inv ? inv.items_amount : 0;
   s.discount_amount = money((p.amount * (s.discount_pct || 0)) / 100);
-  s.total = money(p.amount + s.items_amount);
+  s.merged = mergedOf(s);
+  const mt = mergedTotals(s.merged);
+  s.merged_amount = money(mt.gross - mt.discount); // what the joined rooms add to this bill, after their own discounts
+  s.total = money(p.amount + s.items_amount + s.merged_amount);
   s.priced_at = now;
   return s;
 }
@@ -66,6 +79,9 @@ r.get('/floor', h((req, res) => {
     s.items = db.prepare('SELECT id, name, qty, price FROM invoice_items WHERE invoice_id = ? ORDER BY id').all(s.invoice_id);
     s.items_amount = money(s.items.reduce((a, i) => a + i.qty * i.price, 0));
     s.customer = s.customer_id ? db.prepare('SELECT id, name, phone FROM customers WHERE id = ?').get(s.customer_id) : null;
+    s.merged = mergedOf(s);
+    const mt = mergedTotals(s.merged);
+    s.merged_amount = money(mt.gross - mt.discount);
     byConsole[s.console_id] = s;
   }
   const upcoming = db.prepare("SELECT * FROM reservations WHERE status = 'booked' AND end_at > ? AND start_at < ? ORDER BY start_at")
@@ -82,6 +98,7 @@ r.get('/floor', h((req, res) => {
   res.json({
     now,
     consoles,
+    booking_requests: require('../plan').allows('pro') ? db.prepare("SELECT count(*) n FROM booking_requests WHERE status='pending' AND start_at>=?").get(now).n : 0,
     rooms: [],
     discount_limit: billing.discountLimit(req.user),
     shift: currentShift(),
@@ -89,6 +106,22 @@ r.get('/floor', h((req, res) => {
     packages: db.prepare('SELECT * FROM packages WHERE active = 1 ORDER BY minutes').all(),
   });
 }));
+
+// Phone numbers compared by their digits only: "010 1234 5678", "+20 10 1234 5678" and "01012345678" are the same customer.
+const phoneKey = (p) => { let d = String(p || '').replace(/\D/g, ''); if (d.length === 12 && d.startsWith('20')) d = '0' + d.slice(2); return d; };
+// Starting a room with the customer's name and phone (like crft Store): an existing customer with that number is used,
+// otherwise a new one is saved. Customers are in Pro (src/plan.js); below it only the name is kept on the session.
+function customerFor(b) {
+  const id = int(b.customer_id, null);
+  if (id) return id;
+  const phone = phoneKey(b.customer_phone);
+  if (phone.length < 8 || !require('../plan').allows('pro')) return null;
+  const found = db.prepare("SELECT id, phone FROM customers WHERE phone IS NOT NULL AND phone != ''").all().find((c) => phoneKey(c.phone) === phone);
+  if (found) return found.id;
+  const name = str(b.customer_name);
+  if (!name) throw bad('name_required');
+  return Number(db.prepare('INSERT INTO customers(name, phone, notes, created_at) VALUES(?,?,?,?)').run(name, str(b.customer_phone), null, Date.now()).lastInsertRowid);
+}
 
 r.post('/sessions', h((req, res) => {
   const b = req.body || {};
@@ -104,7 +137,7 @@ r.post('/sessions', h((req, res) => {
       if (pkg.room_id && pkg.room_id !== c.room_id) throw bad('package_wrong_console');
     }
     const planned = pkg ? pkg.minutes : int(b.planned_minutes, null);
-    const customerId = int(b.customer_id, null);
+    const customerId = customerFor(b);
     const inv = db.prepare("INSERT INTO invoices(kind, customer_id, user_id, created_at) VALUES('session', ?, ?, ?)").run(customerId, req.user.id, now);
     const invoiceId = Number(inv.lastInsertRowid);
     const sres = db.prepare(`INSERT INTO sessions(console_id, invoice_id, customer_id, customer_name, package_id, package_minutes, package_price,
@@ -115,7 +148,7 @@ r.post('/sessions', h((req, res) => {
     db.prepare('UPDATE invoices SET session_id = ? WHERE id = ?').run(sid, invoiceId);
     openSegment(sid, c.id, players, rateFor(c, players), now);
     if (b.reservation_id) {
-      db.prepare("UPDATE reservations SET status = 'arrived' WHERE id = ? AND status = 'booked'").run(b.reservation_id);
+      if (!db.prepare("UPDATE reservations SET status = 'arrived', session_id = ? WHERE id = ? AND console_id = ? AND status = 'booked'").run(sid, b.reservation_id, c.id).changes) throw bad('invalid_status');
     }
     audit(req.user.id, 'session.start', { session: sid, console: c.name, players, package: pkg?.name });
     return sid;
@@ -187,6 +220,36 @@ r.post('/sessions/:id/move', h((req, res) => {
   res.json(withPrice(loadSession(req.params.id)));
 }));
 
+// One bill per group: stop this room's clock and put everything on it (playtime, drinks, rooms already joined to it)
+// onto another running session's bill. The room is free at once; the group pays once, at the other table.
+r.post('/sessions/:id/join', h((req, res) => {
+  const target = tx(() => {
+    const s = liveSession(req.params.id);
+    const into = liveSession(int(req.body.session_id));
+    if (into.id === s.id) throw bad('join_same_session');
+    const now = Date.now();
+    closeOpenSegment(s.id, now);
+    const price = Pricing.compute(loadSession(s.id), settings(), now);
+    const from = s.invoice_id, to = into.invoice_id;
+    db.prepare("UPDATE sessions SET status = 'ended', ended_at = ?, minutes = ?, time_amount = ?, closed_by = ?, invoice_id = ? WHERE id = ?")
+      .run(now, price.minutes, price.amount, req.user.id, to, s.id);
+    db.prepare('UPDATE sessions SET invoice_id = ? WHERE invoice_id = ?').run(to, from);       // rooms joined to this one earlier
+    db.prepare('UPDATE invoice_items SET invoice_id = ? WHERE invoice_id = ?').run(to, from);   // drinks already deducted from stock
+    db.prepare('UPDATE stock_moves SET invoice_id = ? WHERE invoice_id = ?').run(to, from);
+    const sum = db.prepare('SELECT COALESCE(SUM(qty*price),0) a, COALESCE(SUM(qty*cost),0) c FROM invoice_items WHERE invoice_id = ?').get(to);
+    db.prepare('UPDATE invoices SET items_amount = ?, items_cost = ? WHERE id = ?').run(money(sum.a), money(sum.c), to);
+    if (!into.customer_id && s.customer_id) {
+      db.prepare('UPDATE sessions SET customer_id = ? WHERE id = ?').run(s.customer_id, into.id);
+      db.prepare('UPDATE invoices SET customer_id = ? WHERE id = ?').run(s.customer_id, to);
+    }
+    db.prepare("DELETE FROM invoices WHERE id = ? AND status = 'open' AND paid = 0").run(from); // empty now: nothing points to it
+    const name = (id) => db.prepare('SELECT name FROM consoles WHERE id = ?').get(id).name;
+    audit(req.user.id, 'session.join', { session: s.id, from: name(s.console_id), into: name(into.console_id), minutes: Math.round(price.minutes), amount: price.amount });
+    return into.id;
+  });
+  res.json(withPrice(loadSession(target)));
+}));
+
 // Discount on a running session: % off the playtime charge (drinks are never discounted). Cashiers are held to the owner's limit.
 r.post('/sessions/:id/discount', h((req, res) => {
   const pct = Math.round(num(req.body.pct, 0) * 100) / 100;
@@ -250,16 +313,17 @@ r.post('/sessions/:id/checkout', h((req, res) => {
     const price = Pricing.compute(fresh, settings(), now);
     db.prepare("UPDATE sessions SET status = 'ended', ended_at = ?, minutes = ?, time_amount = ?, closed_by = ? WHERE id = ?")
       .run(now, price.minutes, price.amount, req.user.id, s.id);
-    db.prepare('UPDATE invoices SET time_amount = ? WHERE id = ?').run(price.amount, s.invoice_id);
+    const joined = mergedTotals(mergedOf(s)); // rooms/tables added to this bill: their playtime, less their own discounts
+    db.prepare('UPDATE invoices SET time_amount = ? WHERE id = ?').run(money(price.amount + joined.gross), s.invoice_id);
     // The bill must be exactly what the cashier showed the customer. If it changed since the payment
     // window opened (window left open too long, or an item added from another device), stop and say so —
     // never turn the difference into a silent customer debt.
     const itemsNow = db.prepare('SELECT items_amount FROM invoices WHERE id = ?').get(s.invoice_id).items_amount;
-    const gross = money(price.amount + itemsNow);
+    const gross = money(price.amount + itemsNow + joined.gross - joined.discount);
     if (b.expected_gross != null && Math.abs(num(b.expected_gross) - gross) > 0.009) throw bad('price_changed', { total: gross });
     // a discount set on the session (approved within someone's limit when it was set) is honoured at checkout
     const preapproved = money((price.amount * (fresh.discount_pct || 0)) / 100);
-    const inv = billing.settle(s.invoice_id, { discount: b.discount, preapproved, payments: b.payments, customer_id: int(b.customer_id, null) || s.customer_id, note: str(b.note) }, req.user, shift);
+    const inv = billing.settle(s.invoice_id, { discount: money(num(b.discount, 0) + joined.discount), preapproved: money(preapproved + joined.discount), payments: b.payments, customer_id: int(b.customer_id, null) || s.customer_id, note: str(b.note) }, req.user, shift);
     audit(req.user.id, 'session.end', { session: s.id, minutes: Math.round(price.minutes), total: inv.total, paid: inv.paid });
     return inv;
   });

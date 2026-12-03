@@ -8,18 +8,21 @@ const backup = require('./src/backup');
 
 seedAdmin();
 seedSamples();
+require('./src/stock').migrate(); // products from before stock v2 → the stock ledger (once; nothing is lost)
 
 const app = express();
 app.use(express.json({ limit: '1mb' }));
 app.use(express.static(path.join(__dirname, 'public'), { index: 'index.html' }));
 
 const admin = require('./src/routes/admin');
+app.use('/guest', require('./src/routes/guest'));
 app.use('/api', admin.pub);
 app.use('/api', requireAuth);
 app.use('/api', require('./src/plan').gate); // 📦 what the crft account's bundle doesn't include is refused here (src/plan.js)
 app.use('/api', admin.router);
 app.use('/api', require('./src/routes/sessions'));
 app.use('/api', require('./src/routes/cashier'));
+app.use('/api', require('./src/routes/stock')); // products and the stock ledger (src/stock.js)
 app.use('/api', require('./src/routes/ops').router);
 app.use('/api', require('./src/routes/reports'));
 app.use('/api', (req, res) => res.status(404).json({ error: 'not_found' }));
@@ -64,6 +67,8 @@ function start(port = parseInt(process.env.PORT, 10) || 3000) {
       const actual = server.address().port;
       if (!process.env.PSM_NO_BACKUP) backup.startScheduler();
       if (!process.env.PSM_NO_BACKUP) require('./src/telegram').start();
+      const guestLink = require('./src/online').startGuestLink(actual);
+      server.once('close', () => guestLink.close());
       resolve({ server, port: actual, lan: lanAddresses(actual) });
     });
     server.once('error', (err) => {

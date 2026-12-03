@@ -159,6 +159,7 @@ function shiftText(s, title) {
     + (s.discounts ? `الخصومات: ${egp(s.discounts)}\n` : '')
     + (s.refunds ? `المرتجعات: ${egp(s.refunds)}\n` : '')
     + (s.drawer_expenses ? `مصروفات من الدرج: ${egp(s.drawer_expenses)}\n` : '')
+    + (s.drawer_opens ? `🗄 فتح الدرج من غير بيع: ${s.drawer_opens} مرة\n` : '')
     + (s.moves_in ? `إضافة للدرج: ${egp(s.moves_in)}\n` : '')
     + (s.moves_out ? `سحب من الدرج: ${egp(s.moves_out)}\n` : '')
     + `الكاش المتوقع في الدرج: ${egp(s.expected_cash)}`
@@ -177,11 +178,13 @@ function ansShift() {
   return last ? shiftText(shiftSummary(last), `🕒 آخر وردية #${last.id} (مقفولة)`) : 'لا توجد ورديات بعد.';
 }
 function ansStock() {
-  const low = db.prepare('SELECT * FROM products WHERE active = 1 AND stock <= low_stock ORDER BY stock').all();
-  const all = db.prepare('SELECT * FROM products WHERE active = 1 ORDER BY category, name').all();
-  const value = all.reduce((s, p) => s + Math.max(0, p.stock) * p.cost_price, 0);
-  return `📦 المخزون\n${low.length ? `⚠️ قرب يخلص / خلص:\n${low.map((p) => `  • ${p.name}: ${p.stock}${p.stock <= 0 ? ' 🚫' : ''}`).join('\n')}\n` : '✅ مفيش حاجة قربت تخلص\n'}`
-    + `\nكل المنتجات:\n${all.map((p) => `  • ${p.name}: ${p.stock}`).join('\n')}\n\nقيمة المخزون (بالتكلفة): ${egp(value)}`;
+  // from the stock ledger (src/stock.js): every item on the shelf, ingredients included, in its own unit
+  const stock = require('./stock');
+  const all = stock.listItems();
+  const low = all.filter((i) => i.level !== 'ok').sort((a, b) => a.on_hand - b.on_hand);
+  const value = all.reduce((s, i) => s + i.value, 0);
+  return `📦 المخزون\n${low.length ? `⚠️ قرب يخلص / خلص:\n${low.map((i) => `  • ${i.name}: ${stock.fmtQty(i.on_hand, i.unit)}${i.on_hand <= 0 ? ' 🚫' : ''}`).join('\n')}\n` : '✅ مفيش حاجة قربت تخلص\n'}`
+    + `\nكل الأصناف:\n${all.map((i) => `  • ${i.name}: ${stock.fmtQty(i.on_hand, i.unit)}`).join('\n')}\n\nقيمة المخزون (بالتكلفة): ${egp(value)}`;
 }
 function ansDebts() {
   const rows = db.prepare(`SELECT c.name, c.phone, SUM(l.amount) bal FROM customer_ledger l JOIN customers c ON c.id = l.customer_id

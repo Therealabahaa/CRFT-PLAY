@@ -1,0 +1,53 @@
+/* Phone layout (≤ 700px: a phone, mostly the owner through crft remote) - the same as crft Café, Workspace and Store.
+   The sidebar splits in three: a slim header (the shop + the account menu), the screens as a tab bar along the bottom
+   (in reach of a thumb), and the account box (.side-foot) as a sheet from the bottom - js/phone-layout.js toggles
+   .side-foot.open. The 860px hamburger menu (app.css) is not used here. Dialogs become bottom sheets. */
+@media (max-width: 700px) {
+  .shell { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-areas: "brand me" "main main" "nav nav"; }
+  .shell > .side { display: contents; }
+  .shell .side .nav-toggle { display: none; }
+
+  .shell .brand { grid-area: brand; background: var(--side); color: var(--side-ink); padding: 8px 12px; padding-top: calc(8px + env(safe-area-inset-top)); min-width: 0; }
+  .shell .brand-logo { width: 30px; height: 30px; }
+  .shell .brand b { font-size: 15px; } .shell .brand small { display: none; }
+
+  .shell .side .side-foot { grid-area: me; display: flex; flex-direction: row; align-items: center; gap: 6px; background: var(--side); color: var(--side-ink);
+    border: 0; padding: 8px 12px; padding-top: calc(8px + env(safe-area-inset-top)); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .shell .side-foot::after { content: "☰"; font-size: 20px; line-height: 1; margin-inline-start: 4px; }
+  .shell .side-foot .me b { max-width: 34vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+  .shell .side-foot .me > span:not(.me-dot), .shell .side-foot > .me-shift, .shell .side-foot > .side-tools, .shell .side-foot > #logout-btn { display: none; }
+  .shell .side .side-foot.open { position: fixed; inset: auto 0 0 0; z-index: 60; flex-direction: column; align-items: stretch; gap: 12px; cursor: default;
+    padding: 18px 18px calc(18px + env(safe-area-inset-bottom)); border-radius: 18px 18px 0 0; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .55); font-size: 15px; }
+  .shell .side-foot.open::after { content: none; }
+  .shell .side-foot.open .me b { max-width: none; }
+  .shell .side-foot.open .me > span:not(.me-dot) { display: inline; }
+  .shell .side-foot.open > .me-shift, .shell .side-foot.open > .side-tools { display: flex; font-size: 14px; }
+  .shell .side-foot.open > #logout-btn { display: flex; min-height: 46px; font-size: 15px; }
+  .shell .side-foot.open .side-btn.icon { min-width: 46px; min-height: 42px; }
+
+  .shell > .main { grid-area: main; }
+  .page { padding: 12px; gap: 12px; }
+
+  .shell .side .nav { grid-area: nav; display: flex; gap: 2px; overflow-x: auto; overflow-y: hidden; background: var(--side); border-top: 1px solid var(--side-3);
+    padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); scrollbar-width: none; }
+  .shell .side .nav::-webkit-scrollbar { display: none; }
+  .shell .nav a { flex: 0 0 auto; flex-direction: column; justify-content: center; gap: 3px; min-width: 66px; max-width: 92px; min-height: 52px; margin: 0;
+    padding: 5px 6px; font-size: 11px; line-height: 1.15; text-align: center; white-space: normal; }
+  .shell .nav a span { overflow: visible; }
+  .shell .nav svg { width: 20px; height: 20px; }
+
+  /* touch sizes; 16px text in boxes so the phone doesn't zoom in when one is tapped */
+  input, select, textarea { font-size: 16px; }
+  .btn { min-height: 40px; }
+  .seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; } .seg::-webkit-scrollbar { display: none; }
+  .seg button { flex: 1 0 auto; white-space: nowrap; }
+  .card { padding: 12px; overflow-x: auto; }
+
+  /* dialogs: sheets from the bottom, full width */
+  .modal-back { align-items: flex-end; padding: 0; }
+  .modal, .modal.wide, .modal.xl { max-width: none; max-height: 92dvh; border-radius: 18px 18px 0 0; }
+  .modal-foot { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+  .modal-foot .btn { flex: 1 1 auto; }
+  #toasts { bottom: auto; top: calc(10px + env(safe-area-inset-top)); inset-inline: 10px; }
+}

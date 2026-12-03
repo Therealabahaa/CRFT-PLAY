@@ -1,7 +1,7 @@
 // Receipt printing. In the desktop app the receipt goes straight to the chosen printer (silently, or as an ESC/POS picture
 // in "direct" mode — Kur's approach). In a browser (tablet / phone / other PC) it falls back to the browser's print window.
 import { t, lang } from './i18n.js';
-import { state, esc, toast } from './core.js';
+import { state, esc, toast, post } from './core.js';
 
 export const desktop = () => !!window.psmDesktop;
 
@@ -74,7 +74,9 @@ export function receiptDocument(inv, s = state.settings) {
 }
 function receiptInner(inv, s) {
   const rows = [];
-  if (inv.session) rows.push([`${t('playtime')} — ${inv.session.console_name}`, mins(inv.session.minutes), inv.time_amount]);
+  // one bill per group: a playtime line for each room/table on it
+  if (inv.sessions && inv.sessions.length > 1) for (const x of inv.sessions) rows.push([`${t('playtime')} — ${x.console_name}`, mins(x.minutes), x.time_amount]);
+  else if (inv.session) rows.push([`${t('playtime')} — ${inv.session.console_name}`, mins(inv.session.minutes), inv.time_amount]);
   for (const it of mergeItems(inv.items)) rows.push([it.name, `×${it.qty}`, it.qty * it.price]);
   const pays = (inv.payments || []).filter((p) => p.kind !== 'refund');
   const remaining = inv.total - inv.paid;
@@ -108,6 +110,17 @@ export async function openDrawer(silentFail = false) {
     if (!r.ok && !silentFail) toast(`${t('drawer_failed')}: ${r.error}`, true);
     return r;
   } catch (err) { if (!silentFail) toast(err.message, true); return { ok: false }; }
+}
+
+// 🗄 Open drawer without a sale, on the till screens (floor, quick sale) like crft Café. Desktop app only: the drawer
+// opens through the receipt printer. Every opening is recorded (who, when, which shift) and shows in the activity log.
+export const drawerButton = (cls = 'btn') => (desktop() ? `<button class="${cls}" data-act="drawer" title="${t('open_drawer_hint')}">🗄 ${t('open_drawer')}</button>` : '');
+export async function openDrawerNoSale() {
+  const r = await openDrawer();
+  if (!r || !r.ok) return r;
+  const x = await post('/drawer/open').catch(() => null);
+  toast(x ? `${t('drawer_opened')} · ${t('drawer_recorded')} (${x.in_shift} ${t('drawer_this_shift')})` : t('drawer_opened'));
+  return r;
 }
 
 // A sample receipt for "Print a test".

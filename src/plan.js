@@ -32,7 +32,7 @@ const allows = (need) => RANK[currentPlan()] >= RANK[need];
 
 // the API routes (under /api) each bundle adds; the screens that use only these are locked the same way in public/js
 const ROUTES = [
-  ['pro', /^\/(customers|reservations|expenses|inventory|stock-movements|reports)(\/|$)/],
+  ['pro', /^\/(customers|reservations|expenses|inventory|stock|stock-movements|reports)(\/|$)/],
   ['max', /^\/(online-menu|telegram)(\/|$)/],
 ];
 // Express middleware: refuse what this bundle doesn't include (403 { error: 'plan', need })

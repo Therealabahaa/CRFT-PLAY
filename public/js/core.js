@@ -3,10 +3,18 @@ import { t, lang } from './i18n.js';
 export const state = { user: null, shift: null, settings: {}, defaultPassword: false };
 
 /* ---------- API ---------- */
+// The sign-in travels as a header as well as the cookie: opened from home at remote.crft.live, cookies never reach
+// this PC (the link passes only a few headers), so the header is what keeps the owner signed in there.
+const TOKEN_KEY = 'crft.play.token';
+export const authToken = {
+  get() { try { return sessionStorage.getItem(TOKEN_KEY) || ''; } catch { return ''; } },
+  set(v) { try { if (v) sessionStorage.setItem(TOKEN_KEY, v); else sessionStorage.removeItem(TOKEN_KEY); } catch { /* cookie still works here */ } },
+};
+const authHeader = () => { const tk = authToken.get(); return tk ? { Authorization: 'Bearer ' + tk } : {}; };
 export async function api(method, url, body) {
   const res = await fetch('/api' + url, {
     method,
-    headers: body ? { 'Content-Type': 'application/json' } : {},
+    headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...authHeader() },
     body: body ? JSON.stringify(body) : undefined,
     credentials: 'same-origin',
   });
@@ -14,6 +22,7 @@ export async function api(method, url, body) {
   try { data = await res.json(); } catch { /* empty */ }
   if (!res.ok) {
     if (res.status === 401 && url !== '/login') {
+      authToken.set('');
       window.dispatchEvent(new Event('psm:logout'));
     }
     const err = new Error((data && data.error) || 'server_error');
@@ -22,6 +31,21 @@ export async function api(method, url, body) {
     throw err;
   }
   return data;
+}
+// A file from the server (Excel export, a backup copy), fetched with the sign-in so it also works from home, then saved.
+export async function download(url, fallbackName) {
+  const res = await fetch('/api' + url, { headers: authHeader(), credentials: 'same-origin' });
+  if (!res.ok) {
+    let code = 'server_error';
+    try { code = (await res.json()).error || code; } catch { /* not JSON */ }
+    const err = new Error(code); err.code = code; throw err;
+  }
+  const m = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(res.headers.get('content-disposition') || '');
+  const name = m ? decodeURIComponent(m[1]) : fallbackName;
+  const href = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement('a'), { href, download: name });
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 10000);
 }
 export const get = (u) => api('GET', u);
 export const post = (u, b) => api('POST', u, b || {});
@@ -64,7 +88,7 @@ export function toLocalInput(ts) {
   return `${dayKey(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-export const can = (perm) => state.user && (state.user.role === 'admin' || state.user.perms.includes(perm));
+export const can = (perm) => state.user && (state.user.role === 'owner' || state.user.perms.includes(perm));
 
 // 📦 bundles (Starter / Pro / Max, from the crft account — src/plan.js). A page the bundle doesn't include stays in the
 // menu with a 🔒 and shows a short note instead; the server refuses its data too. Nothing is deleted.
@@ -184,6 +208,7 @@ export async function busy(btn, fn) {
 
 /* ---------- Icons (inline SVG, stroke = currentColor) ---------- */
 const P = {
+  menu: 'M3 6h18M3 12h18M3 18h18',
   grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
   cart: 'M3 4h2l2.4 11h11L21 7H6.2M9 20a1 1 0 1 0 0-2 1 1 0 0 0 0 2zM18 20a1 1 0 1 0 0-2 1 1 0 0 0 0 2z',
   users: 'M16 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 10a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 20v-2a4 4 0 0 0-3-3.9M16 2.1a4 4 0 0 1 0 7.8',

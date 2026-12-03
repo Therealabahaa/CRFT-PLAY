@@ -1,5 +1,6 @@
 import { t, lang } from '../i18n.js';
-import { get, esc, money, moneyText, icon, dayKey, fmtMinutes, pad } from '../core.js';
+import { get, download, toastErr, esc, money, moneyText, icon, dayKey, fmtMinutes, pad } from '../core.js';
+import { kindIcon, kindName, kindLabel } from '../kinds.js';
 
 /* ---------- Column chart (inline SVG, stacked when >1 series) ---------- */
 function columnChart(el, { labels, series, fmt = (v) => v, tipTitle = (i) => labels[i] }) {
@@ -97,7 +98,7 @@ export async function render(root) {
         <div class="seg">${Object.keys(presets()).map((p) => `<button data-p="${p}" class="${p === preset ? 'on' : ''}">${t('range.' + p)}</button>`).join('')}</div>
         <label class="row small">${t('from')} <input type="date" data-from value="${from}" style="width:auto"></label>
         <label class="row small">${t('to')} <input type="date" data-to value="${to}" style="width:auto"></label>
-        <a class="btn btn-primary" href="/api/reports/export?from=${from}&to=${to}&lang=${lang()}">${icon('download')} ${t('export_excel')}</a></div>
+        <button class="btn btn-primary" data-export-xlsx="/reports/export?from=${from}&to=${to}&lang=${lang()}">${icon('download')} ${t('export_excel')}</button></div>
       ${r.low_stock.length ? `<div class="banner warn">${icon('alert')} <b>${t('low_stock')}:</b> ${r.low_stock.map((p) => `${esc(p.name)} (<span class="num">${p.stock}</span>)`).join('، ')}</div>` : ''}
       <div class="kpis">
         ${kpi(t('total_revenue'), money(k.revenue), `${k.sessions} ${t('sessions')} · ${k.sales} ${t('sales')}`)}
@@ -121,7 +122,11 @@ export async function render(root) {
         <div class="card"><div class="card-head"><h2>${t('console_usage')}</h2></div>
           ${hbars(r.consoles.map((c) => ({ label: c.name, value: Math.round(c.minutes / 6) / 10 })), (v) => `${v} ${t('hr')}`)}
           <div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>${t('console')}</th><th class="n">${t('sessions')}</th><th class="n">${t('hours_played')}</th><th class="n">${t('revenue')}</th><th class="n">${t('utilization')}</th></tr></thead>
-          <tbody>${r.consoles.map((c) => `<tr><td>${esc(c.name)} <span class="muted small">${esc(c.type)} · ${esc(c.room || t('main_hall'))}</span></td><td class="n num">${c.sessions}</td><td class="n">${fmtMinutes(c.minutes)}</td><td class="n num">${c.revenue}</td><td class="n num">${c.utilization}%</td></tr>`).join('') || `<tr><td colspan="5" class="empty">${t('no_records')}</td></tr>`}</tbody></table></div></div>
+          <tbody>${r.consoles.map((c) => `<tr><td>${kindIcon(c.type)} ${esc(c.name)} <span class="muted small">${esc(kindName(c.type))} · ${esc(c.room || t('main_hall'))}</span></td><td class="n num">${c.sessions}</td><td class="n">${fmtMinutes(c.minutes)}</td><td class="n num">${c.revenue}</td><td class="n num">${c.utilization}%</td></tr>`).join('') || `<tr><td colspan="5" class="empty">${t('no_records')}</td></tr>`}</tbody></table></div></div>
+        ${r.kinds.length > 1 ? `<div class="card"><div class="card-head"><h2>${t('by_activity')}</h2></div>
+          ${hbars(r.kinds.map((x) => ({ label: kindLabel(x.type), value: x.revenue })), (v) => moneyText(v))}
+          <div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>${t('kind')}</th><th class="n">${t('consoles')}</th><th class="n">${t('sessions')}</th><th class="n">${t('hours_played')}</th><th class="n">${t('revenue')}</th></tr></thead>
+          <tbody>${r.kinds.map((x) => `<tr><td>${kindLabel(x.type)}</td><td class="n num">${x.consoles}</td><td class="n num">${x.sessions}</td><td class="n">${fmtMinutes(x.minutes)}</td><td class="n num">${x.revenue}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
         ${r.rooms.length > 1 || (r.rooms[0] && r.rooms[0].room) ? `<div class="card"><div class="card-head"><h2>🚪 ${t('rooms')}</h2></div>
           ${hbars(r.rooms.map((x) => ({ label: x.room || t('main_hall'), value: x.revenue })), (v) => moneyText(v))}
           <div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>${t('room')}</th><th class="n">${t('consoles')}</th><th class="n">${t('sessions')}</th><th class="n">${t('hours_played')}</th><th class="n">${t('revenue')}</th></tr></thead>
@@ -154,6 +159,11 @@ export async function render(root) {
     root.querySelectorAll('[data-p]').forEach((b) => b.addEventListener('click', () => { preset = b.dataset.p; [from, to] = presets()[preset]; draw(); }));
     const custom = () => { preset = ''; from = root.querySelector('[data-from]').value || dayKey(); to = root.querySelector('[data-to]').value || from; draw(); };
     root.querySelectorAll('[data-from],[data-to]').forEach((e) => e.addEventListener('change', custom));
+    const xl = root.querySelector('[data-export-xlsx]');
+    if (xl) xl.addEventListener('click', async () => {
+      xl.disabled = true;
+      try { await download(xl.dataset.exportXlsx, `report-${from}_${to}.xlsx`); } catch (err) { toastErr(err); } finally { xl.disabled = false; }
+    });
   }
   await draw();
 }

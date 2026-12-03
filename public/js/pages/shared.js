@@ -1,5 +1,5 @@
 import { t } from '../i18n.js';
-import { state, get, post, esc, money, moneyText, modal, toast, toastErr, field, opt, fmtDateTime, fmtMinutes, formBox, icon, ls, planOk } from '../core.js';
+import { state, get, post, esc, money, moneyText, modal, toast, toastErr, field, opt, fmtDateTime, fmtMinutes, formBox, icon, ls, planOk, can } from '../core.js';
 import { printInvoice, openDrawer, mergeItems } from '../print.js';
 
 // cash · card (Visa) · online (InstaPay / Vodafone Cash) — like Kur's checkout
@@ -17,7 +17,8 @@ export async function newCustomerDialog(prefill = {}) {
   const v = await formBox(t('new_customer'),
     field(t('name'), `<input name="name" required value="${esc(prefill.name || '')}">`) +
     field(t('phone'), `<input name="phone" inputmode="tel" value="${esc(prefill.phone || '')}">`) +
-    field(t('notes'), '<input name="notes">'),
+    field(t('notes'), '<input name="notes">') +
+    (can('credit') ? `<label class="check" style="grid-column:1/-1"><input type="checkbox" name="credit_ok"> 🧾 ${t('credit_ok')}</label>` : ''),
     { validate: (x) => (!x.name.trim() ? t('err.name_required') : null) });
   if (!v) return null;
   try {
@@ -32,7 +33,7 @@ export function customerSelectHtml(name, selected, { allowEmpty = true } = {}) {
   if (!planOk('pro')) return `<span class="muted small">🔒 Pro</span><select name="${name}" data-customer-select hidden><option value="" selected></option></select>`;
   const list = customerCache || [];
   return `<div class="row" style="flex-wrap:nowrap"><select name="${name}" data-customer-select>
-    ${allowEmpty ? opt('', '—') : ''}${list.map((c) => opt(c.id, `${c.name}${c.phone ? ' · ' + c.phone : ''}${c.balance > 0 ? ` (${t('owes')} ${c.balance})` : ''}`, selected)).join('')}
+    ${allowEmpty ? opt('', '—') : ''}${list.map((c) => opt(c.id, `${c.credit_ok ? '🧾 ' : ''}${c.name}${c.phone ? ' · ' + c.phone : ''}${c.balance > 0 ? ` (${t('owes')} ${c.balance})` : ''}`, selected)).join('')}
   </select><button type="button" class="btn" data-new-customer title="${t('new_customer')}">${icon('plus')}</button></div>`;
 }
 export function wireCustomerSelect(root, onChange) {
@@ -64,7 +65,7 @@ const MODE_LABEL = (m) => (m === 'split' ? `✂️ ${t('split')}` : m === 'credi
  * Returns {discount, payments, customer_id, note, print} or null.
  */
 export async function payDialog({ title, sub, lines, gross, timeAmount = 0, customerId, discountPct = 0 }) {
-  await loadCustomers();
+  await loadCustomers(true); // fresh: a customer saved at Start, and who may buy on credit, as it is now
   // the owner's limit for this user (Settings → General → Discounts); admins / "unlimited discount" have none
   const lim = state.discountLimit || { unlimited: true, pct: 100, egp: null };
   const pctBase = timeAmount > 0 ? timeAmount : gross;
@@ -111,6 +112,7 @@ export async function payDialog({ title, sub, lines, gross, timeAmount = 0, cust
       ${field(t('notes'), '<input name="note">')}
     </div>
     <div class="banner warn hidden" data-debt-warn>${icon('alert')} ${t('debt_needs_customer_hint')}</div>
+    <div class="banner crit hidden" data-credit-warn>${icon('alert')} <span data-credit-msg></span></div>
     <p class="si-status bad" data-err></p>
    </section></div>`;
 
@@ -145,7 +147,12 @@ export async function payDialog({ title, sub, lines, gross, timeAmount = 0, cust
         q('[data-remaining]').textContent = moneyText(Math.max(0, rem));
         const needCustomer = rem > 0.001 && !q('[name=customer_id]').value;
         q('[data-debt-warn]').classList.toggle('hidden', !needCustomer);
-        q('[data-ok]').disabled = rem < -0.001 || overLimit;
+        // owing money needs the owner's / a manager's OK on that customer (Customers → Edit → may buy on credit)
+        const who = (customerCache || []).find((c) => String(c.id) === q('[name=customer_id]').value);
+        const noCredit = rem > 0.001 && who && !who.credit_ok;
+        q('[data-credit-warn]').classList.toggle('hidden', !noCredit);
+        if (noCredit) q('[data-credit-msg]').textContent = `${who.name}: ${t('err.credit_not_allowed')}`;
+        q('[data-ok]').disabled = rem < -0.001 || overLimit || noCredit;
         const printing = q('[data-print]').checked;
         q('[data-ok-label]').textContent = mode === 'credit' ? t('record_on_credit') : printing ? t('take_payment_print') : t('take_payment');
       };
@@ -282,8 +289,8 @@ export async function productPicker(title, onAdd, currentItemsHtml) {
     body: `<input type="search" placeholder="${t('search')}" data-search>
       <div data-current>${currentItemsHtml ? currentItemsHtml() : ''}</div>
       ${cats.map((c) => `<div class="stack" data-cat><h3 class="muted">${esc(c || t('other'))}</h3><div class="product-grid">
-        ${products.filter((p) => (p.category || '') === c).map((p) => `<button class="product-tile" data-pid="${p.id}" data-name="${esc(p.name.toLowerCase())}" ${p.stock <= 0 ? 'disabled' : ''}>
-          <span class="pn">${esc(p.name)}</span><span class="pp">${money(p.sell_price)}</span><span class="ps">${t('stock')}: <span class="num">${p.stock}</span></span></button>`).join('')}
+        ${products.filter((p) => (p.category || '') === c).map((p) => `<button class="product-tile" data-pid="${p.id}" data-name="${esc(p.name.toLowerCase())}" ${p.stock != null && p.stock <= 0 ? 'disabled' : ''}>
+          <span class="pn">${esc(p.name)}</span><span class="pp">${money(p.sell_price)}</span>${p.stock == null ? '' : `<span class="ps">${t('stock')}: <span class="num">${p.stock}</span></span>`}</button>`).join('')}
       </div></div>`).join('')}`,
     foot: `<button class="btn btn-primary" data-close>${t('done')}</button>`,
     onMount: (el) => {

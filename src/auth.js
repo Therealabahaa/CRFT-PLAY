@@ -32,15 +32,20 @@ function isDefaultPassword(hash) {
 function publicUser(u) {
   let perms = [];
   try { perms = JSON.parse(u.perms || '[]'); } catch { perms = []; }
-  if (u.role === 'admin') perms = PERMS.slice();
+  if (u.role === 'manager') perms = [...PERMS.filter(p => p !== 'manage'), 'credit'];
+  if (u.role === 'cashier') perms = perms.filter(p => p !== 'manage');
+  if (u.role === 'owner') perms = PERMS.slice();
   return { id: u.id, username: u.username, name: u.name, role: u.role, perms, active: !!u.active };
 }
 
 function seedAdmin() {
+  db.exec("UPDATE users SET role = 'owner' WHERE role = 'admin'");
+  db.exec(`UPDATE users SET role='manager' WHERE role='cashier' AND json_valid(perms)
+    AND EXISTS (SELECT 1 FROM json_each(perms) WHERE value='manage')`);
   const count = db.prepare('SELECT COUNT(*) c FROM users').get().c;
   if (count === 0) {
     db.prepare('INSERT INTO users(username, name, password_hash, role, perms, created_at) VALUES(?,?,?,?,?,?)')
-      .run('admin', 'Owner', hashPassword('admin'), 'admin', '[]', Date.now());
+      .run('admin', 'Owner', hashPassword('admin'), 'owner', '[]', Date.now());
   }
 }
 
@@ -74,7 +79,7 @@ function requireAuth(req, res, next) {
 }
 
 function can(user, perm) {
-  return user && (user.role === 'admin' || user.perms.includes(perm));
+  return user && (user.role === 'owner' || user.perms.includes(perm));
 }
 
 function requirePerm(perm) {

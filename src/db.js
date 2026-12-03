@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS users (
   username TEXT UNIQUE NOT NULL,
   name TEXT NOT NULL,
   password_hash TEXT NOT NULL,
-  role TEXT NOT NULL DEFAULT 'cashier',          -- admin | cashier
+  role TEXT NOT NULL DEFAULT 'cashier',          -- owner | manager | cashier
   perms TEXT NOT NULL DEFAULT '[]',              -- JSON array of extra permissions for cashiers
   active INTEGER NOT NULL DEFAULT 1,
   created_at INTEGER NOT NULL
@@ -194,6 +194,14 @@ CREATE TABLE IF NOT EXISTS reservations (
   user_id INTEGER REFERENCES users(id),
   created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS booking_requests (
+  id INTEGER PRIMARY KEY, token TEXT NOT NULL UNIQUE, status TEXT NOT NULL DEFAULT 'pending',
+  console_id INTEGER NOT NULL REFERENCES consoles(id), name TEXT NOT NULL, phone TEXT NOT NULL,
+  start_at INTEGER NOT NULL, end_at INTEGER NOT NULL, notes TEXT NOT NULL, device TEXT NOT NULL,
+  ip TEXT NOT NULL, created_at INTEGER NOT NULL, reservation_id INTEGER REFERENCES reservations(id),
+  handled_by INTEGER REFERENCES users(id), reason TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_booking_queue ON booking_requests(status,start_at);
 CREATE TABLE IF NOT EXISTS login_log (
   id INTEGER PRIMARY KEY,
   user_id INTEGER,
@@ -249,6 +257,7 @@ function addColumn(table, col, def) {
 }
 addColumn('consoles', 'room_id', 'INTEGER REFERENCES rooms(id)');
 addColumn('packages', 'room_id', 'INTEGER');
+addColumn('customers', 'credit_ok', 'INTEGER NOT NULL DEFAULT 0'); // may buy on credit (owe money): only the owner or a manager switches it on
 addColumn('sessions', 'discount_pct', 'REAL NOT NULL DEFAULT 0'); // % off the playtime charge, set while playing
 addColumn('invoices', 'edited_at', 'INTEGER');       // last time items were changed after payment
 addColumn('invoices', 'edit_count', 'INTEGER NOT NULL DEFAULT 0');
@@ -280,6 +289,66 @@ db.exec(`CREATE TABLE IF NOT EXISTS cash_moves (
   created_at INTEGER NOT NULL
 )`);
 
+// ---- Stock v2 (crft Workspace's inventory): stock items on the shelf, a ledger of moves, recipes and deliveries ----
+// On hand = SUM(stock_moves.qty) — never stored, so it can't drift from its history (src/stock.js).
+// A product is what the till sells (price); a stock item is what is on the shelf (grams, ml or pieces).
+db.exec(`
+CREATE TABLE IF NOT EXISTS stock_categories (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS stock_items (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  unit TEXT NOT NULL DEFAULT 'pcs',               -- pcs | g | ml (the base unit everything is counted in)
+  category TEXT,
+  cost REAL NOT NULL DEFAULT 0,                   -- per base unit, weighted average of what is on the shelf
+  min_level REAL NOT NULL DEFAULT 0,              -- low-stock warning at or below this
+  pack_name TEXT NOT NULL DEFAULT '',             -- how it arrives: "bag", "carton"
+  pack_size REAL NOT NULL DEFAULT 1,              -- base units in one pack: a 1 kg bag = 1000
+  is_active INTEGER NOT NULL DEFAULT 1,
+  is_prepared INTEGER NOT NULL DEFAULT 0,         -- made in-house in batches (a syrup)
+  batch_yield REAL NOT NULL DEFAULT 0,            -- base units one batch makes
+  alert_state TEXT NOT NULL DEFAULT '',           -- '' | low | out: each drop is announced once
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS stock_moves (
+  id INTEGER PRIMARY KEY,
+  stock_item_id INTEGER NOT NULL REFERENCES stock_items(id),
+  kind TEXT NOT NULL,                             -- opening | purchase | sale | sale_reversal | waste | adjustment | count | production | production_use
+  category TEXT NOT NULL DEFAULT '',              -- the reason, for waste and corrections
+  qty REAL NOT NULL,                              -- signed, in the item's base unit
+  unit_cost REAL NOT NULL DEFAULT 0,
+  invoice_id INTEGER, invoice_item_id INTEGER, purchase_id INTEGER, count_id INTEGER,
+  ref TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+  user_id INTEGER REFERENCES users(id), shift_id INTEGER,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_smoves_item ON stock_moves(stock_item_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_smoves_line ON stock_moves(invoice_item_id);
+CREATE INDEX IF NOT EXISTS idx_smoves_invoice ON stock_moves(invoice_id);
+CREATE INDEX IF NOT EXISTS idx_smoves_created ON stock_moves(created_at);
+CREATE TABLE IF NOT EXISTS recipe_lines (id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL REFERENCES products(id), stock_item_id INTEGER NOT NULL REFERENCES stock_items(id), qty REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS batch_components (id INTEGER PRIMARY KEY, prepared_id INTEGER NOT NULL, component_id INTEGER NOT NULL, qty REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS purchases (
+  id INTEGER PRIMARY KEY,
+  supplier TEXT NOT NULL DEFAULT '',
+  total_cost REAL NOT NULL DEFAULT 0,
+  paid INTEGER NOT NULL DEFAULT 1,                -- 0 = on account: owed to the supplier until paid from Bills to pay
+  method TEXT NOT NULL DEFAULT 'outside',         -- drawer | outside | account
+  paid_at INTEGER,
+  note TEXT NOT NULL DEFAULT '',
+  user_id INTEGER REFERENCES users(id), shift_id INTEGER,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS purchase_lines (id INTEGER PRIMARY KEY, purchase_id INTEGER NOT NULL REFERENCES purchases(id), stock_item_id INTEGER NOT NULL,
+  pack_name TEXT NOT NULL DEFAULT '', packs REAL NOT NULL, pack_size REAL NOT NULL, base_qty REAL NOT NULL, total_cost REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS stock_counts (id INTEGER PRIMARY KEY, category TEXT NOT NULL DEFAULT 'counting', note TEXT NOT NULL DEFAULT '', user_id INTEGER, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS stock_count_lines (id INTEGER PRIMARY KEY, count_id INTEGER NOT NULL, stock_item_id INTEGER NOT NULL, system_qty REAL NOT NULL, counted_qty REAL NOT NULL, difference REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS stock_edits (id INTEGER PRIMARY KEY, stock_item_id INTEGER NOT NULL, old_qty REAL NOT NULL, new_qty REAL NOT NULL, note TEXT NOT NULL DEFAULT '', user_id INTEGER, created_at INTEGER NOT NULL);
+`);
+addColumn('products', 'kind', 'TEXT');                   // ready (bought & sold as is) | made (from a recipe) | plain (not counted); NULL = not converted yet
+addColumn('reservations', 'session_id', 'INTEGER REFERENCES sessions(id)');
+addColumn('products', 'stock_item_id', 'INTEGER');       // a ready product's own shelf
+addColumn('expenses', 'purchase_id', 'INTEGER');         // the delivery this payment was for
+
 const DEFAULT_SETTINGS = {
   shop_name: 'My lounge',   // a shop that ran as PlayStation Cyber already has its own name saved; this is only for a brand-new one
   receipt_logo: '',         // the shop's logo at the top of every slip (Settings → Printing): a black-and-white PNG data: URL, '' = none
@@ -297,11 +366,14 @@ const DEFAULT_SETTINGS = {
   printer: '',              // '' = Windows default, '__ask' = show the print window, else a printer name
   paper: '80',              // 80 | 58 mm
   print_mode: 'direct',     // direct (ESC/POS picture, no driver problems) | driver
+  refuse_when_out: '1',     // refuse a sale when the stock it needs isn't there (src/stock.js) — the till's behaviour before stock v2
   open_drawer_on_cash: '0', // kick the cash drawer when a cash payment is taken
   max_discount_pct: '20',   // biggest discount (% of the bill) a cashier can give without the "unlimited discount" permission
   max_discount_egp: '',     // …and in EGP per bill ('' = no money limit)
+  online_booking: '1',
   online_menu: '0',         // 🌐 the menu on crft.live/m/<online_slug> (src/online.js)
   online_slug: '',
+  remote_link: '0',         // '1' = the owner may open crft Play from home at remote.crft.live (src/remote-link.js) — owner only, Max
 };
 // Settings that must never reach the page (e.g. the Telegram bot token). Read them with secret().
 const SECRET_PREFIX = 'tg_';

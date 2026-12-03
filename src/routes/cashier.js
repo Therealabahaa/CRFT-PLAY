@@ -98,8 +98,8 @@ function shiftSummary(shift) {
   const end = shift.closed_at || Date.now();
   const top = db.prepare(`SELECT it.name, SUM(it.qty) qty, SUM(it.qty*it.price) amount FROM invoice_items it JOIN invoices i ON i.id = it.invoice_id
     WHERE i.shift_id = ? AND i.status = 'closed' GROUP BY it.name ORDER BY qty DESC LIMIT 8`).all(shift.id);
-  const waste = db.prepare(`SELECT p.name, -m.qty qty, m.note, m.created_at FROM stock_movements m JOIN products p ON p.id = m.product_id
-    WHERE m.type = 'waste' AND m.created_at BETWEEN ? AND ? ORDER BY m.id`).all(shift.opened_at, end);
+  const waste = db.prepare(`SELECT i.name, -m.qty qty, i.unit, TRIM(m.category || ' ' || m.note) note, m.created_at FROM stock_moves m JOIN stock_items i ON i.id = m.stock_item_id
+    WHERE m.kind = 'waste' AND m.created_at BETWEEN ? AND ? ORDER BY m.id`).all(shift.opened_at, end);
   const user = db.prepare('SELECT name FROM users WHERE id = ?').get(shift.user_id);
   const closer = shift.closed_by ? db.prepare('SELECT name FROM users WHERE id = ?').get(shift.closed_by) : null;
   return {
@@ -127,6 +127,8 @@ function shiftSummary(shift) {
     refunds: money(refunds.s),
     refunds_count: refunds.n,
     drawer_expenses: money(drawerOut),
+    // 🗄 times the drawer was opened without a sale during this shift (from the activity log)
+    drawer_opens: db.prepare("SELECT COUNT(*) n FROM audit_log WHERE action = 'drawer.open' AND created_at >= ? AND created_at <= ?").get(shift.opened_at, shift.closed_at || Date.now()).n,
     cash_in: money(cashIn),
     cash_received: money(cashIn + cashRefunds),
     cash_refunds: money(cashRefunds),
@@ -137,6 +139,17 @@ function shiftSummary(shift) {
 }
 
 // Cash in / out of the drawer during the shift (Kur): + change added, − money taken out (not an expense).
+// The cash drawer opened without a sale (🗄 Open drawer on the floor / quick sale). The desktop app opens it through the
+// receipt printer; each opening is recorded here (who, when, which shift) so no-sale openings can be reviewed, like crft Café.
+r.post('/drawer/open', h((req, res) => {
+  const shift = currentShift();
+  audit(req.user.id, 'drawer.open', { shift: shift ? shift.id : null });
+  const inShift = shift
+    ? db.prepare("SELECT COUNT(*) n FROM audit_log WHERE action = 'drawer.open' AND created_at >= ?").get(shift.opened_at).n
+    : 1;
+  res.json({ ok: true, in_shift: inShift });
+}));
+
 r.post('/shifts/move', h((req, res) => {
   const b = req.body || {};
   const amount = money(b.amount);
@@ -188,7 +201,7 @@ r.post('/shifts/close', h((req, res) => {
   const id = tx(() => {
     const s = currentShift();
     if (!s) throw bad('no_open_shift');
-    if (s.user_id !== req.user.id && req.user.role !== 'admin') throw forbidden('not_your_shift');
+    if (s.user_id !== req.user.id && req.user.role === 'cashier') throw forbidden('not_your_shift');
     const sum = shiftSummary(s);
     const diff = counted == null ? null : money(counted - sum.expected_cash);
     const cardDiff = countedCard == null ? null : money(countedCard - sum.expected_card);
@@ -222,6 +235,31 @@ r.get('/shifts/:id', h((req, res) => {
 /* ---------- Customers & debts ---------- */
 const balanceSql = '(SELECT COALESCE(SUM(amount),0) FROM customer_ledger l WHERE l.customer_id = c.id)';
 
+// Check-in suggestions, like crft Workspace: type part of a name or a number and the people already known show up,
+// the most recent first, with how often they came. Matched here in JS, not with SQLite LIKE: LIKE only folds ASCII and
+// most names are Arabic, so أ/إ/آ = ا, ة = ه, ى = ي and the tashkeel are ignored ("احمد" finds "أحمد").
+const fold = (s) => String(s || '').toLowerCase().normalize('NFKC').replace(/[ً-ْـ]/g, '')
+  .replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ').trim();
+const phoneDigits = (p) => { let d = String(p || '').replace(/\D/g, ''); if (d.length === 12 && d.startsWith('20')) d = '0' + d.slice(2); return d; };
+r.get('/customers/find', h((req, res) => {
+  const q = fold(req.query.q);
+  if (!q) return res.json([]);
+  const digits = phoneDigits(req.query.q);
+  const all = db.prepare(`SELECT c.id, c.name, c.phone, c.credit_ok, ${balanceSql} balance,
+      (SELECT COUNT(*) FROM sessions s WHERE s.customer_id = c.id) visits,
+      COALESCE((SELECT MAX(s.started_at) FROM sessions s WHERE s.customer_id = c.id), c.created_at) last_seen
+    FROM customers c ORDER BY last_seen DESC`).all();
+  const out = [];
+  for (const c of all) {
+    const name = fold(c.name);
+    // a name matches anywhere; a number from its second digit (one digit would match everyone)
+    if (name.includes(q) || (digits.length >= 2 && phoneDigits(c.phone).includes(digits))) out.push({ ...c, starts: name.startsWith(q) });
+  }
+  // names that start with what was typed first, then the most recent
+  out.sort((a, b) => (b.starts - a.starts) || (b.last_seen - a.last_seen));
+  res.json(out.slice(0, 8).map(({ starts, ...c }) => c));
+}));
+
 r.get('/customers', h((req, res) => {
   const q = `%${str(req.query.q) || ''}%`;
   const debtOnly = req.query.debt === '1';
@@ -233,14 +271,28 @@ r.get('/customers', h((req, res) => {
 r.post('/customers', h((req, res) => {
   const name = str(req.body.name);
   if (!name) throw bad('name_required');
-  const ins = db.prepare('INSERT INTO customers(name, phone, notes, created_at) VALUES(?,?,?,?)').run(name, str(req.body.phone), str(req.body.notes), Date.now());
+  // credit can only be allowed by the owner or a manager (the "manage" permission); anyone else's tick is ignored
+  const creditOk = req.body.credit_ok && can(req.user, 'credit') ? 1 : 0;
+  const ins = db.prepare('INSERT INTO customers(name, phone, notes, credit_ok, created_at) VALUES(?,?,?,?,?)').run(name, str(req.body.phone), str(req.body.notes), creditOk, Date.now());
+  if (creditOk) audit(req.user.id, 'customer.credit', { customer: name, allowed: true });
   res.json(db.prepare(`SELECT c.*, ${balanceSql} balance FROM customers c WHERE id = ?`).get(Number(ins.lastInsertRowid)));
 }));
 
 r.put('/customers/:id', h((req, res) => {
   const name = str(req.body.name);
   if (!name) throw bad('name_required');
-  db.prepare('UPDATE customers SET name = ?, phone = ?, notes = ? WHERE id = ?').run(name, str(req.body.phone), str(req.body.notes), int(req.params.id));
+  const id = int(req.params.id);
+  const old = db.prepare('SELECT * FROM customers WHERE id = ?').get(id);
+  if (!old) throw notFound();
+  db.prepare('UPDATE customers SET name = ?, phone = ?, notes = ? WHERE id = ?').run(name, str(req.body.phone), str(req.body.notes), id);
+  if (req.body.credit_ok !== undefined) {
+    const want = req.body.credit_ok ? 1 : 0;
+    if (want !== old.credit_ok) {
+      if (!can(req.user, 'credit')) throw forbidden('only_manager_credit');
+      db.prepare('UPDATE customers SET credit_ok = ? WHERE id = ?').run(want, id);
+      audit(req.user.id, 'customer.credit', { customer: name, allowed: !!want });
+    }
+  }
   res.json({ ok: true });
 }));
 

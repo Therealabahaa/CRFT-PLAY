@@ -24,7 +24,7 @@ export async function render(root) {
           <button class="btn" data-act="move">${icon('wallet')} ${t('cash_in_out')}</button>
           ${desktop() ? `<button class="btn" data-act="drawer">🗄 ${t('open_drawer')}</button>` : ''}
           <button class="btn" data-act="report">${icon('receipt')} ${t('shift_report')}</button>
-          ${cur.user_id === state.user.id || state.user.role === 'admin' ? `<button class="btn btn-danger" data-act="end">${icon('stop')} ${t('end_shift')}</button>` : ''}</div>
+          ${cur.user_id === state.user.id || state.user.role !== 'cashier' ? `<button class="btn btn-danger" data-act="end">${icon('stop')} ${t('end_shift')}</button>` : ''}</div>
           ${cur.user_id !== state.user.id ? `<p class="muted small" style="margin:8px 0 0">${t('working_on_shift').replace('{name}', esc(cur.user_name))}</p>` : ''}</div>
         <div class="kpis">
           ${k(t('revenue'), money(cur.revenue), `${cur.sessions_count} ${t('sessions')} · ${cur.sales_count} ${t('sales')}`)}
@@ -112,6 +112,7 @@ function endDialog(cur) {
       ${cur.moves_in ? pl(t('cash_in'), '+' + moneyText(cur.moves_in)) : ''}
       ${cur.moves_out ? pl(t('cash_out'), '−' + moneyText(cur.moves_out)) : ''}
       ${cur.drawer_expenses ? pl(t('drawer_expenses'), '−' + moneyText(cur.drawer_expenses)) : ''}
+      ${cur.drawer_opens ? pl(`🗄 ${t('drawer_opens')}`, String(cur.drawer_opens)) : ''}
       ${cur.cash_refunds ? pl(t('cash_refunds'), '−' + moneyText(cur.cash_refunds)) : ''}
       ${pl(t('drawer_should_hold'), moneyText(cur.expected_cash), 'payline--total')}
       ${pl(t('card_should_show'), moneyText(cur.expected_card))}
@@ -156,7 +157,7 @@ function endDialog(cur) {
         close(true);
         toast(t('shift_closed'));
         if (state.settings.auto_print !== '0' && desktop()) printShiftSheet(s); // the cash-up sheet prints by itself
-        const report = shiftReport(s, `${t('shift')} #${s.id} ${t('closed_ok')} ✔`, state.user.role !== 'admin');
+        const report = shiftReport(s, `${t('shift')} #${s.id} ${t('closed_ok')} ✔`, state.user.role === 'cashier');
         return report;
       });
       ok.addEventListener('click', submit);
@@ -186,7 +187,7 @@ export function shiftReport(s, title, signOutAfter = false) {
         <h3>${t('money_in')}</h3>
         <div class="paylines">${row(`💵 ${t('method.cash')}`, moneyText(s.by_method.cash || 0))}${row(`💳 ${t('method.card')}`, moneyText(s.card_total))}${row(`🌐 ${t('method.online')}`, moneyText(s.online_total))}
           ${row(t('revenue'), moneyText(s.revenue), 'payline--total')}${row(`🎮 ${t('playtime')}`, moneyText(s.time_revenue))}${row(`🥤 ${t('products')}`, moneyText(s.items_revenue))}
-          ${s.discounts ? row(t('discounts'), moneyText(s.discounts)) : ''}${s.debt_collected ? row(t('debt_collected'), moneyText(s.debt_collected)) : ''}${s.moves_in ? row(t('cash_in'), moneyText(s.moves_in)) : ''}</div>
+          ${s.discounts ? row(t('discounts'), moneyText(s.discounts)) : ''}${s.debt_collected ? row(t('debt_collected'), moneyText(s.debt_collected)) : ''}${s.moves_in ? row(t('cash_in'), moneyText(s.moves_in)) : ''}${s.drawer_opens ? row(`🗄 ${t('drawer_opens')}`, String(s.drawer_opens)) : ''}</div>
         <h3>${t('money_out')}</h3>
         <div class="paylines">${row(t('cash_out'), moneyText(s.moves_out))}${row(t('drawer_expenses'), moneyText(s.drawer_expenses))}
           ${s.refunds ? row(`${t('refunds')} (${s.refunds_count})`, moneyText(s.refunds)) : ''}${s.unpaid ? row(`🧾 ${t('on_credit')}`, moneyText(s.unpaid)) : ''}</div>
@@ -240,6 +241,7 @@ export function printShiftSheet(s) {
     ${s.opening_cash ? L(t('opening_cash'), m(s.opening_cash)) : ''}${L(`+ ${t('cash_payments')}`, m(s.cash_received))}
     ${s.moves_in ? L(`+ ${t('cash_in')}`, m(s.moves_in)) : ''}${s.moves_out ? L(`− ${t('cash_out')}`, m(s.moves_out)) : ''}
     ${s.drawer_expenses ? L(`− ${t('drawer_expenses')}`, m(s.drawer_expenses)) : ''}${s.cash_refunds ? L(`− ${t('cash_refunds')}`, m(s.cash_refunds)) : ''}
+    ${s.drawer_opens ? L(t('drawer_opens'), String(s.drawer_opens)) : ''}
     ${L(t('drawer_should_hold'), m(s.expected_cash), 'big')}${closed ? L(t('cash_counted'), cl(s.counted_cash, s.difference)) : ''}<hr>
     ${L(t('card_should_show'), m(s.expected_card), 'big')}${closed ? L(t('counted'), cl(s.counted_card, s.card_difference)) : ''}
     ${L(t('online_should_be'), m(s.expected_online), 'big')}${closed ? L(t('counted'), cl(s.counted_online, s.online_difference)) : ''}

@@ -6,12 +6,35 @@
   <title>crft Play</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%232a78d6'/><path d='M9 21h14M11 11h10a4 4 0 0 1 4 4v2a4 4 0 0 1-4 4H11a4 4 0 0 1-4-4v-2a4 4 0 0 1 4-4z' stroke='white' stroke-width='2' fill='none'/></svg>">
   <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/phone.css">
 </head>
 <body>
-  <div id="app"></div>
+  <div id="app">
+    <main class="si-panel">
+      <div class="si-inner">
+        <h2>crft Play</h2>
+        <p id="startup-status" role="status">جارٍ التحميل… · Loading…</p>
+        <a id="startup-retry" href="" hidden>إعادة المحاولة · Retry</a>
+      </div>
+    </main>
+  </div>
   <div id="modal-root"></div>
   <div id="toasts" aria-live="polite"></div>
   <script src="js/pricing.js"></script>
-  <script type="module" src="js/app.js"></script>
+  <script src="js/phone-layout.js"></script>
+  <script type="module">
+    try {
+      await import('./js/app.js');
+    } catch (error) {
+      console.error(error);
+      const status = document.getElementById('startup-status');
+      if (status) {
+        status.textContent = location.protocol === 'file:'
+          ? 'افتح البرنامج من start.bat · Open crft Play using start.bat.'
+          : 'تعذر تحميل البرنامج. · crft Play could not load.';
+        document.getElementById('startup-retry').hidden = location.protocol === 'file:';
+      }
+    }
+  </script>
 </body>
 </html>

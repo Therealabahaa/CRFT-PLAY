@@ -1,5 +1,5 @@
 import { t, lang, setLang, applyDir, setDefaultLang } from './i18n.js';
-import { state, get, post, esc, icon, can, errText, ls, fmtTime, planOk, lockedHtml, PLAN_NAMES } from './core.js';
+import { state, authToken, get, post, esc, icon, can, errText, ls, fmtTime, planOk, lockedHtml, PLAN_NAMES } from './core.js';
 
 // plan: the bundle a page needs (src/plan.js); below it the page shows 🔒 and a short note instead
 const PAGES = [
@@ -74,6 +74,7 @@ async function renderLogin() {
     try {
       const res = await post('/login', { user_id: Number(staffEl.value), password: pw.value });
       clearInterval(loginClock);
+      authToken.set(res.token);
       ls('psm_last_user', staffEl.value);
       state.user = res.user;
       state.defaultPassword = res.default_password;
@@ -102,7 +103,7 @@ export async function refreshShift() {
   try { state.shift = await get('/shifts/current'); } catch { state.shift = null; }
   const el = document.getElementById('shift-pill');
   if (el) {
-    el.className = 'pill ' + (state.shift ? 'good' : 'warn');
+    el.className = 'me-shift ' + (state.shift ? 'good' : 'warn');
     el.innerHTML = state.shift
       ? `<span class="dot"></span>${t('shift_open')} · ${esc(state.shift.user_name)} · ${fmtTime(state.shift.opened_at)}`
       : `<span class="dot"></span>${t('no_shift')}`;
@@ -113,25 +114,37 @@ function renderShell() {
   const visible = PAGES.filter((p) => !p.perm || can(p.perm));
   app.innerHTML = `<div class="shell">
     <aside class="side">
-      <div class="brand"><img class="brand-logo" src="/crft-icon.png" alt=""><span>${esc(state.settings.shop_name || t('app_name'))}</span></div>
-      <nav class="nav">${visible.map((p) => `<a href="#/${p.id}" data-page="${p.id}" draggable="false">${icon(p.icon)}<span>${t('nav.' + p.id)}${planOk(p.plan) ? '' : ` <small style="opacity:.6" title="${PLAN_NAMES[p.plan]}">🔒</small>`}</span></a>`).join('')}</nav>
+      <div class="brand"><img class="brand-logo" src="/crft-icon.png" alt=""><span><b>${esc(state.settings.shop_name || t('app_name'))}</b><small>crft Play</small></span></div>
+      <button type="button" class="side-btn nav-toggle" aria-expanded="false" aria-controls="app-nav">${icon('menu')} ${t('navigation')}</button>
+      <nav class="nav" id="app-nav" aria-label="${t('navigation')}">${visible.map((p) => `<a href="#/${p.id}" data-page="${p.id}" draggable="false">${icon(p.icon)}<span>${t('nav.' + p.id)}${planOk(p.plan) ? '' : ` <small style="opacity:.6" title="${PLAN_NAMES[p.plan]}">🔒</small>`}</span></a>`).join('')}</nav>
+      <!-- who is on the till, the shift, and the small controls: at the foot of the sidebar, like crft Café / crft Store -->
       <div class="side-foot">
-        <div class="row small"><span>${icon('user')}</span><b>${esc(state.user.name)}</b><span class="muted">${t('role.' + state.user.role)}</span></div>
+        <div class="me"><span class="me-dot"></span><b>${esc(state.user.name)}</b><span>· ${t('role.' + state.user.role)}</span></div>
+        <a href="#/shift" id="shift-pill" class="me-shift"></a>
+        <div class="side-tools">
+          <button class="side-btn icon" id="theme-btn" title="${t('theme')}" aria-label="${t('theme')}">${icon('moon')}</button>
+          <button class="side-btn icon" id="lang-btn" title="${t('tab.language')}">${icon('globe')} ${lang() === 'ar' ? 'EN' : 'ع'}</button>
+          <span class="spacer"></span><span class="num side-clock" id="clock"></span>
+        </div>
+        <button class="side-btn" id="logout-btn">${icon('logout')} ${t('logout')}</button>
       </div>
     </aside>
     <div class="main">
-      <header class="topbar">
-        <a href="#/shift" id="shift-pill" class="pill" style="text-decoration:none"></a>
-        <span class="spacer"></span>
-        <span class="num muted" id="clock"></span>
-        <button class="icon-btn" id="theme-btn" title="${t('theme')}" aria-label="${t('theme')}">${icon('moon')}</button>
-        <button class="btn btn-sm btn-ghost" id="lang-btn">${icon('globe')} ${lang() === 'ar' ? 'EN' : 'ع'}</button>
-        <button class="btn btn-sm btn-ghost" id="logout-btn">${icon('logout')} ${t('logout')}</button>
-      </header>
-      ${state.defaultPassword ? `<div class="banner crit" style="margin:16px 24px 0">${icon('alert')} ${t('default_password_warning')} <a href="#/settings">${t('change_password')}</a></div>` : ''}
+      ${state.defaultPassword ? `<div class="banner crit" style="margin:20px 24px 0">${icon('alert')} ${t('default_password_warning')} <a href="#/settings?tab=account">${t('change_password')}</a></div>` : ''}
       <div id="page"></div>
     </div>
   </div>`;
+  const side = app.querySelector('.side');
+  const toggle = side.querySelector('.nav-toggle');
+  const setMenu = (open) => {
+    side.classList.toggle('menu-open', open);
+    toggle.setAttribute('aria-expanded', String(open));
+  };
+  toggle.onclick = () => setMenu(!side.classList.contains('menu-open'));
+  side.addEventListener('click', (e) => { if (e.target.closest('a')) setMenu(false); });
+  side.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && side.classList.contains('menu-open')) { setMenu(false); toggle.focus(); }
+  });
   app.querySelector('#lang-btn').onclick = () => { setLang(lang() === 'ar' ? 'en' : 'ar'); renderShell(); route(); tellDesktopLanguage(); };
   app.querySelector('#theme-btn').onclick = () => {
     const dark = document.documentElement.dataset.theme === 'dark' || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
@@ -140,6 +153,7 @@ function renderShell() {
   };
   app.querySelector('#logout-btn').onclick = async () => {
     try { await post('/logout'); } catch { /* ignore */ }
+    authToken.set('');
     state.user = null;
     renderLogin();
   };
@@ -154,7 +168,11 @@ async function route() {
   if (!state.user) return;
   const id = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'floor';
   const page = PAGES.find((p) => p.id === id && (!p.perm || can(p.perm))) || PAGES[0];
-  document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('active', a.dataset.page === page.id));
+  document.querySelectorAll('.nav a').forEach((a) => {
+    const active = a.dataset.page === page.id;
+    a.classList.toggle('active', active);
+    if (active) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  });
   if (cleanup) { try { cleanup(); } catch { /* ignore */ } cleanup = null; }
   // Fresh container each time so listeners from the previous page don't pile up.
   const old = document.getElementById('page');
@@ -162,11 +180,15 @@ async function route() {
   el.id = 'page';
   el.className = 'page';
   old.replaceWith(el);
+  el.closest('.main').scrollTop = 0;
   document.title = `${t('nav.' + page.id)} · ${state.settings.shop_name || t('app_name')}`;
   if (!planOk(page.plan)) { el.innerHTML = lockedHtml(t('nav.' + page.id), page.plan); return; } // not in this bundle
   try {
     const mod = await import(page.mod);
-    cleanup = (await mod.render(el)) || null;
+    if (!el.isConnected) return;
+    const dispose = await mod.render(el);
+    if (el.isConnected) cleanup = dispose || null;
+    else if (dispose) dispose();
   } catch (err) {
     console.error(err);
     el.innerHTML = `<div class="banner crit">${esc(errText(err))}</div>`;
@@ -204,4 +226,4 @@ window.addEventListener('psm:lang', tellDesktopLanguage);
 
 applyTheme();
 applyDir();
-boot().catch(() => renderLogin()).finally(tellDesktopLanguage);
+await boot().catch(() => renderLogin()).finally(tellDesktopLanguage);

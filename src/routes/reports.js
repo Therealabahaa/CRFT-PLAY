@@ -16,10 +16,11 @@ function buildReport(from, to) {
     WHERE i.status = 'closed' AND i.closed_at BETWEEN ? AND ?`).all(from, to);
   const expenses = db.prepare('SELECT * FROM expenses WHERE spent_at BETWEEN ? AND ?').all(from, to);
   const payments = db.prepare(`SELECT p.*, u.name user_name FROM payments p LEFT JOIN users u ON u.id = p.user_id WHERE p.created_at BETWEEN ? AND ?`).all(from, to);
-  const waste = db.prepare("SELECT COALESCE(SUM(-qty*COALESCE(unit_cost,0)),0) s FROM stock_movements WHERE type = 'waste' AND created_at BETWEEN ? AND ?").get(from, to).s;
+  // from the stock ledger (src/stock.js): money value of what was wasted, found missing at counts, and bought
+  const waste = db.prepare("SELECT COALESCE(SUM(-qty*unit_cost),0) s FROM stock_moves WHERE kind = 'waste' AND created_at BETWEEN ? AND ?").get(from, to).s;
   // shelf counts: negative = stock missing (a loss), positive = found more than expected
-  const countDiff = db.prepare("SELECT COALESCE(SUM(qty*COALESCE(unit_cost,0)),0) s FROM stock_movements WHERE type = 'count' AND created_at BETWEEN ? AND ?").get(from, to).s;
-  const purchases = db.prepare("SELECT COALESCE(SUM(qty*COALESCE(unit_cost,0)),0) s FROM stock_movements WHERE type = 'purchase' AND created_at BETWEEN ? AND ?").get(from, to).s;
+  const countDiff = db.prepare("SELECT COALESCE(SUM(qty*unit_cost),0) s FROM stock_moves WHERE kind = 'count' AND created_at BETWEEN ? AND ?").get(from, to).s;
+  const purchases = db.prepare("SELECT COALESCE(SUM(total_cost),0) s FROM purchases WHERE created_at BETWEEN ? AND ?").get(from, to).s;
 
   // ---- KPIs
   const k = { time_revenue: 0, items_revenue: 0, items_cost: 0, discounts: 0, revenue: 0, unpaid: 0, sessions: 0, sales: 0 };
@@ -82,7 +83,10 @@ function buildReport(from, to) {
       a = end;
     }
   }
-  for (const s of db.prepare(`SELECT s.console_id, s.started_at, i.time_amount FROM sessions s JOIN invoices i ON i.id = s.invoice_id
+  // a group bill (several rooms/tables on one invoice): each is credited its own playtime, not the bill's
+  for (const s of db.prepare(`SELECT s.console_id, s.started_at,
+      CASE WHEN (SELECT COUNT(*) FROM sessions x WHERE x.invoice_id = i.id) > 1 THEN s.time_amount ELSE i.time_amount END time_amount
+    FROM sessions s JOIN invoices i ON i.id = s.invoice_id
     WHERE i.status = 'closed' AND i.closed_at BETWEEN ? AND ?`).all(from, to)) {
     if (cmap[s.console_id]) { cmap[s.console_id].sessions++; cmap[s.console_id].revenue += s.time_amount; }
     hours[new Date(s.started_at).getHours()].starts++;
@@ -100,6 +104,13 @@ function buildReport(from, to) {
     x.consoles++; x.sessions += c.sessions; x.minutes += c.minutes; x.revenue = money(x.revenue + c.revenue);
   }
   const roomRows = Object.values(roomMap).sort((a, b) => b.revenue - a.revenue);
+  // per activity (PlayStation 5, billiards, ping-pong... = consoles.type)
+  const kindMap = {};
+  for (const c of consoleRows) {
+    const x = (kindMap[c.type] = kindMap[c.type] || { type: c.type, consoles: 0, sessions: 0, minutes: 0, revenue: 0 });
+    x.consoles++; x.sessions += c.sessions; x.minutes += c.minutes; x.revenue = money(x.revenue + c.revenue);
+  }
+  const kindRows = Object.values(kindMap).sort((a, b) => b.revenue - a.revenue);
 
   // ---- Products
   const products = db.prepare(`SELECT it.product_id, it.name, SUM(it.qty) qty, SUM(it.qty*it.price) revenue, SUM(it.qty*it.cost) cost
@@ -120,14 +131,16 @@ function buildReport(from, to) {
   const methods = {};
   for (const p of payments) methods[p.method] = money((methods[p.method] || 0) + p.amount);
 
-  return { from, to, kpis: k, daily, hours, consoles: consoleRows, rooms: roomRows, products, cashiers: cashierRows, expenses_by_category: expCats, methods, invoices, expenses, payments };
+  return { from, to, kpis: k, daily, hours, consoles: consoleRows, rooms: roomRows, kinds: kindRows, products, cashiers: cashierRows, expenses_by_category: expCats, methods, invoices, expenses, payments };
 }
 
 r.get('/reports/summary', h((req, res) => {
   const { from, to } = range(req.query);
   const rep = buildReport(from, to);
   delete rep.invoices; delete rep.payments; delete rep.expenses;
-  rep.low_stock = db.prepare('SELECT * FROM products WHERE active = 1 AND stock <= low_stock ORDER BY stock').all();
+  // what needs restocking: every active stock item at or below its low level (ingredients too)
+  rep.low_stock = require('../stock').listItems().filter((i) => i.level !== 'ok').sort((a, b) => a.on_hand - b.on_hand)
+    .map((i) => ({ name: i.name, stock: Math.round(i.on_hand * 1000) / 1000, unit: i.unit, low_stock: i.min_level }));
   res.json(rep);
 }));
 
@@ -152,7 +165,7 @@ r.get('/reports/export', h(async (req, res) => {
   const k = rep.kpis;
   sheet(L('الملخص', 'Summary'), [['label', L('البند', 'Item'), 34], ['value', L('القيمة', 'Value'), 18]], [
     { label: L('من', 'From'), value: dayKey(from) }, { label: L('إلى', 'To'), value: dayKey(to) },
-    { label: L('إيراد الوقت (بلايستيشن)', 'PlayStation time revenue'), value: k.time_revenue },
+    { label: L('إيراد الوقت (اللعب)', 'Playtime revenue'), value: k.time_revenue },
     { label: L('إيراد المنتجات', 'Product revenue'), value: k.items_revenue },
     { label: L('الخصومات', 'Discounts'), value: k.discounts },
     { label: L('إجمالي الإيراد', 'Total revenue'), value: k.revenue },

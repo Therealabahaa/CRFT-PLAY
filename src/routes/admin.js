@@ -4,7 +4,9 @@ const { h, bad, notFound, forbidden, int, num, str, range, HttpError } = require
 const { requirePerm, PERMS, hashPassword, verifyPassword, isDefaultPassword, publicUser, createToken } = require('../auth');
 const backup = require('../backup');
 const tg = require('../telegram');
-const { online, withQr } = require('../online');
+const os = require('os');
+const { online, withQr, remoteStatus, remoteNow, lanAddresses } = require('../online');
+const KINDS = ['PS5', 'PS4', 'billiards', 'pingpong', 'foosball', 'airhockey', 'other']; // same list as public/js/kinds.js
 
 const pub = express.Router();   // no auth
 const r = express.Router();     // authenticated
@@ -29,7 +31,7 @@ pub.get('/login-info', h((req, res) => {
   res.json({
     shop_name: settings().shop_name,
     language: settings().language,
-    staff: db.prepare("SELECT id, name, role FROM users WHERE active = 1 ORDER BY role = 'admin' DESC, name").all(),
+    staff: db.prepare("SELECT id, name, role FROM users WHERE active = 1 ORDER BY role = 'owner' DESC, name").all(),
     open_shift: shift,
     default_admin: !!(admin && isDefaultPassword(admin.password_hash)),
   });
@@ -58,7 +60,7 @@ pub.post('/login', h((req, res) => {
   const shift = db.prepare('SELECT id FROM shifts WHERE closed_at IS NULL').get();
   logLogin(u.id, u.name, 'login', true, shift ? `shift #${shift.id}` : null);
   res.setHeader('Set-Cookie', `psm_token=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${14 * 24 * 3600}`);
-  res.json({ token, user: publicUser(u), default_password: isDefaultPassword(u.password_hash), needs_shift: !shift && u.role !== 'admin' });
+  res.json({ token, user: publicUser(u), default_password: isDefaultPassword(u.password_hash), needs_shift: !shift && u.role !== 'owner' });
 }));
 
 r.post('/logout', h((req, res) => {
@@ -133,7 +135,9 @@ r.post('/consoles', requirePerm('manage'), h((req, res) => {
   const roomId = int(b.room_id, null) || null;
   if (roomId && !db.prepare('SELECT id FROM rooms WHERE id = ? AND deleted = 0').get(roomId)) throw notFound('room_not_found');
   // a room has one fixed hourly price: rate_multi always equals rate_single
-  const vals = [name, b.type || 'PS5', roomId, str(b.screen), money(b.rate_single), money(b.rate_single), int(b.controllers, 2),
+  // what it is: a PlayStation or a game table (public/js/kinds.js); anything unknown is "other"
+  const type = b.type == null || b.type === '' ? 'PS5' : KINDS.includes(b.type) ? b.type : 'other';
+  const vals = [name, type, roomId, str(b.screen), money(b.rate_single), money(b.rate_single), int(b.controllers, 2),
     b.status === 'maintenance' ? 'maintenance' : 'active', str(b.notes)];
   let id = int(b.id, null);
   if (id) {
@@ -186,18 +190,19 @@ r.post('/users', requirePerm('manage'), h((req, res) => {
     const existing = int(b.id, null) && db.prepare('SELECT username FROM users WHERE id = ?').get(int(b.id));
     username = existing ? existing.username : `staff${Date.now().toString(36)}`;
   }
-  const role = b.role === 'admin' ? 'admin' : 'cashier';
-  if (role === 'admin' && req.user.role !== 'admin') throw bad('only_admin_can_create_admin');
-  const perms = JSON.stringify((b.perms || []).filter((p) => PERMS.includes(p)));
+  const role = b.role === 'admin' ? 'owner' : b.role || 'cashier';
+  if (!['owner', 'manager', 'cashier'].includes(role)) throw bad('invalid_role');
+  if (role === 'owner' && req.user.role !== 'owner') throw bad('only_admin_can_create_admin');
+  const perms = JSON.stringify((b.perms || []).filter((p) => PERMS.includes(p) && p !== 'manage'));
   let id = int(b.id, null);
   tx(() => {
     if (id) {
       const old = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
       if (!old) throw notFound();
       // only an owner (admin) may touch an owner's account: role, password or switching it off
-      if (old.role === 'admin' && req.user.role !== 'admin') throw forbidden('only_admin_can_edit_admin');
-      if (old.role === 'admin' && (role !== 'admin' || b.active === false)) {
-        const admins = db.prepare("SELECT COUNT(*) c FROM users WHERE role = 'admin' AND active = 1").get().c;
+      if (old.role === 'owner' && req.user.role !== 'owner') throw forbidden('only_admin_can_edit_admin');
+      if (old.active && old.role === 'owner' && (role !== 'owner' || b.active === false)) {
+        const admins = db.prepare("SELECT COUNT(*) c FROM users WHERE role = 'owner' AND active = 1").get().c;
         if (admins <= 1) throw bad('last_admin');
       }
       db.prepare('UPDATE users SET username=?, name=?, role=?, perms=?, active=? WHERE id = ?').run(username, name, role, perms, b.active === false ? 0 : 1, id);
@@ -225,11 +230,20 @@ r.put('/settings', requirePerm('manage'), h((req, res) => {
   const body = req.body || {};
   if (body.online_slug !== undefined) body.online_slug = online.cleanSlug(body.online_slug);
   if (body.online_menu !== undefined) body.online_menu = String(body.online_menu) === '1' ? '1' : '0';
+  if (body.remote_link !== undefined) {   // opening the till from home: the owner's decision only, never a manager's
+    if (req.user.role !== 'owner') throw forbidden('owner_only');
+    body.remote_link = String(body.remote_link) === '1' ? '1' : '0';
+    if (body.remote_link === '1' && !require('../plan').allows('max')) throw new HttpError(403, 'plan', { need: 'max' });
+  }
   setSettings(body);
+  if (body.remote_link !== undefined) setTimeout(remoteNow, 0);   // connects (or hangs up) now, not in 5 seconds
   if (['online_menu', 'online_slug', 'shop_name', 'language'].some((k) => body[k] !== undefined)) online.sync(true);   // published / taken down at once
   audit(req.user.id, 'settings.update', logo ? { ...req.body, receipt_logo: '(new picture)' } : req.body);   // not the picture itself in the log
   res.json(settings());
 }));
+
+/* ---------- Other devices: the shop Wi-Fi and opening crft Play from home ---------- */
+r.get('/remote', requirePerm('manage'), h((req, res) => res.json({ ...remoteStatus(), addresses: lanAddresses(), pc_name: os.hostname() })));
 
 /* ---------- Backups ---------- */
 r.get('/backups', requirePerm('manage'), h((req, res) => res.json({ dir: backup.backupDir(), files: backup.list() })));

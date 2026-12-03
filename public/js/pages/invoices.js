@@ -63,8 +63,8 @@ async function editInvoiceDialog(inv) {
         const s = q('[data-q]').value.trim().toLowerCase();
         q('[data-products]').innerHTML = products.filter((p) => !s || p.name.toLowerCase().includes(s)).map((p) => {
           const used = (lines.get(p.id)?.qty || 0) - (lines.get(p.id)?.orig || 0);
-          const left = p.stock - Math.max(0, used);
-          return `<button class="product-tile" data-add="${p.id}" ${left <= 0 ? 'disabled' : ''}><span class="pn">${esc(p.name)}</span><span class="pp">${money(p.sell_price)}</span><span class="ps">${t('stock')}: <span class="num">${left}</span></span></button>`;
+          const left = p.stock == null ? Infinity : p.stock - Math.max(0, used); // not counted: never runs out
+          return `<button class="product-tile" data-add="${p.id}" ${left <= 0 ? 'disabled' : ''}><span class="pn">${esc(p.name)}</span><span class="pp">${money(p.sell_price)}</span><span class="ps">${t('stock')}: <span class="num">${left === Infinity ? '∞' : left}</span></span></button>`;
         }).join('') || `<div class="empty">${t('no_products')}</div>`;
       };
       const totals = () => {
@@ -74,7 +74,9 @@ async function editInvoiceDialog(inv) {
       };
       const draw = () => {
         const rows = [];
-        if (inv.session) rows.push(`<p class="payline"><span>${t('playtime')} <em>${esc(inv.session.console_name)}</em></span><strong>${moneyText(inv.time_amount)}</strong></p>`);
+        // one bill per group: a playtime line for each room/table on it
+        if (inv.sessions && inv.sessions.length > 1) for (const x of inv.sessions) rows.push(`<p class="payline"><span>${t('playtime')} <em>${esc(x.console_name)}</em></span><strong>${moneyText(x.time_amount)}</strong></p>`);
+        else if (inv.session) rows.push(`<p class="payline"><span>${t('playtime')} <em>${esc(inv.session.console_name)}</em></span><strong>${moneyText(inv.time_amount)}</strong></p>`);
         for (const l of lines.values()) {
           const changed = l.qty !== l.orig;
           rows.push(`<div class="edit-line ${l.qty === 0 ? 'removed' : ''}"><span class="grow"><b>${esc(l.name)}</b>${changed ? ` <em class="muted small">(${t('was')} ${l.orig})</em>` : ''}</span>
@@ -106,7 +108,7 @@ async function editInvoiceDialog(inv) {
         let l = lines.get(pid);
         if (!l) { l = { product_id: pid, name: p.name, rows: [], qty: 0, orig: 0 }; lines.set(pid, l); }
         const next = Math.max(0, Math.round((l.qty + d) * 1000) / 1000);
-        if (d > 0 && p && next - l.orig > p.stock) return toast(t('err.insufficient_stock'), true);
+        if (d > 0 && p && p.stock != null && next - l.orig > p.stock) return toast(t('err.insufficient_stock'), true);
         l.qty = next;
         if (l.qty === 0 && l.orig === 0) lines.delete(pid);
         draw();
@@ -177,6 +179,37 @@ export async function render(root) {
   window.addEventListener('psm:invoice-changed', onChanged);
   await draw();
   return () => window.removeEventListener('psm:invoice-changed', onChanged);
+}
+
+// ✏️ Edit / Refund from the till (floor, quick sale), like crft Café's POS: today's bills, newest first, filtered as you
+// type a bill number or a customer name; Enter on a number opens that bill from any day. Opens the same bill window as Invoices.
+export async function findBillDialog() {
+  const list = (await get(`/invoices?from=${dayKey()}&to=${dayKey()}`)).filter((i) => i.status !== 'open')
+    .sort((a, b) => (b.closed_at || b.created_at) - (a.closed_at || a.created_at));
+  const rows = (q) => {
+    const s = q.trim().toLowerCase();
+    const shown = list.filter((i) => !s || String(i.id).startsWith(s) || (i.customer_name || '').toLowerCase().includes(s) || (i.console_name || '').toLowerCase().includes(s)).slice(0, 40);
+    return shown.map((i) => `<tr class="clickable" data-act="pick" data-id="${i.id}"><td><b>#${i.id}</b></td><td class="num">${fmtDateTime(i.closed_at || i.created_at)}</td>
+      <td>${t('kind.' + i.kind)}${i.console_name ? ` · ${esc(i.console_name)}` : ''}${i.status === 'void' ? ` <span class="pill">${t('status.void')}</span>` : ''}</td>
+      <td>${esc(i.customer_name || '')}</td><td class="n num"><b>${money(i.total)}</b></td></tr>`).join('') || `<tr><td colspan="5" class="empty">${t('no_records')}</td></tr>`;
+  };
+  let picked = null;
+  await modal({
+    title: `✏️ ${t('edit_refund')}`, wide: true,
+    body: `<input data-q placeholder="${t('find_bill_ph')}" autocomplete="off">
+      <p class="muted small" style="margin:0">${t('find_bill_hint')}</p>
+      <div class="table-wrap" style="max-height:420px;overflow-y:auto"><table><thead><tr><th>#</th><th>${t('time')}</th><th>${t('type')}</th><th>${t('customer')}</th><th class="n">${t('total')}</th></tr></thead>
+      <tbody data-rows>${rows('')}</tbody></table></div>`,
+    foot: `<button class="btn" data-close>${t('close')}</button>`,
+    onMount: (el, close) => {
+      const q = el.querySelector('[data-q]');
+      q.focus();
+      q.addEventListener('input', () => { el.querySelector('[data-rows]').innerHTML = rows(q.value); });
+      q.addEventListener('keydown', (e) => { if (e.key === 'Enter' && /^\d+$/.test(q.value.trim())) { picked = Number(q.value.trim()); close(); } });
+      delegate(el, { pick: (r) => { picked = Number(r.dataset.id); close(); } });
+    },
+  });
+  if (picked) await invoiceDialog(picked).catch(toastErr);
 }
 
 export async function invoiceDialog(id) {

@@ -95,91 +95,97 @@ async function receiptPrinter(sender, wanted) {
   return name;
 }
 
-const printTimed = (p) => Promise.race([p, new Promise((r) => setTimeout(() => r({ ok: false, error: 'The receipt took too long to print — check the printer and try again' }), 45000))]);
-
-async function printViaDriver(job, opts) {
-  const w = new BrowserWindow({ show: false, webPreferences: { sandbox: true } });
-  try {
-    await w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(String(job.html || '')));
-    if (process.env.PSM_PRINT_PDF_DIR) { // testing: save instead of printing
-      const pdf = await w.webContents.printToPDF({ pageSize: { width: opts.paper === '58' ? 2.28 : 3.15, height: 8 }, margins: { marginType: 'none' } });
-      fs.mkdirSync(process.env.PSM_PRINT_PDF_DIR, { recursive: true });
-      const file = path.join(process.env.PSM_PRINT_PDF_DIR, `${Date.now()}-receipt.pdf`);
-      fs.writeFileSync(file, pdf);
-      return { ok: true, file };
-    }
-    const ask = opts.printer === '__ask';
-    await new Promise((resolve, reject) => w.webContents.print(
-      { silent: !ask, printBackground: false, margins: { marginType: 'none' }, ...(opts.printer && !ask ? { deviceName: opts.printer } : {}) },
-      (ok, reason) => (ok ? resolve() : reject(new Error(reason || 'The printer did not accept the job')))));
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: String(err.message || err) };
-  } finally {
-    if (!w.isDestroyed()) w.destroy();
+async function printViaDriver(w, job, opts) {
+  await w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(String(job.html || '')));
+  if (process.env.PSM_PRINT_PDF_DIR) { // testing: save instead of printing
+    const pdf = await w.webContents.printToPDF({ pageSize: { width: opts.paper === '58' ? 2.28 : 3.15, height: 8 }, margins: { marginType: 'none' } });
+    fs.mkdirSync(process.env.PSM_PRINT_PDF_DIR, { recursive: true });
+    const file = path.join(process.env.PSM_PRINT_PDF_DIR, `${Date.now()}-receipt.pdf`);
+    fs.writeFileSync(file, pdf);
+    return { ok: true, file };
   }
+  const ask = opts.printer === '__ask';
+  await new Promise((resolve, reject) => w.webContents.print(
+    { silent: !ask, printBackground: false, margins: { marginType: 'none' }, ...(opts.printer && !ask ? { deviceName: opts.printer } : {}) },
+    (ok, reason) => (ok ? resolve() : reject(new Error(reason || 'The printer did not accept the job')))));
+  return { ok: true };
 }
 
 // Draw the receipt at 203 dpi (8 dots/mm), turn it into black/white dots and send it as an ESC/POS raster image.
 const DOTS_PER_PX = 203 / 96;
-async function printDirect(job, opts, printer) {
-  const dots = opts.paper === '58' ? 384 : 576;
-  const w = new BrowserWindow({ show: false, useContentSize: true, width: dots, height: 800, enableLargerThanScreen: true, webPreferences: { sandbox: true, backgroundThrottling: false } });
-  try {
-    await w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(String(job.html || '')));
-    w.webContents.setZoomFactor(DOTS_PER_PX);
-    await w.webContents.insertCSS('html, body { overflow: hidden !important; background: #fff !important }');
-    const fullH = Math.ceil(await w.webContents.executeJavaScript('Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)'));
-    const rows = [];
-    const rowBytes = dots / 8;
-    const viewCss = Math.max(50, await w.webContents.executeJavaScript('window.innerHeight'));
-    let lastTop = -1;
-    for (let top = 0, pieces = 0; top < fullH && pieces < 500; pieces++) {
-      await w.webContents.executeJavaScript(`window.scrollTo(0, ${top}); new Promise(r => { requestAnimationFrame(() => requestAnimationFrame(r)); setTimeout(r, 400); })`);
-      const actualTop = await w.webContents.executeJavaScript('window.scrollY');
-      if (actualTop <= lastTop + 0.5) break;
-      const skipCss = Math.max(0, top - actualTop);
-      let img = await w.webContents.capturePage();
-      if (!img.getSize().width) throw new Error('Could not draw the receipt');
-      img = img.resize({ width: dots, quality: 'best' });
-      const { width: iw, height: ih } = img.getSize();
-      const px = img.toBitmap();
-      const from = Math.round(skipCss * DOTS_PER_PX);
-      const to = Math.min(ih, Math.round(Math.min(viewCss, fullH - actualTop) * DOTS_PER_PX));
-      for (let y = from; y < to; y++) {
-        const row = Buffer.alloc(rowBytes);
-        for (let x = 0; x < Math.min(iw, dots); x++) {
-          const i = (y * iw + x) * 4;
-          if (px[i] * 0.114 + px[i + 1] * 0.587 + px[i + 2] * 0.299 < 200) row[x >> 3] |= 0x80 >> (x & 7);
-        }
-        rows.push(row);
+async function printDirect(w, job, printer, dots) {
+  await w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(String(job.html || '')));
+  w.webContents.setZoomFactor(DOTS_PER_PX);
+  await w.webContents.insertCSS('html, body { overflow: hidden !important; background: #fff !important }');
+  const fullH = Math.ceil(await w.webContents.executeJavaScript('Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)'));
+  const rows = [];
+  const rowBytes = dots / 8;
+  const viewCss = Math.max(50, await w.webContents.executeJavaScript('window.innerHeight'));
+  let lastTop = -1;
+  for (let top = 0, pieces = 0; top < fullH && pieces < 500; pieces++) {
+    await w.webContents.executeJavaScript(`window.scrollTo(0, ${top}); new Promise(r => { requestAnimationFrame(() => requestAnimationFrame(r)); setTimeout(r, 400); })`);
+    const actualTop = await w.webContents.executeJavaScript('window.scrollY');
+    if (actualTop <= lastTop + 0.5) break;
+    const skipCss = Math.max(0, top - actualTop);
+    let img = await w.webContents.capturePage();
+    if (!img.getSize().width) throw new Error('Could not draw the receipt');
+    img = img.resize({ width: dots, quality: 'best' });
+    const { width: iw, height: ih } = img.getSize();
+    const px = img.toBitmap();
+    const from = Math.round(skipCss * DOTS_PER_PX);
+    const to = Math.min(ih, Math.round(Math.min(viewCss, fullH - actualTop) * DOTS_PER_PX));
+    for (let y = from; y < to; y++) {
+      const row = Buffer.alloc(rowBytes);
+      for (let x = 0; x < Math.min(iw, dots); x++) {
+        const i = (y * iw + x) * 4;
+        if (px[i] * 0.114 + px[i + 1] * 0.587 + px[i + 2] * 0.299 < 200) row[x >> 3] |= 0x80 >> (x & 7);
       }
-      lastTop = actualTop;
-      top = actualTop + viewCss;
+      rows.push(row);
     }
-    while (rows.length > 1 && rows[rows.length - 1].every((b) => b === 0)) rows.pop();
-    // ESC @ (reset) · picture in bands (GS v 0) · feed 4 lines and cut
-    const parts = [Buffer.from([0x1b, 0x40])];
-    for (let y = 0; y < rows.length; y += 128) {
-      const band = rows.slice(y, y + 128);
-      parts.push(Buffer.from([0x1d, 0x76, 0x30, 0x00, rowBytes & 0xff, rowBytes >> 8, band.length & 0xff, band.length >> 8]), ...band);
-    }
-    parts.push(Buffer.from([0x1b, 0x64, 0x04, 0x1d, 0x56, 0x42, 0x00]));
-    const bytes = Buffer.concat(parts);
-    if (process.env.PSM_PRINT_RAW_DIR) { // testing: save the bytes and a preview of exactly what the printer gets
-      fs.mkdirSync(process.env.PSM_PRINT_RAW_DIR, { recursive: true });
-      const base = path.join(process.env.PSM_PRINT_RAW_DIR, `${Date.now()}-receipt`);
-      fs.writeFileSync(base + '.bin', bytes);
-      const bmp = Buffer.alloc(dots * rows.length * 4, 255);
-      rows.forEach((r, y) => { for (let x = 0; x < dots; x++) if (r[x >> 3] & (0x80 >> (x & 7))) { const i = (y * dots + x) * 4; bmp[i] = bmp[i + 1] = bmp[i + 2] = 0; } });
-      fs.writeFileSync(base + '.png', nativeImage.createFromBitmap(bmp, { width: dots, height: Math.max(1, rows.length) }).toPNG());
-      return { ok: true, file: base + '.bin', printer };
-    }
-    const text = String(await rawSend(printer, bytes)).trim();
-    return text === 'OK' ? { ok: true, printer } : { ok: false, error: text.split('\n').pop().slice(0, 200) || 'The printer did not accept the receipt' };
+    lastTop = actualTop;
+    top = actualTop + viewCss;
+  }
+  while (rows.length > 1 && rows[rows.length - 1].every((b) => b === 0)) rows.pop();
+  // ESC @ (reset) · picture in bands (GS v 0) · feed 4 lines and cut
+  const parts = [Buffer.from([0x1b, 0x40])];
+  for (let y = 0; y < rows.length; y += 128) {
+    const band = rows.slice(y, y + 128);
+    parts.push(Buffer.from([0x1d, 0x76, 0x30, 0x00, rowBytes & 0xff, rowBytes >> 8, band.length & 0xff, band.length >> 8]), ...band);
+  }
+  parts.push(Buffer.from([0x1b, 0x64, 0x04, 0x1d, 0x56, 0x42, 0x00]));
+  const bytes = Buffer.concat(parts);
+  if (process.env.PSM_PRINT_RAW_DIR) { // testing: save the bytes and a preview of exactly what the printer gets
+    fs.mkdirSync(process.env.PSM_PRINT_RAW_DIR, { recursive: true });
+    const base = path.join(process.env.PSM_PRINT_RAW_DIR, `${Date.now()}-receipt`);
+    fs.writeFileSync(base + '.bin', bytes);
+    const bmp = Buffer.alloc(dots * rows.length * 4, 255);
+    rows.forEach((r, y) => { for (let x = 0; x < dots; x++) if (r[x >> 3] & (0x80 >> (x & 7))) { const i = (y * dots + x) * 4; bmp[i] = bmp[i + 1] = bmp[i + 2] = 0; } });
+    fs.writeFileSync(base + '.png', nativeImage.createFromBitmap(bmp, { width: dots, height: Math.max(1, rows.length) }).toPNG());
+    return { ok: true, file: base + '.bin', printer };
+  }
+  const text = String(await rawSend(printer, bytes)).trim();
+  return text === 'OK' ? { ok: true, printer } : { ok: false, error: text.split('\n').pop().slice(0, 200) || 'The printer did not accept the receipt' };
+}
+
+async function printJob(job, opts, printer) {
+  const dots = opts.paper === '58' ? 384 : 576;
+  const w = new BrowserWindow({
+    show: false, skipTaskbar: true,
+    ...(printer ? { useContentSize: true, width: dots, height: 800, enableLargerThanScreen: true } : {}),
+    webPreferences: { sandbox: true, backgroundThrottling: !printer },
+  });
+  let timer;
+  try {
+    const result = printer ? printDirect(w, job, printer, dots) : printViaDriver(w, job, opts);
+    if (opts.printer === '__ask') return await result;
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(() => resolve({ ok: false, error: 'The receipt took too long to print ? check the printer and try again' }), 45000);
+    });
+    return await Promise.race([result, timeout]);
   } catch (err) {
     return { ok: false, error: String(err.message || err) };
   } finally {
+    clearTimeout(timer);
     if (!w.isDestroyed()) w.destroy();
   }
 }
@@ -195,9 +201,8 @@ function register() {
     const results = [];
     for (const job of Array.isArray(jobs) ? jobs : []) {
       let r;
-      if (!direct) r = opts.printer === '__ask' ? await printViaDriver(job, opts) : await printTimed(printViaDriver(job, opts));
-      else if (!printer) r = { ok: false, error: 'No printer found — choose the receipt printer in Settings → Printing' };
-      else r = await printTimed(printDirect(job, opts, printer));
+      if (direct && !printer) r = { ok: false, error: 'No printer found — choose the receipt printer in Settings → Printing' };
+      else r = await printJob(job, opts, printer);
       results.push(r);
     }
     return results;

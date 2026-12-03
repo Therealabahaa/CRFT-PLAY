@@ -1,7 +1,8 @@
 const { db, money, audit, settings } = require('./db');
-const { bad, notFound, forbidden } = require('./util');
+const { bad, notFound, forbidden, currentShift } = require('./util');
 const { can } = require('./auth');
 const tg = require('./telegram');
+const stock = require('./stock'); // the stock ledger: sales take stock, refunds put it back
 
 // cash · card (Visa / card machine) · online (InstaPay / Vodafone Cash / wallets). wallet & instapay are kept for older records.
 const METHODS = ['cash', 'card', 'online', 'wallet', 'instapay'];
@@ -47,17 +48,21 @@ function addItems(invoiceId, items, user) {
     if (!(qty > 0)) throw bad('invalid_qty');
     const p = db.prepare('SELECT * FROM products WHERE id = ? AND active = 1').get(it.product_id);
     if (!p) throw notFound('product_not_found');
-    if (p.stock < qty) throw bad('insufficient_stock', { product: p.name, stock: p.stock });
-    db.prepare('INSERT INTO invoice_items(invoice_id, product_id, name, qty, price, cost, created_at) VALUES(?,?,?,?,?,?,?)')
-      .run(invoiceId, p.id, p.name, qty, p.sell_price, p.cost_price, now);
-    db.prepare('UPDATE products SET stock = stock - ? WHERE id = ?').run(qty, p.id);
-    db.prepare("INSERT INTO stock_movements(product_id, type, qty, unit_cost, invoice_id, user_id, created_at) VALUES(?, 'sale', ?, ?, ?, ?, ?)")
-      .run(p.id, -qty, p.cost_price, invoiceId, user.id, now);
-    const left = p.stock - qty;
-    if (left <= p.low_stock && p.stock > p.low_stock) tg.notify('low_stock', `⚠️ ${p.name} — قرب يخلص: باقي ${left}`, { minGapMs: 3600000, key: 'low' + p.id });
-    if (left <= 0 && p.stock > 0) tg.notify('low_stock', `🚫 ${p.name} — خلص من المخزون`, { minGapMs: 3600000, key: 'out' + p.id });
+    sellLine(invoiceId, p, qty, user, now);
   }
   recalcItems(invoiceId);
+}
+
+// One product line on a bill and the stock it takes (src/stock.js): a ready product its own piece, a made one its
+// recipe. The line's cost is what that stock cost, so profit in the reports is right for both.
+function sellLine(invoiceId, p, qty, user, now = Date.now(), ref = '') {
+  stock.checkAvailable(p, qty);
+  const uses = stock.usesOf(p);
+  const unitCost = p.kind === 'plain' ? p.cost_price : uses.reduce((s, u) => s + u.qty * u.unit_cost, 0);
+  const lineId = Number(db.prepare('INSERT INTO invoice_items(invoice_id, product_id, name, qty, price, cost, created_at) VALUES(?,?,?,?,?,?,?)')
+    .run(invoiceId, p.id, p.name, qty, p.sell_price, money(unitCost), now).lastInsertRowid);
+  stock.sell({ product: p, qty, invoiceId, invoiceItemId: lineId, user, shiftId: currentShift()?.id ?? null, ref });
+  return lineId;
 }
 
 function removeItem(invoiceId, itemId, user) {
@@ -65,12 +70,8 @@ function removeItem(invoiceId, itemId, user) {
   if (inv.status !== 'open') throw bad('invoice_closed');
   const it = db.prepare('SELECT * FROM invoice_items WHERE id = ? AND invoice_id = ?').get(itemId, invoiceId);
   if (!it) throw notFound('item_not_found');
+  if (it.product_id) stock.reverseLine(it, { user, label: `#${invoiceId} · removed from order` });
   db.prepare('DELETE FROM invoice_items WHERE id = ?').run(itemId);
-  if (it.product_id) {
-    db.prepare('UPDATE products SET stock = stock + ? WHERE id = ?').run(it.qty, it.product_id);
-    db.prepare("INSERT INTO stock_movements(product_id, type, qty, unit_cost, invoice_id, note, user_id, created_at) VALUES(?, 'return', ?, ?, ?, 'removed from order', ?, ?)")
-      .run(it.product_id, it.qty, it.cost, invoiceId, user.id, Date.now());
-  }
   recalcItems(invoiceId);
   audit(user.id, 'item.remove', { invoice: invoiceId, item: it.name, qty: it.qty });
 }
@@ -80,6 +81,13 @@ function removeItem(invoiceId, itemId, user) {
  * on the customer's debt account.
  * opts: { discount, payments: [{method, amount}], customer_id, note }
  */
+// Only customers the owner or a manager has allowed may owe money (Customers → the customer → Edit → "may buy on credit").
+// Paying back a debt never needs it; only new money on credit does.
+function creditAllowed(customerId) {
+  const c = db.prepare('SELECT name, credit_ok FROM customers WHERE id = ?').get(customerId);
+  if (c && !c.credit_ok) throw bad('credit_not_allowed', { customer: c.name });
+}
+
 function settle(invoiceId, opts, user, shift) {
   const inv = getInvoice(invoiceId);
   if (inv.status !== 'open') throw bad('invoice_closed');
@@ -102,6 +110,7 @@ function settle(invoiceId, opts, user, shift) {
   const remaining = money(total - paid);
   const customerId = opts.customer_id || inv.customer_id || null;
   if (remaining > 0 && !customerId) throw bad('debt_needs_customer');
+  if (remaining > 0) creditAllowed(customerId);
   if (customerId && !db.prepare('SELECT id FROM customers WHERE id = ?').get(customerId)) throw notFound('customer_not_found');
 
   const now = Date.now();
@@ -154,9 +163,7 @@ function refund(invoiceId, { reason, method = 'cash', restock = true }, user, sh
   }
   if (restock) {
     for (const it of db.prepare('SELECT * FROM invoice_items WHERE invoice_id = ? AND product_id IS NOT NULL').all(invoiceId)) {
-      db.prepare('UPDATE products SET stock = stock + ? WHERE id = ?').run(it.qty, it.product_id);
-      db.prepare("INSERT INTO stock_movements(product_id, type, qty, unit_cost, invoice_id, note, user_id, created_at) VALUES(?, 'return', ?, ?, ?, 'refund', ?, ?)")
-        .run(it.product_id, it.qty, it.cost, invoiceId, user.id, now);
+      stock.reverseLine(it, { user, label: `#${invoiceId} · refund` });
     }
   }
   db.prepare("UPDATE invoices SET status = 'void', void_reason = ? WHERE id = ?").run(reason || null, invoiceId);
@@ -196,19 +203,15 @@ function editInvoice(invoiceId, { items, method = 'cash', customer_id, reason },
     const p = db.prepare('SELECT * FROM products WHERE id = ?').get(pid);
     if (!p) throw notFound('product_not_found');
     if (delta > 0) { // add pieces at today's price
-      if (p.stock < delta) throw bad('insufficient_stock', { product: p.name, stock: p.stock });
-      db.prepare('INSERT INTO invoice_items(invoice_id, product_id, name, qty, price, cost, created_at) VALUES(?,?,?,?,?,?,?)').run(invoiceId, pid, p.name, delta, p.sell_price, p.cost_price, now);
-      db.prepare('UPDATE products SET stock = stock - ? WHERE id = ?').run(delta, pid);
-      db.prepare("INSERT INTO stock_movements(product_id, type, qty, unit_cost, invoice_id, note, user_id, created_at) VALUES(?, 'sale', ?, ?, ?, 'invoice edited', ?, ?)").run(pid, -delta, p.cost_price, invoiceId, user.id, now);
-    } else { // take pieces off, newest lines first, and put them back on the shelf
+      sellLine(invoiceId, p, delta, user, now, `#${invoiceId} · invoice edited`);
+    } else { // take pieces off, newest lines first, and put their stock back on the shelf
       let left = -delta;
       for (const row of before.filter((x) => x.product_id === pid).reverse()) {
         if (left <= 0) break;
         const take = Math.min(left, row.qty);
+        stock.reverseLine(row, { user, label: `#${invoiceId} · invoice edited`, fraction: take / row.qty });
         if (take >= row.qty) db.prepare('DELETE FROM invoice_items WHERE id = ?').run(row.id);
         else db.prepare('UPDATE invoice_items SET qty = qty - ? WHERE id = ?').run(take, row.id);
-        db.prepare('UPDATE products SET stock = stock + ? WHERE id = ?').run(take, pid);
-        db.prepare("INSERT INTO stock_movements(product_id, type, qty, unit_cost, invoice_id, note, user_id, created_at) VALUES(?, 'return', ?, ?, ?, 'invoice edited', ?, ?)").run(pid, take, row.cost, invoiceId, user.id, now);
         left -= take;
       }
     }
@@ -229,6 +232,7 @@ function editInvoice(invoiceId, { items, method = 'cash', customer_id, reason },
   if (diff > 0) {
     if (method === 'credit') {
       if (!customerId) throw bad('debt_needs_customer');
+      creditAllowed(customerId);
       ledger.run(customerId, diff, invoiceId, 'invoice edited', user.id, now);
     } else {
       if (!METHODS.includes(method)) throw bad('invalid_method');
@@ -266,6 +270,9 @@ function invoiceDetail(id) {
   if (inv.session_id) {
     inv.session = db.prepare('SELECT s.*, c.name console_name, c.type console_type FROM sessions s JOIN consoles c ON c.id = s.console_id WHERE s.id = ?').get(inv.session_id);
     inv.session.segments = db.prepare('SELECT g.*, c.name console_name FROM session_segments g JOIN consoles c ON c.id = g.console_id WHERE session_id = ? ORDER BY g.id').all(inv.session_id);
+    // one bill per group: every room/table on this bill, each with its own playtime (the bill's own session first)
+    inv.sessions = db.prepare(`SELECT s.id, s.minutes, s.time_amount, s.discount_pct, c.name console_name, c.type console_type FROM sessions s
+      JOIN consoles c ON c.id = s.console_id WHERE s.invoice_id = ? ORDER BY s.id = ? DESC, s.id`).all(id, inv.session_id);
   }
   return inv;
 }

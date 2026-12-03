@@ -34,9 +34,16 @@ const STATE_FILE = () => path.join(app.getPath('userData'), 'window.json');
 function loadWindowState() {
   try {
     const s = JSON.parse(fs.readFileSync(STATE_FILE(), 'utf8'));
-    const area = screen.getDisplayMatching(s.bounds).workArea;
-    const visible = s.bounds.x < area.x + area.width && s.bounds.x + s.bounds.width > area.x && s.bounds.y < area.y + area.height && s.bounds.y + s.bounds.height > area.y;
-    return visible ? s : { maximized: true };
+    const b = s.bounds;
+    if (![b.x, b.y, b.width, b.height].every(Number.isSafeInteger) || b.width <= 0 || b.height <= 0) return { maximized: true };
+    const area = screen.getDisplayMatching(b).workArea;
+    const width = Math.min(area.width, Math.max(960, b.width));
+    const height = Math.min(area.height, Math.max(620, b.height));
+    return { maximized: s.maximized === true, bounds: {
+      width, height,
+      x: Math.max(area.x, Math.min(b.x, area.x + area.width - width)),
+      y: Math.max(area.y, Math.min(b.y, area.y + area.height - height)),
+    } };
   } catch { return { maximized: true }; }
 }
 function saveWindowState() {
@@ -45,7 +52,7 @@ function saveWindowState() {
 }
 
 /* ---------- menu (follows the app's language) ---------- */
-const PAGES = [['floor', 'الغرف', 'Rooms'], ['pos', 'بيع سريع', 'Quick sale'], ['reservations', 'الحجوزات', 'Reservations'], ['customers', 'العملاء والديون', 'Customers & debts'],
+const PAGES = [['floor', 'الصالة', 'Floor'], ['pos', 'بيع سريع', 'Quick sale'], ['reservations', 'الحجوزات', 'Reservations'], ['customers', 'العملاء والديون', 'Customers & debts'],
   ['invoices', 'الفواتير', 'Invoices'], ['inventory', 'المخزن', 'Inventory'], ['shift', 'الوردية', 'Shift'], ['reports', 'التقارير', 'Reports'], ['settings', 'الإعدادات', 'Settings']];
 function buildMenu() {
   const go = (page) => win && win.webContents.send('psm:navigate', page);
@@ -65,7 +72,7 @@ function buildMenu() {
     {
       label: L('عرض', 'View'),
       submenu: [
-        { label: L('تحديث', 'Reload'), accelerator: 'F5', click: () => win && win.webContents.reload() },
+        { label: L('تحديث', 'Reload'), accelerator: 'F5', click: () => win && loadAppPage(win) },
         { label: L('ملء الشاشة', 'Full screen'), accelerator: 'F11', click: () => win && win.setFullScreen(!win.isFullScreen()) },
         { type: 'separator' },
         { label: L('تكبير', 'Zoom in'), accelerator: 'CmdOrCtrl+=', click: () => zoom(0.5) },
@@ -111,13 +118,42 @@ function busyState() {
   } catch { return { sessions: 0, shift: false }; }
 }
 
+function loadAppPage(window) {
+  if (!info) return;
+  const current = window.webContents.getURL();
+  const url = isOurs(current) ? current : ORIGIN() + '/';
+  window.loadURL(url).catch((err) => {
+    if (err.code !== 'ERR_ABORTED') showPageError(window, err.message);
+  });
+}
+
+let pageErrorOpen = false;
+async function showPageError(window, detail) {
+  if (quitting || window.isDestroyed() || pageErrorOpen) return;
+  pageErrorOpen = true;
+  window.show();
+  try {
+    const { response } = await dialog.showMessageBox(window, {
+      type: 'error', title: APP_NAME, message: L('تعذر عرض البرنامج.', 'crft Play could not display the page.'),
+      detail, buttons: [L('إعادة المحاولة', 'Retry'), L('فتح في المتصفح', 'Open in browser'), L('إغلاق الرسالة', 'Dismiss')],
+      defaultId: 0, cancelId: 2, noLink: true,
+    });
+    if (window.isDestroyed()) return;
+    if (response === 0) loadAppPage(window);
+    if (response === 1) await shell.openExternal(ORIGIN() + '/');
+  } finally {
+    pageErrorOpen = false;
+  }
+}
+
 function createWindow() {
   const st = loadWindowState();
+  const area = (st.bounds ? screen.getDisplayMatching(st.bounds) : screen.getPrimaryDisplay()).workArea;
   win = new BrowserWindow({
-    ...(st.bounds || { width: 1366, height: 860 }),
-    minWidth: 960,
-    minHeight: 620,
-    show: false,
+    ...(st.bounds || { width: Math.min(1366, area.width), height: Math.min(860, area.height) }),
+    minWidth: Math.min(960, area.width),
+    minHeight: Math.min(620, area.height),
+    show: true,
     title: APP_NAME,
     icon: ICON,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#111111' : '#f3f1ec',
@@ -125,7 +161,7 @@ function createWindow() {
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false, preload: path.join(__dirname, 'preload.js') },
   });
   if (st.maximized) win.maximize();
-  win.once('ready-to-show', () => win.show());
+  win.focus();
   win.on('resize', saveWindowState);
   win.on('move', saveWindowState);
   win.on('maximize', saveWindowState);
@@ -174,7 +210,7 @@ function createWindow() {
 
   // Ask before closing while rooms are running or a shift is open.
   win.on('close', (e) => {
-    if (quitting) return;
+    if (quitting || !info) return;
     const b = busyState();
     if (!b.sessions && !b.shift) return;
     const parts = [];
@@ -190,8 +226,11 @@ function createWindow() {
     e.preventDefault();
     if (choice === 0) win.minimize();
   });
-  win.on('closed', () => { win = null; });
-  win.loadURL(`${ORIGIN()}/`);
+  win.on('closed', () => { win = null; app.quit(); });
+  const appWindow = win;
+  win.webContents.on('render-process-gone', (_event, details) => {
+    if (info && details.reason !== 'clean-exit') showPageError(appWindow, details.reason);
+  });
 }
 
 /* ---------- desktop functions the page may call (see preload.js) ---------- */
@@ -241,7 +280,12 @@ ipcMain.handle('psm:restoreBackup', async (_e, name) => {
 });
 
 app.on('second-instance', () => {
-  if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
+  const target = win || activation;
+  if (!target || target.isDestroyed()) return;
+  if (target.isMinimized()) target.restore();
+  target.show();
+  target.focus();
+  if (target === win && info && !win.webContents.isLoadingMainFrame() && (!isOurs(win.webContents.getURL()) || win.webContents.isCrashed())) loadAppPage(win);
 });
 
 require('./printing').register();
@@ -328,13 +372,19 @@ async function startApp() {
   if (started) return;
   started = true;
   try {
+    createWindow();
+    if (activation) activation.destroy();
+    await win.loadFile(path.join(__dirname, 'starting.html'));
+    if (quitting || !win) return;
     const { start } = require('../server');
     info = await start(3000);
   } catch (err) {
+    if (quitting) return;
     dialog.showErrorBox(APP_NAME, `تعذر تشغيل البرنامج / Could not start:\n${err.stack || err.message}`);
-    app.quit();
+    app.exit(1);
     return;
   }
+  if (quitting || !win) return;
   // a till should come back by itself after a restart or power cut: switched on once, the first time the installed app runs
   if (app.isPackaged) {
     const mark = path.join(app.getPath('userData'), 'autostart-set');
@@ -352,8 +402,8 @@ async function startApp() {
     } catch { /* nothing to move, or no permission: fine */ }
   }
   try { lang = require('../src/db').settings().language === 'en' ? 'en' : 'ar'; } catch { /* default */ }
-  createWindow();
   buildMenu();
+  loadAppPage(win);
   // a crft account: keep its token renewed, and say so a week before the subscription ends
   if (checkLicence) {
     account.keepFresh({ app: 'play', machineId: lic.machineId, file: LIC_FILE, log: (m) => console.log(m), onUpdateRequired: () => startUpdater()?.check() });
@@ -365,7 +415,6 @@ async function startApp() {
       detail: 'كلّم crft للتجديد. · Contact crft to renew it.',
     }), 3000);
   }
-  if (activation) activation.destroy(); // the main window exists first, so closing this one doesn't quit the app
 }
 
 app.on('before-quit', () => { quitting = true; saveWindowState(); });

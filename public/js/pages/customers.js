@@ -1,5 +1,5 @@
 import { t } from '../i18n.js';
-import { get, post, put, esc, money, moneyText, icon, modal, field, opt, formBox, toast, toastErr, delegate, fmtDateTime, busy } from '../core.js';
+import { get, post, put, esc, money, moneyText, icon, modal, field, opt, formBox, toast, toastErr, delegate, fmtDateTime, busy, can } from '../core.js';
 import { newCustomerDialog, loadCustomers, METHODS, showReceipt } from './shared.js';
 
 export async function render(root) {
@@ -16,7 +16,7 @@ export async function render(root) {
         <div class="card-head"><input type="search" data-search placeholder="${t('search_name_phone')}" value="${esc(q)}" style="max-width:320px">
           <label class="check"><input type="checkbox" data-debt ${debtOnly ? 'checked' : ''}> ${t('with_debt_only')}</label></div>
         <div class="table-wrap"><table><thead><tr><th>${t('name')}</th><th>${t('phone')}</th><th>${t('notes')}</th><th class="n">${t('balance')}</th></tr></thead>
-        <tbody>${list.map((c) => `<tr class="clickable" data-act="open" data-id="${c.id}"><td><b>${esc(c.name)}</b></td><td class="num">${esc(c.phone || '')}</td>
+        <tbody>${list.map((c) => `<tr class="clickable" data-act="open" data-id="${c.id}"><td><b>${esc(c.name)}</b>${c.credit_ok ? ` <span class="pill info" title="${t('credit_ok')}">🧾 ${t('credit')}</span>` : ''}</td><td class="num">${esc(c.phone || '')}</td>
           <td class="muted">${esc(c.notes || '')}</td><td class="n">${c.balance > 0.001 ? `<span class="pill crit">${moneyText(c.balance)}</span>` : `<span class="muted">0</span>`}</td></tr>`).join('')
           || `<tr><td colspan="4" class="empty">${t('no_customers')}</td></tr>`}</tbody></table></div></div>`;
     const s = root.querySelector('[data-search]');
@@ -37,6 +37,7 @@ export async function customerDialog(id) {
   const body = `
     <div class="row"><span class="num">${esc(c.phone || '')}</span><span class="muted">${esc(c.notes || '')}</span><span class="spacer" style="flex:1"></span>
       <button class="btn btn-sm" data-act="edit">${icon('edit')} ${t('edit')}</button></div>
+    <div class="banner ${c.credit_ok ? 'info' : 'warn'}">🧾 ${c.credit_ok ? t('credit_ok_yes') : t('credit_ok_no')}</div>
     <div class="kpis"><div class="kpi"><div class="label">${t('balance')}</div><div class="value ${c.balance > 0 ? 'neg' : ''}">${money(c.balance)}</div></div></div>
     ${c.balance > 0.001 ? `<div class="card stack" style="box-shadow:none"><h3>${t('pay_debt')}</h3><div class="form-grid">
       ${field(t('amount'), `<input type="number" name="amount" min="0" step="any" value="${c.balance}">`)}
@@ -65,8 +66,11 @@ export async function customerDialog(id) {
       }),
       inv: async (r) => showReceipt(await get(`/invoices/${r.dataset.id}`)),
       edit: async () => {
-        const v = await formBox(t('edit'), field(t('name'), `<input name="name" value="${esc(c.name)}" required>`) + field(t('phone'), `<input name="phone" value="${esc(c.phone || '')}">`) + field(t('notes'), `<input name="notes" value="${esc(c.notes || '')}">`));
+        // only the owner / a manager sees (and can change) whether this customer may owe money
+        const v = await formBox(t('edit'), field(t('name'), `<input name="name" value="${esc(c.name)}" required>`) + field(t('phone'), `<input name="phone" value="${esc(c.phone || '')}">`) + field(t('notes'), `<input name="notes" value="${esc(c.notes || '')}">`)
+          + (can('credit') ? `<label class="check" style="grid-column:1/-1"><input type="checkbox" name="credit_ok" ${c.credit_ok ? 'checked' : ''}> 🧾 ${t('credit_ok')}</label><p class="muted small" style="grid-column:1/-1;margin:0">${t('credit_ok_hint')}</p>` : ''));
         if (!v) return;
+        if (!can('credit')) delete v.credit_ok;
         try { await put(`/customers/${id}`, v); await loadCustomers(true); toast(t('saved')); close(); customerDialog(id); } catch (err) { toastErr(err); }
       },
     }),

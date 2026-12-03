@@ -70,7 +70,7 @@ async function main() {
   assert.strictEqual(s.items_amount, 40);
   assert.ok(Math.abs(s.time_amount - (40 + 12.5)) <= 1, 'time amount ' + s.time_amount); // 1 h at 40 + 30 min at 25 (one fixed price per room), rounded up
 
-  const cust = await api('POST', '/customers', { name: 'Ahmed', phone: '01000000000' });
+  const cust = await api('POST', '/customers', { name: 'Ahmed', phone: '01000000000', credit_ok: true });
   // Unpaid remainder without a customer is rejected.
   await api('POST', '/sessions/' + s.id + '/checkout', { payments: [{ method: 'cash', amount: 50 }] }, 400);
   const inv = await api('POST', '/sessions/' + s.id + '/checkout', {
@@ -272,7 +272,7 @@ async function main() {
   assert.strictEqual(shAfter.expected_card, money(shBefore.expected_card - half));
   assert.strictEqual(shAfter.expected_cash, money(shBefore.expected_cash - (now2.total - half)));
   // refunding a credit bill the customer already partly paid: no negative balance, the paid part goes back in cash
-  const cust2 = await api('POST', '/customers', { name: 'Credit test' });
+  const cust2 = await api('POST', '/customers', { name: 'Credit test', credit_ok: true });
   const creditSale = await api('POST', '/sales', { items: [{ product_id: water.id, qty: 10 }], payments: [], customer_id: cust2.id }); // 100 on credit
   await api('POST', '/customers/' + cust2.id + '/pay', { amount: 60, method: 'cash' });
   const cashBeforeRefund = (await api('GET', '/shifts/current')).expected_cash;
@@ -290,13 +290,45 @@ async function main() {
   assert.strictEqual(freeInv.total, 0);
   // a cashier can't open other cashiers' invoices from other shifts, nor edit an owner account
   await api('GET', '/invoices/1', null, 403);
-  const ownerId = (await api('GET', '/login-info')).staff.find((x) => x.role === 'admin').id;
+  const ownerId = (await api('GET', '/login-info')).staff.find((x) => x.role === 'owner').id;
   token = admTok;
-  const manager = await api('POST', '/users', { username: 'mgr', name: 'Manager', password: '2222', role: 'cashier', perms: ['manage'] });
+  const manager = await api('POST', '/users', { username: 'mgr', name: 'Manager', password: '2222', role: 'manager', perms: [] });
   token = (await api('POST', '/login', { username: 'mgr', password: '2222' })).token;
   await api('POST', '/users', { id: ownerId, name: 'Owner', role: 'cashier', password: 'hacked' }, 403);
   token = admTok;
-  void manager;
+  assert.deepStrictEqual(manager.perms.sort(), ['credit','discount','expenses','inventory','refund','reports']);
+  const { setSettings } = require('../src/db');
+  setSettings({ online_menu: '1', online_booking: '1', online_slug: 'test-lounge' });
+  try {
+    const guestPage = await fetch(base + '/guest', {headers:{'x-crft-guest':'127.0.0.2'}});
+    assert.strictEqual(guestPage.status, 200);
+    assert.ok((await guestPage.text()).includes('/m/test-lounge'));
+    const nextWeek = new Date(Date.now() + 7 * 86400000);
+    const date = new Date(nextWeek - nextWeek.getTimezoneOffset()*60000).toISOString().slice(0,10);
+    const guest = {kind:'book', name:'Guest', phone:'+201012345678', room: ps5.id, date, time:'18:00', hours:1, device:'0123456789abcdef'};
+    const send = () => fetch(base+'/guest/order',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(guest)});
+    const first = await send(), second = await send();
+    assert.strictEqual(first.status,200);
+    assert.strictEqual(second.status,200);
+    assert.strictEqual((await send()).status,429);
+    const codes = [(await first.json()).token,(await second.json()).token];
+    const tracking = async i => (await (await fetch(base+'/guest/t/'+codes[i]+'.json')).json()).step;
+    token = (await api('POST','/login',{username:'lim',password:'1111'})).token;
+    await api('GET','/users',null,403);
+    const queue = await api('GET','/reservations/requests');
+    assert.strictEqual(await tracking(0),'pending');
+    const saved = await api('POST','/reservations/requests/'+queue[0].id,{status:'accepted'});
+    await api('POST','/reservations/requests/'+queue[0].id,{status:'accepted'},409);
+    await api('POST','/reservations/requests/'+queue[1].id,{status:'accepted'},409);
+    await api('POST','/reservations/requests/'+queue[1].id,{status:'rejected',reason:'Room is booked'});
+    assert.strictEqual(await tracking(0),'accepted');
+    assert.strictEqual(await tracking(1),'rejected');
+    await api('POST','/reservations/'+saved.reservation_id+'/status',{status:'cancelled'});
+    assert.strictEqual(await tracking(0),'cancelled');
+  } finally {
+    setSettings({online_menu:'0',online_slug:''});
+    token = admTok;
+  }
 
   // ---- edit a paid invoice: a forgotten drink is added, paid by Visa; then one is taken off and given back in cash ----
   const pepsiNow = (await api('GET', '/products')).find((x) => x.id === pepsi.id);
@@ -329,6 +361,38 @@ async function main() {
   assert.ok(b.name.endsWith('.db'));
   const audit = await api('GET', '/audit');
   assert.ok(audit.length > 10);
+
+  // Remote control: Settings → Devices. Only the owner switches "open from home" on or off; a manager can't.
+  let rem = await api('GET', '/remote');
+  assert.strictEqual(rem.wanted, false);
+  assert.ok(Array.isArray(rem.addresses));
+  rem = await api('PUT', '/settings', { remote_link: '1' });
+  assert.strictEqual(rem.remote_link, '1');
+  assert.strictEqual((await api('GET', '/remote')).wanted, true);
+  const mgr = await api('POST', '/users', { name: 'Mona', role: 'manager', password: 'mona1234', perms: [] });
+  const ownerToken = token;
+  token = (await api('POST', '/login', { user_id: mgr.id, password: 'mona1234' })).token;
+  await api('PUT', '/settings', { remote_link: '0' }, 403);
+  token = ownerToken;
+
+  // What comes down the link from remote.crft.live reaches this PC with the sign-in header (cookies never travel it)
+  let ownerOn = true;
+  const link = require('../src/remote-link')({ port: () => server.address().port, token: () => '', enabled: () => false, owner: () => ownerOn });
+  const through = (headers) => new Promise((resolve) => {
+    const got = { status: 0, body: '' };
+    link.handle({ send(raw) {
+      const m = JSON.parse(raw);
+      if (m.t === 'head') got.status = m.status;
+      if (m.t === 'chunk') got.body += Buffer.from(m.data, 'base64').toString();
+      if (m.t === 'end' || m.t === 'err') resolve(got);
+    } }, { id: 1, method: 'GET', path: '/api/me', headers });
+  });
+  assert.strictEqual((await through({ authorization: 'Bearer ' + token })).status, 200);
+  assert.strictEqual((await through({ cookie: 'psm_token=' + token })).status, 401);   // a cookie is dropped on the way
+  ownerOn = false;
+  assert.strictEqual((await through({ authorization: 'Bearer ' + token })).status, 403);
+  link.close();
+  await api('PUT', '/settings', { remote_link: '0' });
 
   console.log('All smoke tests passed ✔');
 }
