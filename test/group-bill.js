@@ -35,6 +35,7 @@ async function main() {
   const { server } = await startServer(0);
   base = `http://127.0.0.1:${server.address().port}`;
   token = (await api('POST', '/login', { username: 'admin', password: 'admin' })).token;
+  await api('POST', '/me/password', { current: 'admin', password: 'owner-pass' }); // nothing opens on the factory password
   await api('PUT', '/settings', { round_to: '0', min_minutes: '0', grace_minutes: '0' }); // exact money, easy to check
   await api('POST', '/shifts/open', { opening_cash: 0 });
 

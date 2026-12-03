@@ -85,6 +85,7 @@ r.post('/me/password', h((req, res) => {
   const u = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
   if (!verifyPassword(req.body.current || '', u.password_hash)) throw bad('wrong_password');
   if (String(req.body.password || '').length < 4) throw bad('password_too_short');
+  if (String(req.body.password) === 'admin') throw bad('password_is_default');
   db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(req.body.password), u.id);
   audit(u.id, 'password.change', null);
   res.json({ ok: true });

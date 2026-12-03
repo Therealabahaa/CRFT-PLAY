@@ -1,8 +1,11 @@
 import { t, lang, setLang, applyDir, setDefaultLang } from './i18n.js';
-import { state, authToken, get, post, esc, icon, can, errText, ls, fmtTime, planOk, lockedHtml, PLAN_NAMES } from './core.js';
+import { state, authToken, get, post, esc, icon, can, errText, toast, toastErr, formBox, field, ls, fmtTime, planOk, lockedHtml, PLAN_NAMES } from './core.js';
 
 // plan: the bundle a page needs (src/plan.js); below it the page shows 🔒 and a short note instead
+// The side menu in the same order as crft Café: the shift first, then where the selling happens, then the records,
+// then the owner's pages (Staff and Settings).
 const PAGES = [
+  { id: 'shift', icon: 'clock', mod: './pages/shift.js' },
   { id: 'floor', icon: 'gamepad', mod: './pages/floor.js' },
   { id: 'pos', icon: 'cart', mod: './pages/pos.js' },
   { id: 'reservations', icon: 'calendar', mod: './pages/reservations.js', plan: 'pro' },
@@ -10,9 +13,9 @@ const PAGES = [
   { id: 'invoices', icon: 'receipt', mod: './pages/invoices.js' },
   { id: 'inventory', icon: 'box', mod: './pages/inventory.js', plan: 'pro' },
   { id: 'expenses', icon: 'wallet', mod: './pages/expenses.js', perm: 'expenses', plan: 'pro' },
-  { id: 'shift', icon: 'clock', mod: './pages/shift.js' },
   { id: 'reports', icon: 'chart', mod: './pages/reports.js', perm: 'reports', plan: 'pro' },
-  { id: 'settings', icon: 'cog', mod: './pages/settings.js' },
+  { id: 'staff', icon: 'shield', mod: './pages/staff.js', perm: 'manage' },
+  { id: 'settings', icon: 'cog', mod: './pages/settings.js', perm: 'manage' },
 ];
 
 const app = document.getElementById('app');
@@ -123,14 +126,14 @@ function renderShell() {
         <a href="#/shift" id="shift-pill" class="me-shift"></a>
         <div class="side-tools">
           <button class="side-btn icon" id="theme-btn" title="${t('theme')}" aria-label="${t('theme')}">${icon('moon')}</button>
-          <button class="side-btn icon" id="lang-btn" title="${t('tab.language')}">${icon('globe')} ${lang() === 'ar' ? 'EN' : 'ع'}</button>
-          <span class="spacer"></span><span class="num side-clock" id="clock"></span>
+          <button class="side-btn icon" id="lang-btn" title="${t('tab.language')}">${lang() === 'ar' ? 'EN' : 'ع'}</button>
+          <button class="side-btn icon" id="pw-btn" title="${t('change_password')}" aria-label="${t('change_password')}">${icon('shield')}</button>
+          <span class="spacer"></span>
+          <button class="side-btn" id="logout-btn" title="${t('logout')}">${icon('logout')} ${t('logout_short')}</button>
         </div>
-        <button class="side-btn" id="logout-btn">${icon('logout')} ${t('logout')}</button>
       </div>
     </aside>
     <div class="main">
-      ${state.defaultPassword ? `<div class="banner crit" style="margin:20px 24px 0">${icon('alert')} ${t('default_password_warning')} <a href="#/settings?tab=account">${t('change_password')}</a></div>` : ''}
       <div id="page"></div>
     </div>
   </div>`;
@@ -150,6 +153,17 @@ function renderShell() {
     const dark = document.documentElement.dataset.theme === 'dark' || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
     ls('psm_theme', dark ? 'light' : 'dark');
     applyTheme();
+  };
+  // Change my password: for everyone, from the side menu (as in crft Café)
+  app.querySelector('#pw-btn').onclick = async () => {
+    const v = await formBox(t('change_my_password'),
+      field(t('current_password'), '<input type="password" name="current" autocomplete="current-password" required>', 'span-2') +
+      field(t('new_password'), '<input type="password" name="password" maxlength="40" autocomplete="new-password" required>') +
+      field(t('confirm_password'), '<input type="password" name="password2" maxlength="40" autocomplete="new-password" required>'),
+      { validate: (x) => (x.password.length < 4 ? t('err.password_too_short') : x.password !== x.password2 ? t('passwords_dont_match') : null) });
+    if (!v) return;
+    try { await post('/me/password', { current: v.current, password: v.password }); toast(t('password_changed')); }
+    catch (err) { toastErr(err); }
   };
   app.querySelector('#logout-btn').onclick = async () => {
     try { await post('/logout'); } catch { /* ignore */ }
@@ -195,10 +209,45 @@ async function route() {
   }
 }
 
+// First sign-in with the factory password: a new one is chosen before anything else opens (the server refuses the rest until then).
+function renderSetPassword() {
+  if (cleanup) { cleanup(); cleanup = null; }
+  app.innerHTML = `<main class="signin">
+    <section class="si-brand"><div class="si-grid"></div><div class="si-glow"></div>
+      <div class="si-brandin"><img class="si-mark" src="/crft-mark.png" alt="crft."><h1>${t('app_name')}</h1><p>${t('si_tagline')}</p></div></section>
+    <section class="si-panel"><form class="si-inner" id="np-form">
+      <header><h2>${t('np_title')}</h2><p>${t('np_hint')}</p></header>
+      <label class="si-field"><span>${t('new_password')}</span><input id="np-1" type="password" maxlength="40" autocomplete="new-password"></label>
+      <label class="si-field"><span>${t('confirm_password')}</span><input id="np-2" type="password" maxlength="40" autocomplete="new-password"></label>
+      <p class="si-status" id="np-status" role="status">&nbsp;</p>
+      <button class="si-btn" id="np-go">${t('np_save')}</button>
+      <button type="button" class="btn btn-ghost btn-sm si-lang" id="np-out">${icon('logout')} ${t('logout')}</button>
+    </form></section></main>`;
+  const $ = (q) => app.querySelector(q);
+  const status = $('#np-status');
+  const say = (m) => { status.textContent = m; status.className = 'si-status bad'; };
+  $('#np-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const a = $('#np-1').value, b = $('#np-2').value;
+    if (a.length < 4) return say(t('err.password_too_short'));
+    if (a === 'admin') return say(t('err.password_is_default'));
+    if (a !== b) return say(t('passwords_dont_match'));
+    $('#np-go').disabled = true;
+    try {
+      await post('/me/password', { current: 'admin', password: a });
+      toast(t('password_changed'));
+      await boot();
+    } catch (err) { $('#np-go').disabled = false; say(errText(err)); }
+  });
+  $('#np-out').onclick = async () => { try { await post('/logout'); } catch { /* ignore */ } authToken.set(''); state.user = null; renderLogin(); };
+  $('#np-1').focus();
+}
+
 async function boot() {
   const me = await get('/me');
   state.user = me.user;
   state.defaultPassword = me.default_password;
+  if (me.default_password) return renderSetPassword();
   state.discountLimit = me.discount_limit;
   state.plan = me.plan || 'max';
   state.settings = await get('/settings');

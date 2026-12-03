@@ -376,6 +376,17 @@ async function startApp() {
     if (activation) activation.destroy();
     await win.loadFile(path.join(__dirname, 'starting.html'));
     if (quitting || !win) return;
+    // PDF files for the Telegram bot (a report, a shift, the stock — src/telegram-tools.js): the Arabic page is drawn by Chromium
+    // in a hidden window, so the letters join, and saved as an A4 PDF. Scripts are off there; the page is only the table the server built.
+    global.psmPdf = async (html) => {
+      const w = new BrowserWindow({ show: false, webPreferences: { javascript: false, sandbox: true } });
+      const f = path.join(app.getPath('temp'), `crft-play-pdf-${process.pid}-${Date.now()}.html`);
+      try {
+        fs.writeFileSync(f, html, 'utf8');
+        await w.loadFile(f);
+        return await w.webContents.printToPDF({ printBackground: true, preferCSSPageSize: true });
+      } finally { w.destroy(); fs.rm(f, () => {}); }
+    };
     const { start } = require('../server');
     info = await start(3000);
   } catch (err) {

@@ -42,6 +42,12 @@ async function main() {
   const login = await api('POST', '/login', { username: 'admin', password: 'admin' });
   token = login.token;
   assert.ok(login.default_password);
+  // On the factory password nothing opens but "who am I", changing it and signing out — and 'admin' can't be chosen again
+  assert.strictEqual((await api('GET', '/floor', null, 403)).error, 'must_change_password');
+  assert.strictEqual((await api('GET', '/me')).default_password, true);
+  await api('POST', '/me/password', { current: 'admin', password: 'admin' }, 400);
+  await api('POST', '/me/password', { current: 'admin', password: 'owner-pass' });
+  assert.strictEqual((await api('GET', '/me')).default_password, false);
 
   const floor = await api('GET', '/floor');
   assert.strictEqual(floor.consoles.length, 6);

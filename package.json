@@ -9,7 +9,7 @@
     "app": "electron .",
     "server": "node --disable-warning=ExperimentalWarning server.js",
     "start": "node --disable-warning=ExperimentalWarning server.js",
-    "test": "node --disable-warning=ExperimentalWarning test/smoke.js && node test/plans.js && node --disable-warning=ExperimentalWarning test/group-bill.js && node --disable-warning=ExperimentalWarning test/stock.js",
+    "test": "node --disable-warning=ExperimentalWarning test/smoke.js && node test/plans.js && node --disable-warning=ExperimentalWarning test/group-bill.js && node --disable-warning=ExperimentalWarning test/stock.js && node --disable-warning=ExperimentalWarning test/telegram.js",
     "dist": "electron-builder --win nsis"
   },
   "license": "ISC",
@@ -50,6 +50,8 @@
       "icon": "build/icon.png",
       "signAndEditExecutable": false
     },
+    "afterPack": "./build/afterPack.js",
+    "afterAllArtifactBuild": "./build/afterAllArtifactBuild.js",
     "nsis": {
       "oneClick": false,
       "perMachine": false,

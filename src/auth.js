@@ -64,6 +64,7 @@ function readToken(req) {
   return m ? m[1] : null;
 }
 
+const UNTIL_CHANGED = new Set(['/me', '/me/password', '/logout']);
 function requireAuth(req, res, next) {
   const token = readToken(req);
   if (token) {
@@ -72,6 +73,9 @@ function requireAuth(req, res, next) {
     if (row) {
       req.user = publicUser(row);
       req.token = token;
+      // Still on the factory password 'admin'? Nothing opens until it is changed: crft Play answers on the shop Wi-Fi,
+      // where anyone could try admin/admin. Only reading who you are, changing the password and signing out are let through.
+      if (isDefaultPassword(row.password_hash) && !UNTIL_CHANGED.has(req.path)) return res.status(403).json({ error: 'must_change_password' });
       return next();
     }
   }

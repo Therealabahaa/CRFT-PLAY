@@ -3,24 +3,20 @@ import { state, get, download, post, put, del, esc, money, icon, field, opt, for
 import { desktop, printInvoice, openDrawerNoSale, receiptDocument, testInvoice } from '../print.js';
 import { KINDS, kindLabel } from '../kinds.js';
 
-const PERMS = ['discount', 'refund', 'inventory', 'expenses', 'reports'];
-
-// Settings in parts, one shown at a time, in the same order as crft Store and crft Café: what is sold and for how much,
-// what goes on paper, what gets sent, the online menu, other devices (the shop Wi-Fi and opening it from home), who uses
-// the till, and keeping the data safe. The part used last is remembered on this PC.
+// Settings in parts, one shown at a time, laid out like crft Café's: the title and the parts on one line, then the cards
+// of that part in two columns. Rooms and what they cost, what goes on paper, what gets sent, the online menu, and the data
+// and who can reach it (backups, opening it from home or on the shop Wi-Fi). Staff has its own page in the side menu, and
+// "Change my password" is at the bottom of the side menu, as in crft Café. The part used last is remembered on this PC.
 const PART_KEY = 'crft.play.settings.part';
 // old ?tab= links (and bookmarks, and the part remembered by an older version) still land on the part that now holds that tab
-const OLD_TABS = { consoles: 'rooms', packages: 'rooms', general: 'rooms', sales: 'rooms', printing: 'receipts', telegram: 'alerts',
-  users: 'staff', startup: 'devices', remote: 'devices', signins: 'data', backups: 'data', audit: 'data' };
+const OLD_TABS = { consoles: 'rooms', packages: 'rooms', general: 'rooms', sales: 'rooms', language: 'rooms', account: 'rooms', printing: 'receipts',
+  telegram: 'alerts', startup: 'data', remote: 'data', devices: 'data', backups: 'data', audit: 'data' };
 
 export async function render(root) {
-  const manage = can('manage');
-  const parts = manage
-    ? [['rooms', ['consoles', 'packages', 'rules', 'discounts', 'stockrule']], ['receipts', ['receipt', 'printer', 'preview']],
-       ['alerts', ['telegram']], ['online', ['online']], ['devices', ['remote', 'startup']],
-       ['staff', ['staff', 'password', 'language']], ['data', ['backups', 'signins', 'audit']]]
-    : [['account', ['password', 'language']]];
-  const alias = manage ? { ...OLD_TABS, account: 'staff', language: 'staff' } : { language: 'account' };
+  if (['staff', 'users', 'signins'].includes(new URLSearchParams(location.hash.split('?')[1]).get('tab'))) { location.hash = '#/staff'; return; }
+  const parts = [['rooms', ['consoles', 'packages', 'rules', 'discounts', 'stockrule', 'language']], ['receipts', ['receipt', 'printer', 'preview']],
+    ['alerts', ['telegram']], ['online', ['online']], ['data', ['backups', 'remote', 'startup', 'audit']]];
+  const alias = OLD_TABS;
   const known = (k) => parts.some(([p]) => p === k);
   const fromHash = new URLSearchParams(location.hash.split('?')[1]).get('tab');
   const remembered = () => { try { return localStorage.getItem(PART_KEY); } catch { return null; } };
@@ -160,27 +156,6 @@ export async function render(root) {
           <td class="small" style="white-space:pre-line">${esc(String(r.text || '').split('\n').slice(1, 3).join('\n'))}${r.ok ? '' : `<div style="color:var(--crit-ink)">${esc(r.error || '')}</div>`}</td>
           <td class="muted small num">${fmtDateTime(r.created_at)}</td></tr>`).join('')}</tbody></table></div>` : ''}`, { wide: true });
     },
-    async staff() {
-      // Kur's Staff screen: everyone who uses the till, their role and status. Staff sign in by picking their name.
-      const list = await get('/users');
-      root._users = list;
-      return card(`<div class="card-head"><h2>${icon('users')} ${t('staff_title')}</h2><span class="spacer"></span><button class="btn btn-primary" data-act="user">${icon('plus')} ${t('add_staff')}</button></div>
-        <div class="table-wrap"><table><thead><tr><th>${t('name')}</th><th>${t('role')}</th><th>${t('permissions')}</th><th>${t('status')}</th><th></th></tr></thead>
-        <tbody>${list.map((u) => `<tr><td><b>${esc(u.name)}</b>${u.id === state.user.id ? ` <span class="pill info">${t('you')}</span>` : ''}</td>
-          <td>${u.role === 'owner' ? '👑 ' : ''}${t('role.' + u.role)}</td>
-          <td class="small">${u.role === 'owner' ? t('all_permissions') : u.perms.map((p) => t('perm.' + p)).join('، ') || `<span class="muted">${t('cashier_basics')}</span>`}</td>
-          <td>${u.active ? `<span class="pill good"><span class="dot"></span>${t('active')}</span>` : `<span class="pill"><span class="dot"></span>${t('disabled')}</span>`}</td>
-          <td style="text-align:end"><button class="btn btn-sm" data-act="user" data-id="${u.id}">${icon('edit')} ${t('edit')}</button></td></tr>`).join('')}</tbody></table></div>
-        <p class="muted small" style="margin:0">${t('staff_hint')}</p>`, { wide: true });
-    },
-    async password() {
-      return card(`<h2>${icon('shield')} ${t('change_my_password')}</h2>
-        <div class="muted">${esc(state.user.name)} — ${t('role.' + state.user.role)}</div>
-        ${field(t('current_password'), '<input type="password" name="current" autocomplete="current-password">')}
-        ${field(t('new_password'), '<input type="password" name="password" autocomplete="new-password">')}
-        ${field(t('confirm_password'), '<input type="password" name="password2" autocomplete="new-password">')}
-        <div><button class="btn btn-primary" data-act="save-pw">${t('save')}</button></div>`, { tag: 'form', attrs: 'data-pw' });
-    },
     async language() {
       const dev = deviceLang();
       const shop = state.settings.language === 'en' ? 'en' : 'ar';
@@ -193,10 +168,10 @@ export async function render(root) {
             ${choice('en', 'English', 'Left to right', dev === 'en')}
             ${choice('', t('follow_shop_default'), shop === 'ar' ? 'العربية' : 'English', !dev)}
           </div>
-        ${manage ? `<h3 style="margin-top:6px">${t('shop_default_language')}</h3>
+        <h3 style="margin-top:6px">${t('shop_default_language')}</h3>
           <p class="muted small" style="margin:0">${t('shop_default_language_hint')}</p>
           <div class="row"><select data-shop-lang style="max-width:240px">${opt('ar', 'العربية', shop)}${opt('en', 'English', shop)}</select>
-          <button class="btn btn-primary" data-act="save-shop-lang">${t('save')}</button></div>` : ''}`);
+          <button class="btn btn-primary" data-act="save-shop-lang">${t('save')}</button></div>`);
     },
     // 📱 Other devices: a tablet on the shop Wi-Fi, and the owner opening crft Play from home at remote.crft.live (src/remote-link.js)
     async remote() {
@@ -247,15 +222,6 @@ export async function render(root) {
           <td><div class="row" style="justify-content:flex-end">${desktop() ? `<button class="btn btn-sm" data-act="restore" data-name="${esc(f.name)}">↩️ ${t('restore')}</button>` : ''}
             <button class="btn btn-sm" data-act="backup-dl" data-name="${esc(f.name)}">${icon('download')} ${desktop() ? t('save_copy') : t('download')}</button></div></td></tr>`).join('') || `<tr><td colspan="4" class="empty">${t('no_records')}</td></tr>`}</tbody></table></div>`, { wide: true });
     },
-    async signins() {
-      const list = await get('/login-log');
-      return card(`<div class="card-head"><h2>🔑 ${t('tab.signins')}</h2></div>
-        <div class="table-wrap set-scroll"><table><thead><tr><th>${t('time')}</th><th>${t('user')}</th><th>${t('action')}</th><th>${t('result')}</th><th>${t('details')}</th></tr></thead>
-        <tbody>${list.map((l) => `<tr><td class="num">${fmtDateTime(l.created_at)}</td><td>${esc(l.user_name || '—')}</td><td>${t('login.' + l.action)}</td>
-          <td>${l.success ? `<span class="pill good">${icon('check')} ${t('success')}</span>` : `<span class="pill crit">${icon('x')} ${t('failed')}</span>`}</td>
-          <td class="muted small">${l.reason ? esc(t('reason.' + l.reason) === 'reason.' + l.reason ? l.reason : t('reason.' + l.reason)) : ''}</td></tr>`).join('')
-          || `<tr><td colspan="5" class="empty">${t('no_records')}</td></tr>`}</tbody></table></div>`);
-    },
     async audit() {
       const list = await get(`/audit?from=${auditDay}&to=${auditDay}`);
       return card(`<div class="card-head"><h2>📝 ${t('audit_log')}</h2><span class="spacer"></span><input type="date" data-audit-day value="${auditDay}" style="width:auto"></div>
@@ -271,8 +237,8 @@ export async function render(root) {
     const sections = parts.find(([p]) => p === part)[1];
     try { localStorage.setItem(PART_KEY, part); } catch { /* not kept, still shown */ }
     root.innerHTML = `<header class="settings-head"><h1>${t('nav.settings')}</h1>
-      ${parts.length > 1 ? `<nav class="set-tabs" aria-label="${t('nav.settings')}">${parts.map(([p]) =>
-        `<a href="#/settings?tab=${p}" ${p === part ? 'aria-current="page"' : ''}>${t('part.' + p)}</a>`).join('')}</nav>` : ''}</header>
+      <nav class="set-tabs" aria-label="${t('nav.settings')}">${parts.map(([p]) =>
+        `<a href="#/settings?tab=${p}" ${p === part ? 'aria-current="page"' : ''}>${t('part.' + p)}</a>`).join('')}</nav></header>
       <div class="set-grid set-${part}" aria-busy="true"><p class="muted" role="status">${t('settings_loading')}</p></div>`;
     const grid = root.querySelector('.set-grid');
     const html = await Promise.all(sections.map(async (key) => {
@@ -422,18 +388,6 @@ export async function render(root) {
         { validate: (x) => (!x.name.trim() ? t('err.name_required') : null) });
       if (v) run(() => post('/packages', { ...v, id: p?.id }));
     },
-    user: async (b) => {
-      const u = b.dataset.id ? root._users.find((x) => x.id === Number(b.dataset.id)) : null;
-      const v = await formBox(u ? t('edit_staff') : t('add_staff'),
-        field(t('name'), `<input name="name" value="${esc(u?.name || '')}" required>`) +
-        field(t('role'), `<select name="role">${opt('cashier', t('role.cashier'), u?.role)}${state.user.role === 'owner' ? opt('manager', t('role.manager'), u?.role) + opt('owner', '👑 ' + t('role.owner'), u?.role) : ''}</select>`) +
-        field(u ? t('new_password_keep') : t('starting_password'), '<input name="password" type="password" maxlength="40" autocomplete="new-password">', 'span-2') +
-        `<div style="grid-column:1/-1" class="stack"><b class="small">${t('permissions')} <span class="muted">(${t('perms_hint')})</span></b><div class="row">
-          ${PERMS.map((p) => `<label class="check"><input type="checkbox" name="perms" value="${p}" data-multi="1" ${u?.role === 'cashier' && u.perms.includes(p) ? 'checked' : ''}> ${t('perm.' + p)}</label>`).join('')}</div></div>` +
-        (u ? `<label class="check" style="grid-column:1/-1"><input type="checkbox" name="active" ${u.active ? 'checked' : ''}> ${t('active_can_sign_in')}</label>` : ''),
-        { wide: true, validate: (x) => (!x.name.trim() ? t('err.name_required') : (!u && x.password.length < 4) || (x.password && x.password.length < 4) ? t('err.password_too_short') : null) });
-      if (v) run(() => post('/users', { ...v, perms: v.perms || [], id: u?.id, username: u?.username, active: u ? v.active : true }));
-    },
     'save-printing': (b) => busy(b, async () => {
       const form = b.closest('form');
       state.settings = await put('/settings', printingVals(form));
@@ -507,14 +461,6 @@ export async function render(root) {
       const r = await window.psmDesktop.restoreBackup(b.dataset.name);
       if (r && !r.ok && !r.cancelled) toast(`${t('restore_failed')}: ${r.error}`, true);
     },
-    'save-pw': (b) => busy(b, async () => {
-      const v = formVals('[data-pw]');
-      if (v.password !== v.password2) return toast(t('passwords_dont_match'), true);
-      await post('/me/password', v);
-      state.defaultPassword = false;
-      toast(t('password_changed'));
-      setTimeout(() => location.reload(), 600);
-    }),
   });
   await draw();
 }

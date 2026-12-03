@@ -1,8 +1,10 @@
 // Telegram: alerts to the owner and the owner's bot (same approach as Kur).
 // One bot (made with @BotFather) talks to one chat — the owner's own chat or the owners' group.
 // Alerts: shift opened/closed (with the cash difference), refunds, cancelled sessions, expenses, low stock, backup problems.
-// The bot answers questions while the app is open: الأجهزة, تقرير, وردية, مخزون, ديون, حجوزات, مساعدة.
+// The bot answers questions while the app is open: الأجهزة, تقرير, وردية, مخزون, ديون, حجوزات, مساعدة — with buttons, as in crft Café's bot:
+// a keyboard under the chat, menus inside the messages, PDF files, and changes typed in the chat confirmed with ✅ (src/telegram-tools.js).
 const { db, secret, setSecret, money, settings, onCommit } = require('./db');
+const tools = require('./telegram-tools');
 
 const DEFAULTS = { token: '', chat: '', important: true, low_stock: true, shift_report: true, commands: true };
 
@@ -56,6 +58,21 @@ async function sendLong(c, text) { // Telegram allows 4096 characters per messag
   }
   if (cur) parts.push(cur);
   for (const p of parts) await send(c, p);
+}
+
+async function sendTo(c, text, markup) { // a reply with buttons (the keyboard under the chat, or a menu inside the message)
+  const j = await api(c.token, 'sendMessage', { chat_id: c.chat, text: String(text).slice(0, 4000), ...(markup ? { reply_markup: markup } : {}) });
+  if (!j.ok) throw new Error(j.description || 'Telegram error');
+  return j.result;
+}
+async function sendDoc(c, file) {
+  const f = await tools.render(file);
+  const fd = new FormData();
+  fd.append('chat_id', String(c.chat));
+  if (file.caption) fd.append('caption', file.caption);
+  fd.append('document', new Blob([f.buf], { type: f.type }), f.name);
+  const j = await fetch(`https://api.telegram.org/bot${c.token}/sendDocument`, { method: 'POST', body: fd, signal: AbortSignal.timeout(60000) }).then((r) => r.json());
+  if (!j.ok) throw new Error(j.description || 'Telegram refused the file');
 }
 
 async function deliver(c, text, kind) {
@@ -200,14 +217,15 @@ function ansReservations() {
   void from;
   return rows.length ? `📅 حجوزات النهارده:\n${rows.map((r) => `  • ${hm(r.start_at)} — ${r.console_name} — ${r.customer_name}${r.phone ? ` (${r.phone})` : ''}`).join('\n')}` : '📅 مفيش حجوزات باقية النهارده.';
 }
-const HELP = '🤖 اكتب أي كلمة من دول:\n'
+const HELP = '🤖 دوس على الزراير، أو اكتب أي كلمة من دول:\n'
   + '• الغرف — مين بيلعب دلوقتي وحسابه كام\n'
   + '• تقرير — تقرير النهارده (أو: تقرير امبارح / اسبوع / شهر)\n'
   + '• وردية — الوردية الحالية أو آخر وردية\n'
   + '• مخزون — المنتجات اللي قربت تخلص\n'
   + '• ديون — العملاء اللي عليهم فلوس\n'
   + '• حجوزات — حجوزات النهارده\n\n'
-  + 'English works too: rooms, report, shift, stock, debts, reservations.';
+  + '📄 ملفات PDF: تقرير pdf (تقرير اسبوع pdf / تقرير شهر pdf) · وردية pdf (وردية 12 pdf) · مخزون pdf\n\n'
+  + tools.EDIT_HELP;
 
 function answer(text) {
   const w = norm(String(text).replace(/^\//, '').replace(/@\S+/, ''));
@@ -220,6 +238,76 @@ function answer(text) {
   if (/(دين|ديون|debt)/.test(w)) return ansDebts();
   if (/(حجز|reserv)/.test(w)) return ansReservations();
   return `مش فاهم "${String(text).slice(0, 40)}" 🤔\n\n${HELP}`;
+}
+
+/* ---------- buttons: the keyboard under the chat, menus inside messages, ✅ / ❌ for changes ---------- */
+const KEYBOARD = { keyboard: [[{ text: '🎮 الغرف' }, { text: '💰 وردية' }, { text: '📊 تقرير' }], [{ text: '📦 مخزون' }, { text: '📄 ملفات PDF' }, { text: '✏️ تعديل' }], [{ text: '❓ مساعدة' }]],
+  resize_keyboard: true, is_persistent: true };
+const b = (text, data) => ({ text, callback_data: data });
+const MENUS = {
+  main: ['🎮 crft Play — اختار:', [[b('🎮 الغرف', 'q:الغرف'), b('💰 الوردية', 'q:وردية')], [b('📊 التقارير', 'm:report'), b('📄 ملفات PDF', 'm:pdf')],
+    [b('📦 المخزون', 'q:مخزون'), b('💳 الديون', 'q:ديون')], [b('📅 الحجوزات', 'q:حجوزات'), b('✏️ تعديل', 'q:تعديل')]]],
+  report: ['📊 تقرير عن إمتى؟', [[b('النهارده', 'q:تقرير'), b('امبارح', 'q:تقرير امبارح')], [b('آخر أسبوع', 'q:تقرير اسبوع'), b('الشهر ده', 'q:تقرير شهر')], [b('↩️ رجوع', 'm:main')]]],
+  pdf: ['📄 أنهي ملف؟', [[b('📊 تقرير النهارده', 'q:تقرير pdf'), b('📊 تقرير الأسبوع', 'q:تقرير اسبوع pdf')], [b('📊 تقرير الشهر', 'q:تقرير شهر pdf'), b('💰 آخر وردية', 'q:وردية pdf')],
+    [b('📦 المخزون', 'q:مخزون pdf'), b('↩️ رجوع', 'm:main')]]],
+};
+const KEY_WORDS = { '🎮 الغرف': 'الغرف', '💰 وردية': 'وردية', '📊 تقرير': '__report', '📦 مخزون': 'مخزون', '📄 ملفات PDF': '__pdf', '✏️ تعديل': 'تعديل', '❓ مساعدة': 'مساعدة' };
+const pending = new Map(); // a change waiting for ✅: id → { run, choices, from, by, at }
+let nextId = 1;
+
+// in a group, only its admins may change things from the chat; anyone in a private chat with the bot is the owner
+async function canChange(c, chat, from) {
+  if (chat.type === 'private') return true;
+  const j = await api(c.token, 'getChatMember', { chat_id: chat.id, user_id: from.id }).catch(() => ({}));
+  return !!(j.ok && ['creator', 'administrator'].includes(j.result.status));
+}
+
+async function reply(c, text, cmd) { // one typed command (or a pressed button): a file, a change, or an answer
+  const w = norm(String(text).replace(/^\//, '').replace(/@\S+/, ''));
+  const file = tools.fileFor(w, period);
+  if (file) {
+    if (typeof file === 'string') return sendLong(c, file);
+    await sendTo(c, '⏳ بجهز الملف…');
+    return sendDoc(c, file);
+  }
+  if (/^(تعديل|تعديلات|edit)$/.test(w)) return sendLong(c, tools.EDIT_HELP);
+  const ch = tools.change(text);
+  if (ch) {
+    if (typeof ch === 'string') return sendLong(c, ch);
+    if (!cmd || !(await canChange(c, cmd.chat, cmd.from))) return sendLong(c, '🔒 التعديلات من هنا لأدمن الجروب بس.');
+    const id = String(nextId++);
+    pending.set(id, { ...ch, from: cmd.from.id, by: cmd.from.first_name || '', at: Date.now() });
+    for (const [k, v] of pending) if (Date.now() - v.at > 10 * 60000) pending.delete(k);
+    const keys = ch.choices ? [...ch.choices.map(([k, label]) => [b(label, `c:${id}:${k}`)]), [b('❌ إلغاء', 'no:' + id)]] : [[b('✅ تأكيد', 'ok:' + id), b('❌ إلغاء', 'no:' + id)]];
+    return sendTo(c, ch.ask, { inline_keyboard: keys });
+  }
+  const a = answer(text);
+  if (a === HELP) { await sendTo(c, HELP, KEYBOARD); return sendTo(c, MENUS.main[0], { inline_keyboard: MENUS.main[1] }); }
+  if (a) return sendLong(c, a);
+}
+async function onText(c, m) {
+  const key = KEY_WORDS[m.text.trim()];
+  if (key === '__report' || key === '__pdf') { const [t, kb] = MENUS[key === '__pdf' ? 'pdf' : 'report']; return sendTo(c, t, { inline_keyboard: kb }); }
+  return reply(c, key || m.text, { chat: m.chat, from: m.from || {} });
+}
+async function onButton(c, q) {
+  const chat = q.message && q.message.chat;
+  const done = (text, alert = false) => api(c.token, 'answerCallbackQuery', { callback_query_id: q.id, ...(text ? { text, show_alert: alert } : {}) }).catch(() => {});
+  if (!chat || String(chat.id) !== String(c.chat)) return done();
+  const [kind, id, choice] = String(q.data || '').split(':');
+  const edit = (text, kb) => api(c.token, 'editMessageText', { chat_id: chat.id, message_id: q.message.message_id, text, ...(kb ? { reply_markup: { inline_keyboard: kb } } : {}) }).catch(() => {});
+  if (kind === 'm') { await done(); const [t, kb] = MENUS[id] || MENUS.main; return edit(t, kb); }
+  if (kind === 'q') { await done(); return reply(c, String(q.data).slice(2), { chat, from: q.from }); }
+  const p = pending.get(id);
+  if (!p) { await done('الطلب ده خلص أو اتلغى.', true); return edit('⌛ الطلب ده خلص — اكتبه تاني لو لسه عايزه.'); }
+  if (p.from !== q.from.id) return done(`الزرار ده لـ ${p.by || 'اللي طلب التعديل'} بس`, true);
+  pending.delete(id);
+  await done();
+  if (kind === 'no') return edit(`❌ اتلغى.\n${p.ask}`);
+  try {
+    const out = await p.run(kind === 'c' ? choice : undefined);
+    await edit(`${p.ask}\n\n${out}${p.by ? ` — ${p.by}` : ''}`);
+  } catch (e) { await edit(`${p.ask}\n\n⚠️ ما اتعملش: ${e.message || e}`); }
 }
 
 /* ---------- the bot loop: long-polls Telegram while the app is open ---------- */
@@ -238,7 +326,7 @@ async function loop() {
         activeToken = c.token;
         continue;
       }
-      const j = await api(c.token, 'getUpdates', { offset, timeout: 25, allowed_updates: ['message', 'my_chat_member'] }, 40000);
+      const j = await api(c.token, 'getUpdates', { offset, timeout: 25, allowed_updates: ['message', 'my_chat_member', 'callback_query'] }, 40000);
       if (!j.ok) throw new Error(j.description || 'getUpdates failed');
       for (const u of j.result) {
         offset = u.update_id + 1;
@@ -246,17 +334,17 @@ async function loop() {
         if (chat) { seen.set(String(chat.id), { chat_id: String(chat.id), name: chat.title || chat.first_name || '', type: chat.type }); if (seen.size > 20) seen.delete(seen.keys().next().value); }
         const m = u.message;
         if (m && m.migrate_to_chat_id && String(m.chat.id) === String(c.chat)) { saveConfig({ chat: String(m.migrate_to_chat_id) }); continue; }
+        if (u.callback_query) { await onButton(c, u.callback_query).catch((e) => console.error('Telegram button:', e)); continue; }
         if (!m || !m.text || String(m.chat.id) !== String(c.chat)) continue; // only the shop's own chat
-        let reply;
-        try { reply = answer(m.text); } catch (e) { reply = '⚠️ حصل خطأ وأنا بجهز الرد — جرب تاني.'; }
-        if (reply) await sendLong(c, reply).catch(() => {});
+        await onText(c, m).catch((e) => { console.error('Telegram:', e); sendLong(c, '⚠️ حصل خطأ وأنا بجهز الرد — جرب تاني.').catch(() => {}); });
       }
     } catch (e) {
       if (e.name !== 'TimeoutError') await new Promise((r) => setTimeout(r, 15000));
     }
   }
 }
-function start() {
+function start(port) {
+  tools.setPort(port);
   if (process.env.PSM_NO_TG) return;
   setTimeout(() => { loop(); }, 3000);
 }
@@ -284,7 +372,9 @@ async function test() {
   const c = config();
   if (!ready(c)) throw new Error('not_configured');
   const shop = settings().shop_name || 'crft Play';
-  return deliver(c, `🎮 ${shop}\n✅ رسالة تجريبية — التنبيهات شغالة.\n\n${HELP}`, 'test');
+  const r = await deliver(c, `🎮 ${shop}\n✅ رسالة تجريبية — التنبيهات شغالة.`, 'test');
+  if (r.ok && c.commands) await sendTo(c, HELP, KEYBOARD).catch(() => {}); // the buttons appear under the chat
+  return r;
 }
 
 // Shift closed: the full summary with the cash difference.

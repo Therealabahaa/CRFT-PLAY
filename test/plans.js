@@ -26,6 +26,7 @@ async function withServer(plan, fn) {
       return { status: r.status, data: await r.json().catch(() => ({})) };
     };
     token = (await call('POST', '/login', { username: 'admin', password: 'admin' })).data.token;
+    await call('POST', '/me/password', { current: 'admin', password: 'owner-pass' }); // nothing opens on the factory password
     await fn(call);
   } finally { child.kill(); try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* still in use */ } }
 }

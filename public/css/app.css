@@ -152,8 +152,10 @@ label.check { display: inline-flex; align-items: center; gap: 8px; cursor: point
 .seg button:hover { color: var(--ink); }
 .seg button.on { background: var(--seg-on); color: var(--seg-on-ink); }
 .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.settings-head { display: grid; gap: 14px; max-width: 1200px; }
-.set-tabs { display: flex; flex-wrap: wrap; gap: 2px; justify-self: start; background: var(--sand); padding: 4px; border-radius: 12px; }
+/* laid out like crft Café's Settings: the title on the left and the parts on the right of one line, compact cards below */
+.settings-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; max-width: 1200px; margin-bottom: 16px; }
+.settings-head h1 { font-size: 20px; }
+.set-tabs { display: flex; flex-wrap: wrap; gap: 2px; background: var(--sand); padding: 3px; border-radius: 10px; }
 .set-tabs a { padding: 7px 12px; border-radius: 8px; color: var(--ink-2); text-decoration: none; font-size: 14px; font-weight: 600; }
 .set-tabs a:hover { background: var(--panel); }
 .set-tabs a[aria-current] { background: var(--seg-on); color: var(--seg-on-ink); }
@@ -161,7 +163,9 @@ label.check { display: inline-flex; align-items: center; gap: 8px; cursor: point
 .set-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; max-width: 1200px; }
 .set-grid .card { box-shadow: none; }
 .set-grid .card-head { margin-bottom: 0; }
-.set-grid h2 { font-size: 18px; }
+.set-grid .card { padding: 16px; gap: 10px; }
+.set-grid h2 { font-size: 16px; }
+.set-grid h3 { font-size: 14px; }
 .set-grid .form-grid { align-items: end; }
 .set-grid > .set-wide { grid-column: 1 / -1; }
 .set-grid.set-alerts, .set-grid.set-online { max-width: 860px; }
@@ -443,3 +447,40 @@ th.sortable { cursor: pointer; user-select: none; } th.sortable:hover, th.sorted
 .bill-line { display: flex; gap: 8px; align-items: center; padding: 4px 0; border-top: 1px dashed var(--line); width: 100%; }
 .link-btn { border: 0; background: none; cursor: pointer; padding: 0 2px; font-size: 13px; }
 .recipe-row select, .recipe-row input { min-height: 34px; }
+
+/* ---- calmer, denser screens (Dec 2026): same content, less space taken ----
+   The sidebar fits a laptop screen without scrolling, number boxes are smaller, free rooms on the floor are short
+   cards instead of tall empty ones, and pages use a little less padding. */
+.brand { padding: 14px 16px 10px; }
+.nav a { padding: 8px 12px; margin: 1px 0; }
+.side-foot { gap: 6px; padding: 10px 14px; }
+.side-tools { display: flex; align-items: center; gap: 6px; }
+.side-btn.icon { width: 32px; height: 32px; padding: 0; }
+.side-clock { display: none; }
+.page { padding: 18px 22px; gap: 14px; }
+.btn { min-height: 36px; padding: 7px 13px; }
+input, select { min-height: 36px; padding: 7px 10px; }
+.kpis { gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); }
+.kpi { padding: 10px 12px; box-shadow: none; }
+.kpi .label { font-size: 11px; }
+.kpi .value { font-size: 20px; }
+.stat { padding: 8px 12px; }
+.stat b { font-size: 20px; }
+.stat-label { font-size: 11px; }
+.floor { gap: 12px; align-items: start; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); }
+.station-head { padding: 10px 12px 0; }
+.station-name { font-size: 16px; }
+.station-kind { width: 32px; height: 32px; font-size: 18px; }
+.station-body { padding: 8px 12px; gap: 4px; }
+.station-body:empty { display: none; }
+.timer { font-size: 26px; }
+.station-money .amt { font-size: 18px; }
+.station-foot { padding: 8px 12px 12px; }
+.side-btn { white-space: nowrap; }
+.station-foot .btn[data-act="more"] { flex: none; min-width: 40px; }
+.kpis-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 900px) { .kpis-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.station-foot { flex-wrap: wrap; gap: 6px; }
+.station-foot .btn { padding: 6px 8px; flex: 1 1 0; min-width: 0; }
+.station-foot .btn[data-act="more"] { flex: 0 0 38px; padding: 6px 0; }
+.station-foot .btn-good, .station-foot .btn-primary { flex-basis: 100%; }

@@ -100,7 +100,7 @@ export async function render(root) {
         <label class="row small">${t('to')} <input type="date" data-to value="${to}" style="width:auto"></label>
         <button class="btn btn-primary" data-export-xlsx="/reports/export?from=${from}&to=${to}&lang=${lang()}">${icon('download')} ${t('export_excel')}</button></div>
       ${r.low_stock.length ? `<div class="banner warn">${icon('alert')} <b>${t('low_stock')}:</b> ${r.low_stock.map((p) => `${esc(p.name)} (<span class="num">${p.stock}</span>)`).join('، ')}</div>` : ''}
-      <div class="kpis">
+      <div class="kpis kpis-4">
         ${kpi(t('total_revenue'), money(k.revenue), `${k.sessions} ${t('sessions')} · ${k.sales} ${t('sales')}`)}
         ${kpi(t('playtime_revenue'), money(k.time_revenue))}
         ${kpi(t('products_revenue'), money(k.items_revenue), `${t('profit')}: ${moneyText(k.items_profit)}`)}

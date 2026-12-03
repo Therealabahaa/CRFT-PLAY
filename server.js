@@ -66,7 +66,7 @@ function start(port = parseInt(process.env.PORT, 10) || 3000) {
     server.once('listening', () => {
       const actual = server.address().port;
       if (!process.env.PSM_NO_BACKUP) backup.startScheduler();
-      if (!process.env.PSM_NO_BACKUP) require('./src/telegram').start();
+      require('./src/telegram').start(actual); // the bot itself stays off in tests (PSM_NO_TG)
       const guestLink = require('./src/online').startGuestLink(actual);
       server.once('close', () => guestLink.close());
       resolve({ server, port: actual, lan: lanAddresses(actual) });
