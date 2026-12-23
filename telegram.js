@@ -31,7 +31,7 @@ var waMute = false; // true while the Telegram bot makes a change: it answers in
 const PU_AR = { Bag: 'كيس', Box: 'علبة', Carton: 'كرتونة', Bottle: 'زجاجة', Can: 'كانز', Pack: 'باكو', Tray: 'صينية', Sack: 'شوال', Jar: 'مرطبان', Piece: 'قطعة' };
 const puAr = s => (s && PU_AR[s]) || s;
 
-function waNotify(kind, text, minGapMs = 0, key = '') { // kind: 'low_stock' | 'important'
+function waNotify(kind, text, minGapMs = 0, key = '') { // kind: 'low_stock' | 'important' | 'discounts'
   if (waMute && kind === 'important') return;
   try {
     const cfg = waConfig();
@@ -39,6 +39,20 @@ function waNotify(kind, text, minGapMs = 0, key = '') { // kind: 'low_stock' | '
     if (minGapMs) { const k = key || text, last = waLastSent.get(k) || 0; if (Date.now() - last < minGapMs) return; waLastSent.set(k, Date.now()); }
     waChain = waChain.then(() => waDeliver(cfg, '🎮 ' + (getSettings().cafe_name || 'crft Play') + '\n' + text, kind)).catch(e => logError('alert queue', e));
   } catch (e) { logError('waNotify', e); }
+}
+// for a message that must not be lost (the daily summary): true once Telegram has taken it, so the caller can try again later
+async function waSendSure(kind, text) {
+  let sent = false;
+  waChain = waChain.then(async () => {
+    const cfg = waConfig();
+    if (!waReady(cfg) || !cfg[kind]) return;
+    const full = '🎮 ' + (getSettings().cafe_name || 'crft Play') + '\n' + text;
+    await waSend(cfg, full);
+    sent = true;
+    db.prepare('INSERT INTO notifications(kind, recipient, text, ok, error) VALUES (?,?,?,1,NULL)').run(kind, 'Telegram', full);
+  }).catch(e => logError('Telegram send failed:', e.message || e));
+  await waChain;
+  return sent;
 }
 // Stock alerts: announce each drop once (ok → low → out) and stay quiet until the item is restocked and drops again.
 const stockPending = new Set();
@@ -63,13 +77,13 @@ function flushStockAlerts() {
   }
   if (lines.length) waNotify('low_stock', 'تنبيه مخزون:\n' + lines.join('\n'));
 }
-const waPublic = cfg => ({ telegram_token_set: !!cfg.telegram_token, telegram_chat: cfg.telegram_chat, low_stock: !!cfg.low_stock, important: !!cfg.important,
+const waPublic = cfg => ({ telegram_token_set: !!cfg.telegram_token, telegram_chat: cfg.telegram_chat, low_stock: !!cfg.low_stock, important: !!cfg.important, discounts: !!cfg.discounts, daily: !!cfg.daily,
   commands: cfg.commands !== false, changes: cfg.changes !== false, shift_pdf: cfg.shift_pdf !== false });
 route('GET', '/api/whatsapp', [], () => ({ ...waPublic(waConfig()), recent: db.prepare('SELECT created_at, kind, recipient, text, ok, error FROM notifications ORDER BY id DESC LIMIT 12').all() }));
 route('PUT', '/api/whatsapp', [], ({ body }) => {
   const old = waConfig(), flag = (k, was) => body[k] === undefined ? was !== false : body[k] !== false;
   const cfg = { provider: 'telegram', telegram_token: str(body.telegram_token, 120) || old.telegram_token, telegram_chat: str(body.telegram_chat, 40).replace(/[^\d-]/g, ''),
-    low_stock: flag('low_stock', old.low_stock), important: flag('important', old.important), commands: flag('commands', old.commands), changes: flag('changes', old.changes), shift_pdf: flag('shift_pdf', old.shift_pdf) };
+    low_stock: flag('low_stock', old.low_stock), important: flag('important', old.important), discounts: flag('discounts', old.discounts), daily: flag('daily', old.daily), commands: flag('commands', old.commands), changes: flag('changes', old.changes), shift_pdf: flag('shift_pdf', old.shift_pdf) };
   db.prepare(`INSERT INTO settings(key, value) VALUES ('wa_config', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(JSON.stringify(cfg));
   return waPublic(cfg);
 });
@@ -819,5 +833,5 @@ route('POST', '/api/whatsapp/test', [], async () => {
   return { results: await waDeliver(cfg, '🎮 ' + (getSettings().cafe_name || 'crft Play') + '\n✅ رسالة تجريبية — التنبيهات شغالة. هتوصلك رسالة هنا لما أي مكوّن يقرب يخلص، ولما يحصل أي حاجة مهمة.', 'test') };
 });
 
-  return { waNotify, stockAlert, tgSendDoc, pdfShift };
+  return { waNotify, waSendSure, stockAlert, tgSendDoc, pdfShift };
 };

@@ -33,6 +33,7 @@ module.exports = function placement({
   broadcast,
   staffAlert,
   waNotify,
+  discountGiven,
   arMoney,
   waWhen,
 }) {
@@ -205,6 +206,7 @@ module.exports = function placement({
     if (user.role === 'waiter')
       broadcast('waiter', { name: user.name, table: o.table_name, number: o.number }); // the cashier's screen says a waiter sent an order
     staffAlert(o.id, user);
+    discountGiven(o, user);
     if (o.account_id && o.payment_method === 'payroll')
       waNotify(
         'important',

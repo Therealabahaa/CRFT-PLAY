@@ -14,7 +14,7 @@ const TIME_SETTINGS = { play_round_to: 1000, play_min_minutes: 600, play_grace_m
 module.exports = function rooms({
   db, tx, route, addCol, broadcast, getSettings, roundMoney, OPEN_TABLE, OWED,
   recalc, nextOrderNumber, enforceDiscountCap, needAbility, can, requireOwnShift, customerForSale, orderFull,
-  removeTable, sameTableName, waNotify, arMoney, waWhen, planAllows, guestBase, qrDataUri,
+  removeTable, sameTableName, waNotify, discountGiven, arMoney, waWhen, planAllows, guestBase, qrDataUri,
 }) {
   addCol('cafe_tables', 'kind', "TEXT NOT NULL DEFAULT ''"); // '' = a plain table: drinks only, no clock
   addCol('cafe_tables', 'rate', 'REAL NOT NULL DEFAULT 0'); // price per hour
@@ -41,6 +41,7 @@ module.exports = function rooms({
   addCol('play_sessions', 'discount_type', "TEXT NOT NULL DEFAULT 'percent'");
   addCol('play_sessions', 'discount_value', 'REAL NOT NULL DEFAULT 0');
   addCol('play_sessions', 'discount_big', 'INTEGER NOT NULL DEFAULT 0');
+  addCol('play_sessions', 'discount_by', 'INTEGER'); // who gave it: the owner is told when it lands on the bill
   addCol('play_sessions', 'start_was', 'INTEGER'); // 🕐 the start time before anyone corrected it; NULL = never corrected
   function newCode() {
     for (;;) {
@@ -114,7 +115,7 @@ module.exports = function rooms({
   }
   // body: discount_type + discount_value, or the older discount (%). was = the discount they already have: it stays as it is unless it is changed
   function discountOf(body, user, was = {}) {
-    const old = { type: was.discount_type === 'amount' ? 'amount' : 'percent', value: num(was.discount_value), big: was.discount_big ? 1 : 0 };
+    const old = { type: was.discount_type === 'amount' ? 'amount' : 'percent', value: num(was.discount_value), big: was.discount_big ? 1 : 0, by: was.discount_by ?? null };
     if (body.discount_value === undefined && body.discount === undefined) return old;
     const type = body.discount_value !== undefined && body.discount_type === 'amount' ? 'amount' : 'percent', raw = Number(body.discount_value ?? body.discount ?? 0);
     if (!(raw >= 0 && raw <= (type === 'percent' ? 100 : 1e6))) refuse(400, type === 'percent' ? 'The discount must be from 0 to 100%' : 'Check the discount amount', type === 'percent' ? 'الخصم لازم يكون من ٠ إلى ١٠٠٪' : 'راجع مبلغ الخصم');
@@ -127,7 +128,7 @@ module.exports = function rooms({
       if (type === 'percent' ? value > cap : value > most)
         refuse(400, `A discount above ${type === 'percent' ? cap + '%' : most} needs the owner (or a manager allowed to give big discounts)`, `خصم أكتر من ${type === 'percent' ? cap + '٪' : most} محتاج المالك (أو مدير مسموح له بالخصومات الكبيرة)`);
     }
-    return { type, value, big };
+    return { type, value, big, by: value ? user.id : null };
   }
   // when they really came in: someone forgot to start the clock. Never in the future, over 12 hours ago, or while others were playing in the room.
   function startTime(value, tableId, sid = 0, oldest = Infinity) {
@@ -156,9 +157,9 @@ module.exports = function rooms({
         refuse(409, 'The last group’s time in this room is not paid yet. Take the payment first, or start on the same bill.', 'وقت المجموعة اللي فاتت في الأوضة دي لسه مدفعش. حصّل الحساب الأول، أو ابدأ على نفس الفاتورة.', { unpaid: true });
       const customer = planAllows('pro') && body.customer_declined !== true ? customerForSale.forRoom(body.customer_name, body.customer_phone) : null;
       const planned = pkg ? pkg.minutes : Math.min(1440, Math.max(0, parseInt(body.planned_minutes) || 0)) || null;
-      const sid = Number(db.prepare(`INSERT INTO play_sessions(table_id, customer_id, customer_name, package_id, package_name, package_minutes, package_price, planned_minutes, players, started_at, opened_by, note, code, discount_type, discount_value, discount_big)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(r.id, customer?.id ?? null, body.customer_declined === true ? '' : str(body.customer_name || customer?.name, 60), pkg?.id ?? null, pkg?.name ?? '', pkg?.minutes ?? null, pkg?.price ?? null,
-        planned, Math.min(99, Math.max(0, parseInt(body.players) || 0)), now, user.id, str(body.note, 200), newCode(), off.type, off.value, off.big).lastInsertRowid);
+      const sid = Number(db.prepare(`INSERT INTO play_sessions(table_id, customer_id, customer_name, package_id, package_name, package_minutes, package_price, planned_minutes, players, started_at, opened_by, note, code, discount_type, discount_value, discount_big, discount_by)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(r.id, customer?.id ?? null, body.customer_declined === true ? '' : str(body.customer_name || customer?.name, 60), pkg?.id ?? null, pkg?.name ?? '', pkg?.minutes ?? null, pkg?.price ?? null,
+        planned, Math.min(99, Math.max(0, parseInt(body.players) || 0)), now, user.id, str(body.note, 200), newCode(), off.type, off.value, off.big, off.by).lastInsertRowid);
       openSegment(sid, r, now);
       if (body.reservation_id && !db.prepare("UPDATE reservations SET status = 'arrived', session_id = ? WHERE id = ? AND table_id = ? AND status = 'booked'").run(sid, Number(body.reservation_id), r.id).changes)
         refuse(409, 'This reservation has changed. Refresh and try again.', 'الحجز ده اتغير. حدّث وجرّب تاني.');
@@ -181,7 +182,7 @@ module.exports = function rooms({
       const s = mustBeLive(params.id), r = roomRow(params.id);
       const later = body.started_at === undefined ? null : moveStart(s, body.started_at, r, user);
       const off = discountOf(body, user, s);
-      db.prepare('UPDATE play_sessions SET discount_type = ?, discount_value = ?, discount_big = ? WHERE id = ?').run(off.type, off.value, off.big, s.id);
+      db.prepare('UPDATE play_sessions SET discount_type = ?, discount_value = ?, discount_big = ?, discount_by = ? WHERE id = ?').run(off.type, off.value, off.big, off.by, s.id);
       let pkg = null;
       if (body.package_id !== undefined && (Number(body.package_id) || null) !== s.package_id) { // the package they already have keeps the price it was sold at
         pkg = body.package_id ? packageFor(body.package_id, r) : null;
@@ -236,9 +237,10 @@ module.exports = function rooms({
     const done = priced(withSegments(s), now);
     if (expected !== undefined && expected !== null && Math.abs(num(expected) - done.amount) > 0.009)
       refuse(409, 'The price changed while the window was open. Look at it again.', 'السعر اتغير والشباك مفتوح. راجعه تاني.', { changed: true });
-    let orderId = null;
+    let orderId = null, by = null;
     if (done.amount > 0) {
       const off = discountOf(body, user, s);
+      by = off.by;
       const what = s.package_id ? s.package_name : say('Playtime', 'وقت اللعب');
       const parts = done.segments.map(g => `${clock(g.start_at)}–${clock(g.end_at || now)}`), rates = [...new Set(done.segments.map(g => g.rate))];
       const note = [parts.length > 4 ? `${parts[0].split('–')[0]}–${parts.at(-1).split('–')[1]}` : parts.join(' · '),
@@ -250,25 +252,32 @@ module.exports = function rooms({
       if (off.value > 0) enforceDiscountCap(orderId, off.big || can(user, 'discounts') ? 'admin' : 'cashier'); // one a manager gave is not refused to the cashier who takes the money
     }
     db.prepare("UPDATE play_sessions SET status = 'ended', ended_at = ?, minutes = ?, amount = ?, order_id = ?, closed_by = ? WHERE id = ?").run(now, done.minutes, done.amount, orderId, user.id, s.id);
-    return orderId;
+    return { orderId, room: room.name, by };
+  }
+  // the owner hears of a discount once, when the clock stops: only then is it known how much money it is
+  function tellDiscount({ orderId, room, by }, user) {
+    if (orderId) discountGiven(orderFull(orderId), user, { room, givenBy: by && by !== user.id ? db.prepare('SELECT name FROM users WHERE id = ?').get(by)?.name : '' });
   }
   function stop({ params, body, user }) {
     requireOwnShift(user, 'take orders');
-    const orderId = tx(() => endClock(mustBeLive(params.id), roomRow(params.id), user, { at: num(body.at), expected: body.expected, discount: body.discount, discount_type: body.discount_type, discount_value: body.discount_value }));
+    const done = tx(() => endClock(mustBeLive(params.id), roomRow(params.id), user, { at: num(body.at), expected: body.expected, discount: body.discount, discount_type: body.discount_type, discount_value: body.discount_value }));
+    tellDiscount(done, user);
     changed();
-    return { order: orderId ? orderFull(orderId) : null };
+    return { order: done.orderId ? orderFull(done.orderId) : null };
   }
   // one bill per group: this room stops, and everything on it (time and drinks) goes on another room's or table's bill
   function join({ params, body, user }) {
     requireOwnShift(user, 'take orders');
     const from = Number(params.id), to = Number(body.to);
-    tx(() => {
+    const done = tx(() => {
       if (from === to) refuse(400, 'Choose a different room', 'اختار أوضة تانية');
       roomRow(to);
-      endClock(mustBeLive(from), roomRow(from), user);
+      const done = endClock(mustBeLive(from), roomRow(from), user);
       db.prepare(`UPDATE orders SET table_id = ? WHERE table_id = ? AND payment_status = 'unpaid' AND status != 'cancelled' AND account_id IS NULL`).run(to, from);
       phoneFollows(from, to);
+      return done;
     });
+    tellDiscount(done, user);
     changed(); return { to };
   }
   // stopped by mistake: the clock goes on from now, and the playtime comes off the bill (nothing of it was paid)

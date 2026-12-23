@@ -331,7 +331,7 @@ function clientSettings(req) {
 }
 function getSettings() {
   const s = { ...DEFAULT_SETTINGS };
-  for (const r of db.prepare('SELECT key, value FROM settings').all()) if (r.key !== 'tab_prices' && r.key !== 'wa_config' && r.key !== 'old_play' && !r.key.startsWith('money_') && !r.key.startsWith('backup_') && !r.key.startsWith('manager_')) s[r.key] = r.value; // wa_config holds the Telegram bot token, money_* the owner's balances, backup_* where the backups are copied: never sent to cashiers
+  for (const r of db.prepare('SELECT key, value FROM settings').all()) if (r.key !== 'tab_prices' && r.key !== 'wa_config' && r.key !== 'daily_summary_sent' && r.key !== 'old_play' && !r.key.startsWith('money_') && !r.key.startsWith('backup_') && !r.key.startsWith('manager_')) s[r.key] = r.value; // wa_config holds the Telegram bot token, money_* the owner's balances, backup_* where the backups are copied: never sent to cashiers
   delete s.kitchen_cancel_on; // Ignore the retired preference in older databases.
   s.currency = shopCurrency;
   s.payment_methods = paymentMethods();
@@ -1550,7 +1550,7 @@ const { saleCosts, reportTotals, reportOverview } = require('./backend/reports/p
   addDays, dayDiff, staffTaken, activityFor, moneyPosition, moneyFlows, expenseBook, reporting, playtime,
 });
 require('./backend/reports/dashboard')({
-  db, route, ownerOnly, can, range, activityFor, reportTotals, reporting, playtime, addDays, dayDiff, getSettings,
+  db, route, ownerOnly, can, range, reportTotals, reporting, playtime, addDays, dayDiff, getSettings,
   STOCKED_SQL, itemSizes, sizeUses, realUses, roundMoney, HttpError, messageText,
 });
 const { paymentSummary, salesLines, salesExport, cashierSales } = require('./backend/reports/sales')({
@@ -1763,11 +1763,11 @@ const AR_EXPENSE = { Ingredients: 'مكونات', Rent: 'إيجار', Salaries: 
 const AR_METHOD = { instapay: 'InstaPay', vodafone: 'Vodafone Cash', cash: 'كاش', card: 'بطاقة', get other() { return getSettings().transfer_label; }, transfer: 'تحويل', bank: 'بنك / أونلاين', mixed: 'دفع مقسّم' };
 // Owner alerts and the owners' bot go through ONE Telegram bot (made with @BotFather) to one chat: the owner's own chat or the owners' group.
 // shift_pdf: the full shift report follows as a PDF when a shift closes.
-const WA_DEFAULT = { provider: 'telegram', telegram_token: '', telegram_chat: '', low_stock: true, important: true, commands: true, changes: true, shift_pdf: true };
+const WA_DEFAULT = { provider: 'telegram', telegram_token: '', telegram_chat: '', low_stock: true, important: true, discounts: true, daily: true, commands: true, changes: true, shift_pdf: true };
 const waReady = cfg => !!(cfg.telegram_token && cfg.telegram_chat) && planAllows('max'); // the Telegram bot and alerts are in Max
 function waConfig() {
   let c = {}; try { c = JSON.parse(db.prepare(`SELECT value FROM settings WHERE key = 'wa_config'`).get()?.value || '{}'); } catch { /* use the defaults */ }
-  return { ...WA_DEFAULT, telegram_token: c.telegram_token || '', telegram_chat: c.telegram_chat || '', low_stock: c.low_stock !== false, important: c.important !== false,
+  return { ...WA_DEFAULT, telegram_token: c.telegram_token || '', telegram_chat: c.telegram_chat || '', low_stock: c.low_stock !== false, important: c.important !== false, discounts: c.discounts !== false, daily: c.daily !== false,
     commands: c.commands !== false, changes: c.changes !== false, shift_pdf: c.shift_pdf !== false, provider: 'telegram' };
 }
 // ✈️ the Telegram bot and the owners' alerts live in telegram.js (set up just below). These stand-ins are used all over crft Play; an alert
@@ -1777,13 +1777,19 @@ function tgCall(name, args) { if (telegram) return telegram[name](...args); tele
 function waNotify(...a) { return tgCall('waNotify', a); }
 function stockAlert(...a) { return tgCall('stockAlert', a); }
 function tgSendDoc(...a) { return tgCall('tgSendDoc', a); }
+// 🏷 a discount given, and 🌙 the summary of each day
+const ownerMessages = require('./backend/operations/owner-messages')({
+  db, playtime, reportTotals, arMoney, waWhen, waNotify, logError,
+  sendSure: (...a) => telegram.waSendSure(...a), wants: kind => { const cfg = waConfig(); return waReady(cfg) && cfg[kind]; },
+});
+const { discountGiven } = ownerMessages;
 function pdfShift(...a) { if (!telegram) throw new Error('Telegram is still starting'); return telegram.pdfShift(...a); }
 const { placeOrder } = require('./backend/orders/placement')({
   customerForSale,
   db, tx, messageText, getSettings, roundMoney, nextOrderNumber, orderServiceRate,
   waitersOn, currentShift, requireOwnShift, requireTabs,
   hasStaffLines, STAFF_TAB, checkDiscount, needAbility, can, offers, addItems, recalc, enforceDiscountCap,
-  autoTabDeduct, stockWarnings, orderFull, payOrder, queueNewOrder, broadcast, staffAlert, waNotify, arMoney, waWhen,
+  autoTabDeduct, stockWarnings, orderFull, payOrder, queueNewOrder, broadcast, staffAlert, waNotify, discountGiven, arMoney, waWhen,
 });
 const { moveTableOrders, splitOrder } = require('./backend/orders/table-service')({
   db, tx, messageText, orderFull, broadcast, paidSoFar, nextOrderNumber,
@@ -1815,7 +1821,7 @@ const { appendItems, updateOrder, replaceItems } = require('./backend/orders/edi
   addItems, recalc, priceOpenTab, printEditedOrder, staffAlert, checkDiscount, getSettings, orderServiceRate,
   enforceDiscountCap, can, notBelowPaid, waitersOn, orderStarted, checkApprover, ingredientUse,
   isTaxInvoice, requireOwnShift, autoTabLine, validMethods, restoreStock, wasteTakenOff, repriceTabOrder,
-  roundMoney, paymentNames, reporting, stockWarnings, waNotify, arMoney, waWhen,
+  roundMoney, paymentNames, reporting, stockWarnings, waNotify, discountGiven, arMoney, waWhen,
 });
 const { cancelOrder } = require('./backend/orders/cancellation')({
   db, tx, messageText, orderFull, broadcast, paidSoFar, currentShift, kitchenNotice, returnSome,
@@ -1826,7 +1832,7 @@ const { cancelOrder } = require('./backend/orders/cancellation')({
 lounge = require('./backend/lounge/rooms')({
   db, tx, route, addCol, broadcast, getSettings, roundMoney, OPEN_TABLE, OWED,
   recalc, nextOrderNumber, enforceDiscountCap, needAbility, can, requireOwnShift, customerForSale, orderFull,
-  removeTable, sameTableName, waNotify, arMoney, waWhen, planAllows, qrDataUri, guestBase: () => phone.guestBase(),
+  removeTable, sameTableName, waNotify, discountGiven, arMoney, waWhen, planAllows, qrDataUri, guestBase: () => phone.guestBase(),
 });
 bookings = require('./backend/lounge/bookings')({
   db, tx, route, broadcast, getSettings, planAllows, waNotify, waWhen, guestBase: () => phone.guestBase(), publicMenu: () => phone.publicMenu(),
@@ -1855,6 +1861,7 @@ const { monthlyPayroll, payrollDetail, settleStaffTab, payrollProfile, savePayro
 });
 telegram = require('./telegram.js')({ playing: () => lounge.playing(), playtime, expenseBook, reporting, arabicCurrency, currencyDigits, db, route, routes, getSettings, HttpError, str, roundMoney, q4, logError, currentShift, ing, shiftSummary, reportTotals, todayMinutes, inDays, utcMs, REMAKE_REASONS, waConfig, waReady, arMoney, waWhen, arQ, AR_UNIT, AR_WASTE, AR_REMAKE, AR_EXPENSE, AR_METHOD });
 for (const [name, args] of telegramWaiting.splice(0)) { try { telegram[name](...args); } catch (e) { logError('telegram (queued)', e); } }
+ownerMessages.startClock();
 route('PUT', '/api/backup/copy', [], setBackupFolder);
 route('POST', '/api/backup/copy', [], copyNow);
 route('GET', '/api/backup/info', [], getBackupInfo);

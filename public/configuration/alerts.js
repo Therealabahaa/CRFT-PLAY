@@ -56,6 +56,8 @@ async function waCard(card) {
     <h4 style="margin:4px 0 6px">Send a message when…</h4>
     <label class="check"><input type="checkbox" name="wa_low" ${wa.low_stock ? 'checked' : ''}> An ingredient runs low or out of stock</label>
     <label class="check"><input type="checkbox" name="wa_imp" ${wa.important ? 'checked' : ''}> <span>Something important happens <span class="muted">(early arrivals, shift started / ended with the cash difference, cash in / out, stock bought, drinks put on a tab, free staff drinks, expenses, refunds, big waste, backup problems)</span></span></label>
+    <label class="check"><input type="checkbox" name="wa_disc" ${wa.discounts ? 'checked' : ''}> <span>Someone gives a discount <span class="muted">(how much, on what, and who gave it)</span></span></label>
+    <label class="check"><input type="checkbox" name="wa_day" ${wa.daily ? 'checked' : ''}> <span>A day ends <span class="muted">(just after midnight: the day's money, with playtime and money for each room)</span></span></label>
     <label class="check" style="margin-bottom:12px"><input type="checkbox" name="wa_pdf" ${wa.shift_pdf !== false ? 'checked' : ''}> <span>A shift ends — also send the <b>full shift report as a PDF</b></span></label>
     <h4 style="margin:4px 0 6px">The bot</h4>
     <label class="check" style="margin-bottom:8px"><input type="checkbox" name="wa_cmd" ${wa.commands !== false ? 'checked' : ''}> <span><b>Answer questions</b> — <b><bdi dir="rtl">مخزون</bdi></b> (stock), <b><bdi dir="rtl">وردية</bdi></b> (last shift), <b><bdi dir="rtl">تقرير</bdi></b> (today; also <b><bdi dir="rtl">امبارح / اسبوع / شهر</bdi></b>), and PDFs: <b><bdi dir="rtl">مخزون pdf</bdi></b>, <b><bdi dir="rtl">وردية pdf</bdi></b>, <b><bdi dir="rtl">تقرير pdf</bdi></b>. In a group, anyone in it can ask.</span></label>
@@ -91,6 +93,8 @@ async function waCard(card) {
     telegram_chat: val(card, 'telegram_chat'),
     low_stock: checked(card, 'wa_low'),
     important: checked(card, 'wa_imp'),
+    discounts: checked(card, 'wa_disc'),
+    daily: checked(card, 'wa_day'),
     shift_pdf: checked(card, 'wa_pdf'),
     commands: checked(card, 'wa_cmd'),
     changes: checked(card, 'wa_chg'),

@@ -549,11 +549,16 @@ async function test() {
 
   await run("go('dashboard')");
   await wait("!!$('.dash-stat')");
-  await click('[data-jump=profit]');
+  await click('[data-jump=reports]');
+  await click('#report-check');
   await wait("!!$('#check-goal')");
   await click('[data-scope=menu]');
   assert.ok(await run("$('#profit-check [data-scope=menu]').getAttribute('aria-pressed')==='true'"));
   await close();
+  await run("go('dashboard')");
+  await click('[data-jump=products]');
+  await wait("rep.section==='products' && rep.preset==='today'");
+  await run("go('dashboard')");
   await click('[data-jump=costs]');
   await wait("!!$('.pl') && rep.section==='profit' && rep.preset==='today'");
   console.log('PASS owner dashboard, profit check and customer profile');

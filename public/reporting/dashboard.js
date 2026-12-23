@@ -156,22 +156,31 @@ const ownerTools = (() => {
     draw();
   }
 
+  // the busiest hour of the period, from the minutes played in each hour
+  function busiest(hours) {
+    const most = Math.max(...hours);
+    return most > 0 ? hourSpan(hours.indexOf(most)) : '';
+  }
   function summary(d) {
     const c = d.current,
       prev = d.previous,
-      day = d.from === d.to;
+      play = d.play;
     const kpi = (label, value, sub, cls = '') =>
       `<div class="card dash-stat ${cls}"><span>${label}</span><strong>${value}</strong><small>${sub}</small></div>`;
     const change = (n, p) =>
       t('Previous', 'السابق') + ' ' + amount(p) + ' ' + (n === p ? '' : n > p ? '↗' : '↘');
-    const periods = day ? d.trend : fillDays(d.from, d.to, d.trend);
-    const peak = periods.reduce((a, b) => (b.sales > a.sales ? b : a), { sales: 0 });
-    const peakTime =
-      peak.sales > 0 ? (day ? hLabel(peak.h) + ' – ' + hLabel((peak.h + 1) % 24) : dLong(peak.d)) : '';
     const action = (key, label, hint, count, severity = '') =>
       `<button class="dash-link ${severity}" data-jump="${key}"><span><strong>${label}</strong><small>${hint}</small></span><b>${count}</b></button>`;
-    const alert = d.incomplete || c.missing_costs;
+    const unpriced = d.incomplete || c.missing_costs;
     const warnings = [
+      d.requests &&
+        action(
+          'reservations',
+          t('Bookings waiting for an answer', 'حجوزات مستنية رد'),
+          t('Accept or refuse them', 'اقبلها أو ارفضها'),
+          d.requests,
+          'urgent'
+        ),
       c.cash_short < 0 &&
         action(
           'staff',
@@ -180,77 +189,97 @@ const ownerTools = (() => {
           amount(-c.cash_short),
           'urgent'
         ),
-      alert &&
+      play.owed &&
         action(
-          'missing',
-          t('Missing product costs', 'تكاليف أصناف ناقصة'),
-          t('Check costs before relying on profit', 'راجع التكاليف قبل الاعتماد على الربح'),
-          alert,
+          'rooms',
+          t('Played but not paid yet', 'وقت لعب لسه مدفعش'),
+          t('Take the payment in Rooms', 'حصّله من شاشة الأوض'),
+          amount(play.owed),
           'urgent'
         ),
-      d.losses &&
+      play.cancelled &&
         action(
-          'loss',
-          t('Products sold below cost', 'أصناف بيعت بأقل من التكلفة'),
-          t('Review prices and discounts', 'راجع الأسعار والخصومات'),
-          d.losses,
-          'urgent'
+          'time',
+          t('Time cancelled without paying', 'وقت اتلغى من غير حساب'),
+          loungeUI.short(play.cancelled_minutes),
+          play.cancelled
         ),
-      !alert &&
+      d.maintenance &&
+        action(
+          'rooms',
+          t('Rooms under maintenance', 'أوض في الصيانة'),
+          t('Not earning until they are back', 'مبتجيبش فلوس لحد ما ترجع'),
+          d.maintenance
+        ),
+      !unpriced &&
         c.net < 0 &&
         action(
           'costs',
           t('Net loss', 'صافي الخسارة'),
-          t('Review expenses and stock costs', 'راجع المصروفات وتكاليف المخزون'),
+          t('Review expenses and costs', 'راجع المصروفات والتكاليف'),
           amount(-c.net),
           'urgent'
         ),
       d.stock.unavailable &&
         action(
           'out',
-          tr('Out of stock'),
-          t('View unavailable stock now', 'اعرض الأصناف غير المتوفرة حاليًا'),
-          d.stock.unavailable,
-          'urgent'
+          t('Drinks & snacks out of stock', 'مشروبات وسناكس خلصت'),
+          t('See what to buy', 'شوف اللي محتاج يتشرى'),
+          d.stock.unavailable
         ),
       d.stock.low &&
         action(
           'low',
-          tr('Running low'),
-          t('Open the current restock list', 'افتح قائمة إعادة الشراء الحالية'),
+          t('Drinks & snacks running low', 'مشروبات وسناكس قربت تخلص'),
+          t('Open the restock list', 'افتح قائمة إعادة الشراء'),
           d.stock.low
         ),
-      c.waste > prev.waste &&
+      (unpriced || d.losses) &&
         action(
-          'costs',
-          t('Waste cost increased', 'تكلفة الهالك زادت'),
-          t('Review waste by reason', 'راجع الهالك حسب السبب'),
-          '+' + amount(c.waste - prev.waste)
+          unpriced ? 'missing' : 'loss',
+          unpriced
+            ? t('Drinks & snacks with no cost', 'مشروبات وسناكس من غير تكلفة')
+            : t('Sold for less than they cost', 'اتباعت بأقل من تكلفتها'),
+          unpriced
+            ? t('The profit looks higher than it is', 'الربح باين أعلى من الحقيقي')
+            : t('Review prices and discounts', 'راجع الأسعار والخصومات'),
+          unpriced || d.losses
         ),
     ].filter(Boolean);
-    return `${loungeReports.now()}<div class="dash-kpis">
+    const peak = busiest(play.hours);
+    const day = (ms) =>
+      new Date(ms).toDateString() === new Date().toDateString() ? '' : t('Tomorrow', 'بكرة') + ' ';
+    const next = d.upcoming
+      .map(
+        (b) =>
+          `<div class="dash-rank"><bdi>${esc(b.name)}</bdi><span class="muted">${esc(b.room)}</span><b>${day(b.start_at)}${loungeUI.time(b.start_at)}</b></div>`
+      )
+      .join('');
+    const all = (key, label) => `<button class="btn small" data-jump="${key}">${label}</button>`;
+    return `<div id="dash-now">${loungeReports.now()}</div><div class="dash-kpis">
       ${kpi(t('Total income', 'إجمالي الإيراد'), amount(c.sales), change(c.sales, prev.sales), 'dash-lead')}
-      ${kpi(t('Net profit', 'صافي الربح'), amount(c.net), alert ? t('Costs incomplete · check profit', 'تكاليف ناقصة · راجع الربح') : change(c.net, prev.net), alert ? 'dash-warning' : c.net < 0 ? 'dash-loss' : '')}
-      ${kpi(t('Playtime', 'وقت اللعب'), amount(d.play.revenue), t(`${loungeUI.short(d.play.minutes)} played · ${d.play.sessions} group${d.play.sessions === 1 ? '' : 's'}`, `لعبوا ${loungeUI.short(d.play.minutes)} · ${d.play.sessions} مجموعة`))}
-      ${kpi(t('Drinks & snacks', 'المشروبات والسناكس'), amount(d.play.drinks), change(d.play.drinks, d.previous_play.drinks))}
+      ${kpi(t('Playtime', 'وقت اللعب'), amount(play.revenue), t(`${loungeUI.short(play.minutes)} played · ${play.sessions} group${play.sessions === 1 ? '' : 's'}`, `لعبوا ${loungeUI.short(play.minutes)} · ${play.sessions} مجموعة`))}
+      ${kpi(t('Rooms in use', 'إشغال الأوض'), play.used_pct === null ? '—' : play.used_pct + '%', amount(play.per_hour) + ' ' + t('earned per hour', 'دخل الساعة'))}
+      ${kpi(t('Net profit', 'صافي الربح'), amount(c.net), change(c.net, prev.net), c.net < 0 ? 'dash-loss' : '')}
     </div>
     <div class="dash-grid">
-      <section class="card dash-watch">
-        <div class="row spread"><h3>${t('Needs attention', 'يحتاج متابعة')}</h3>
-          ${warnings.length ? `<span class="dash-badge">${warnings.length}</span>` : ''}</div>
-        ${warnings.join('') || `<p class="dash-clear">✓ ${t('No active stock, profit or cash alerts.', 'لا توجد تنبيهات للمخزون أو الأرباح أو النقدية حاليًا.')}</p>`}
-        <button class="btn small" data-jump="costs">${t('View profit & costs', 'عرض الربح والتكاليف')}</button>
-      </section>
       <div class="rp-stack">
-        <section class="card dash-peak">
-          <div class="row spread wrap"><h3>${day ? t('Best hour', 'أعلى ساعة دخل') : t('Best day', 'أعلى يوم دخل')}</h3>
-          <button class="btn small" data-jump="reports">${t('Full report', 'التقرير الكامل')}</button></div>
-          ${peakTime ? `<div class="row spread wrap"><strong>${peakTime}</strong>${amount(peak.sales)}</div>` : span(tr('No sales in this period'))}
+        <section class="card"><div class="row spread wrap"><h3>${t('Playtime by room', 'وقت اللعب لكل أوضة')}</h3>${all('time', t('Rooms report', 'تقرير الأوض'))}</div>
+          ${loungeReports.roomBars(play)}</section>
+        <section class="card dash-watch">
+          <div class="row spread"><h3>${t('Needs attention', 'يحتاج متابعة')}</h3>
+            ${warnings.length ? `<span class="dash-badge">${warnings.length}</span>` : ''}</div>
+          ${warnings.join('') || `<p class="dash-clear">✓ ${t('Everything looks fine.', 'كله تمام.')}</p>`}
         </section>
+      </div>
+      <div class="rp-stack">
+        <section class="card"><div class="row spread wrap"><h3>${t('Busy hours', 'ساعات الزحمة')}</h3>${peak ? `<span class="muted">${t('Busiest', 'الأزحم')} ${peak}</span>` : ''}</div>
+          ${loungeReports.busyChart(d)}</section>
+        ${next ? `<section class="card"><div class="row spread wrap"><h3>${t('Next bookings', 'الحجوزات الجاية')}</h3>${all('reservations', t('All bookings', 'كل الحجوزات'))}</div>${next}</section>` : ''}
         <section class="card dash-best">
-          <div class="row spread wrap"><h3>${t('Top drinks & snacks', 'أكتر مشروبات وسناكس اتباعت')}</h3>
-          <button class="btn small" data-jump="products">${t('All products', 'كل الأصناف')}</button></div>
-          ${d.best.map((p) => `<div class="dash-rank"><bdi>${esc(p.name)}</bdi>${span('× ' + numFmt(p.qty))}<b>${amount(p.sales)}</b></div>`).join('') || `<p class="muted">${tr('No sales in this period')}</p>`}
+          <div class="row spread wrap"><h3>${t('Drinks & snacks', 'المشروبات والسناكس')} <span class="muted">${amount(play.drinks)}</span></h3>
+          ${all('products', t('Details', 'التفاصيل'))}</div>
+          ${d.best.map((p) => `<div class="dash-rank"><bdi>${esc(p.name)}</bdi>${span('× ' + numFmt(p.qty))}<b>${amount(p.sales)}</b></div>`).join('') || `<p class="muted">${t('Nothing sold in this period', 'مفيش حاجة اتباعت في الفترة دي')}</p>`}
         </section>
       </div>
     </div>`;
@@ -270,10 +299,11 @@ const ownerTools = (() => {
        <select id="dash-period" aria-label="${t('Period', 'الفترة')}">${REP_PRESETS.slice(0, 4)
          .map(([key, label]) => `<option value="${key}">${label}</option>`)
          .join('')}</select>
-       <button class="btn" data-jump="reports">${tr('Reports')}</button>
-       <button class="btn primary" data-jump="profit">${profitLabel()}</button></div></div>
-       <div class="row spread wrap dash-context"><span class="muted" id="dash-date"></span><button class="btn small" id="dash-refresh">${tr('Refresh')}</button></div>
+       <button class="btn" id="dash-refresh">${tr('Refresh')}</button>
+       <button class="btn primary" data-jump="reports">${tr('Reports')}</button></div></div>
+       <p class="muted dash-context" id="dash-date"></p>
        <div id="dash-body"></div>`;
+      bindTips(el);
       const picker = $('#dash-period', el),
         body = $('#dash-body', el),
         refresh = $('#dash-refresh', el);
@@ -309,11 +339,12 @@ const ownerTools = (() => {
           if (!key) return;
           const [from, to] = presetRange(picker.value);
           if (key === 'rooms') return go('tables');
-          if (key === 'profit') return check(from, to);
+          if (key === 'reservations') return go('reservations');
           if (key === 'missing' || key === 'loss') return check(from, to, key);
-          if (['reports', 'products', 'costs', 'staff'].includes(key)) {
+          if (['reports', 'time', 'products', 'costs', 'staff'].includes(key)) {
             views.reports.openSection = {
               reports: 'overview',
+              time: 'rooms',
               products: 'products',
               costs: 'profit',
               staff: 'staff',

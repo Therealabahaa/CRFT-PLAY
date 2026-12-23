@@ -192,6 +192,111 @@ test('a start time put right, a package changed, a discount in % or money', asyn
   assert.equal(db.prepare("SELECT COUNT(*) n FROM play_sessions WHERE status != 'ended'").get().n, 0);
 });
 
+// a pretend Telegram: what the lounge's bot would have sent to the owner
+async function withTelegram(t, extra = {}) {
+  const tg = 49500 + Math.floor(Math.random() * 400), fake = path.join(__dirname, 'fake-telegram.js').replace(/\\/g, '/');
+  const it = await lounge(t, { FAKE_TG_PORT: String(tg), NODE_OPTIONS: `--require "${fake}"`, ...extra });
+  const sent = async () => (await (await fetch(`http://127.0.0.1:${tg}/calls`)).json()).calls.filter(c => c.method === 'sendMessage').map(c => c.body.text);
+  const heard = async (n, wait = 9000) => { for (const end = Date.now() + wait; Date.now() < end;) { const all = await sent(); if (all.length >= n) return all; await delay(100); } return sent(); };
+  const connect = extra => it.call('PUT', '/api/whatsapp', { telegram_token: '123:FAKE', telegram_chat: '111', low_stock: false, important: false, commands: false, ...extra });
+  return { ...it, sent, heard, connect };
+}
+
+test('the owner is told of a discount: who gave it, on what, and how much money it was', async t => {
+  const { call, login, heard, sent, connect } = await withTelegram(t);
+  await call('PUT', '/api/settings', { language: 'en', play_round_to: '1', max_discount: '20' });
+  const { id } = await call('POST', '/api/rooms', { name: 'Room 7', kind: 'PS5', rate: 60 }), min = 60000, start = Date.now();
+  const b = (await call('POST', '/api/rooms', { name: 'Room 8', kind: 'PS5', rate: 60 })).id;
+  const cola = await call('POST', '/api/items', { name: 'Cola', price: 20 });
+  const u = await call('POST', '/api/users', { name: 'Sara', role: 'cashier', pin: '5678' }), till = await login(u.id, '5678');
+  const saved = await connect({ daily: false });
+  assert.deepEqual([saved.discounts, saved.daily, saved.important], [true, false, false]);
+  // agreed when the room starts by one person, the clock stopped by another: said once, when the money is known
+  await till('POST', `/api/rooms/${id}/start`, { started_at: start - 60 * min + 5000, customer_name: 'Omar' });
+  await call('POST', `/api/rooms/${id}/change`, { discount_type: 'percent', discount_value: 25 });
+  const boss = (await call('GET', '/api/me')).user.name;
+  assert.equal((await sent()).length, 0, 'nothing while they play');
+  const { order } = await till('POST', `/api/rooms/${id}/stop`, {}); assert.equal(order.total, 45);
+  let [msg] = await heard(1);
+  assert.match(msg, /🏷 خصم 25% — وقت Room 7/); assert.match(msg, /العميل: Omar/); assert.match(msg, /60\.00/); assert.match(msg, /45\.00/); assert.match(msg, /أقل 15\.00/);
+  assert.ok(msg.includes('الخصم من ' + boss) && msg.includes('قفل الوقت Sara'), msg);
+  // a sale: with a discount, without one, and one given to it afterwards. Changing something else says nothing more.
+  const line = [{ item_id: cola.id, qty: 2 }];
+  await till('POST', '/api/orders', { items: line, discount_type: 'amount', discount_value: 5, pay: { method: 'cash' } });
+  const plain = await till('POST', '/api/orders', { items: line, table_id: id });
+  await till('PATCH', '/api/orders/' + plain.id, { discount_type: 'percent', discount_value: 10 });
+  await till('PATCH', '/api/orders/' + plain.id, { discount_type: 'percent', discount_value: 10, note: 'no ice' });
+  await till('PUT', `/api/orders/${plain.id}/items`, { items: [{ item_id: cola.id, qty: 3 }], discount_type: 'percent', discount_value: 20 });
+  // on the house, given while stopping
+  await call('POST', `/api/rooms/${b}/start`, { started_at: start - 30 * min + 5000 });
+  await call('POST', `/api/rooms/${b}/stop`, { discount_type: 'percent', discount_value: 100 });
+  const all = await heard(5, 12000); await delay(1200);
+  assert.equal((await sent()).length, 5, all.join('\n---\n'));
+  assert.match(all[1], /خصم 5\.00 .*بيع سريع/); assert.match(all[1], /2× Cola/); assert.match(all[1], /بواسطة Sara/);
+  assert.match(all[2], /خصم 10% .*Room 7/); assert.match(all[3], /خصم 20%/); assert.match(all[4], /مجاني — وقت Room 8/);
+  // switched off in Settings
+  await connect({ discounts: false, daily: false });
+  await till('POST', '/api/orders', { items: line, discount_type: 'amount', discount_value: 5, pay: { method: 'cash' } });
+  await delay(1500); assert.equal((await sent()).length, 5);
+});
+
+test('the summary of the day: sent once after the day is over, with each room, and not lost when crft Play was closed', async t => {
+  const { call, db, heard, sent, connect } = await withTelegram(t, { KUR_SUMMARY_EVERY: '300' });
+  const DAY = 86400000, day = n => new Date(Date.now() - n * DAY).toLocaleDateString('sv'), mark = () => db.prepare("SELECT value FROM settings WHERE key = 'daily_summary_sent'").get()?.value;
+  await call('PUT', '/api/settings', { language: 'en', play_round_to: '1' });
+  const { id } = await call('POST', '/api/rooms', { name: 'Room 1', kind: 'PS5', rate: 60 }); await call('POST', '/api/rooms', { name: 'Room 2', kind: 'PS5', rate: 60 });
+  const cola = await call('POST', '/api/items', { name: 'Cola', price: 20 });
+  await call('POST', '/api/shifts/open', {});
+  await call('POST', `/api/rooms/${id}/start`, { started_at: Date.now() - 90 * 60000 + 5000 });
+  await call('POST', '/api/orders', { items: [{ item_id: cola.id, qty: 1 }], table_id: id });
+  await call('POST', `/api/rooms/${id}/stop`, {});
+  await call('POST', `/api/tables/${id}/pay`, { method: 'cash' });
+  await delay(500);
+  assert.equal(mark(), day(1), 'before Telegram is set up nothing is kept for later');
+  await connect(); await delay(900);
+  assert.equal((await sent()).length, 0, 'today is not over');
+  // the same day, two days ago; then crft Play stayed closed yesterday
+  db.exec('BEGIN');
+  db.exec(`UPDATE play_segments SET start_at = start_at - ${2 * DAY}, end_at = end_at - ${2 * DAY}; UPDATE play_sessions SET started_at = started_at - ${2 * DAY}, ended_at = ended_at - ${2 * DAY};
+    UPDATE orders SET created_at = datetime(created_at, '-2 days'), paid_at = datetime(paid_at, '-2 days');`);
+  db.prepare("UPDATE settings SET value = ? WHERE key = 'daily_summary_sent'").run(day(3));
+  db.exec('COMMIT');
+  const [msg] = await heard(1); await delay(900);
+  assert.equal((await sent()).length, 1, 'once, and nothing about a day with no business');
+  assert.equal(mark(), day(1));
+  assert.match(msg, /🌙 ملخص يوم/); assert.match(msg, /الإيراد: 110\.00/); assert.match(msg, /وقت اللعب: 90\.00/); assert.match(msg, /1 س (29|30) د/);
+  assert.match(msg, /• Room 1 — .*90\.00.*مشروبات 20\.00/); assert.match(msg, /محدش لعب في: Room 2/);
+  assert.ok((await call('GET', '/api/whatsapp')).recent.some(r => r.kind === 'daily' && r.ok));
+  assert.equal((await call('GET', '/api/me')).settings.daily_summary_sent, undefined);
+  // Telegram out of reach: the day is kept and tried again later; switched off: the days are let go
+  const { DatabaseSync: Mem } = require('node:sqlite'), store = new Mem(':memory:'); store.exec('CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT)');
+  let up = false, on = true; const out = [];
+  const m = require('../backend/operations/owner-messages')({ db: store, arMoney: n => n + ' EGP', waWhen: () => '', waNotify() {}, wants: () => on, logError: e => { throw new Error(e); },
+    playtime: { report: () => ({ sessions: 1, minutes: 60, revenue: 60, drinks: 0, owed: 0, cancelled: 0, rooms: [] }) }, reportTotals: d => ({ sales: d === '2026-03-03' ? 0 : 60, net: 1 }), sendSure: async (kind, text) => { if (up) out.push(text); return up; } });
+  const at = s => new Date(s), last = () => store.prepare("SELECT value FROM settings WHERE key = 'daily_summary_sent'").get().value;
+  await m.sendDays(at('2026-03-01T12:00:00')); assert.equal(last(), '2026-02-28');
+  await m.sendDays(at('2026-03-02T00:01:00')); assert.equal(last(), '2026-02-28', 'not sent, so not marked');
+  up = true; await m.sendDays(at('2026-03-02T00:10:00')); assert.equal(out.length, 0, 'waits before trying again');
+  await m.sendDays(at('2026-03-02T00:40:00')); assert.equal(out.length, 1); assert.equal(last(), '2026-03-01');
+  await m.sendDays(at('2026-03-20T09:00:00')); assert.equal(out.length, 8, 'a week back at most'); assert.equal(last(), '2026-03-19');
+  on = false; await m.sendDays(at('2026-03-25T09:00:00')); assert.equal(last(), '2026-03-24'); on = true; await m.sendDays(at('2026-03-25T09:01:00')); assert.equal(out.length, 8);
+});
+
+test('the owner’s dashboard is about the rooms', async t => {
+  const { call } = await lounge(t);
+  await call('PUT', '/api/settings', { language: 'en', play_round_to: '1' });
+  const { id } = await call('POST', '/api/rooms', { name: 'Room 1', kind: 'PS5', rate: 60 }); const broken = await call('POST', '/api/rooms', { name: 'Room 2', kind: 'PS5', rate: 60, status: 'maintenance' });
+  assert.ok(broken.id); await call('POST', '/api/shifts/open', {});
+  await call('POST', `/api/rooms/${id}/start`, { started_at: Date.now() - 60 * 60000 + 5000 }); await call('POST', `/api/rooms/${id}/stop`, {});
+  const start = Date.now() + 5 * 60000; await call('POST', '/api/reservations', { table_id: id, customer_name: 'Ziad', phone: '01012345678', start_at: start, end_at: start + 3600000 });
+  let d = await call('GET', '/api/reports/dashboard');
+  assert.equal(d.play.owed, 60); assert.equal(d.play.revenue, 0); assert.equal(d.maintenance, 1); assert.deepEqual(d.upcoming.map(b => [b.name, b.room]), [['Ziad', 'Room 1']]);
+  await call('POST', `/api/tables/${id}/pay`, { method: 'cash' });
+  d = await call('GET', '/api/reports/dashboard');
+  assert.deepEqual([d.play.owed, d.play.revenue, d.play.rooms[0].name, d.play.rooms[0].revenue, d.play.sessions], [0, 60, 'Room 1', 60, 1]);
+  assert.equal(d.play.hours.length, 24); assert.equal(d.play.customers, undefined);
+});
+
 test('reservations, and rooms asked for from the phone', async t => {
   const { call, port, db } = await lounge(t);
   await call('PUT', '/api/settings', { language: 'en', online_menu: '1', online_slug: 'my-lounge' });

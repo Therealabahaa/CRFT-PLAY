@@ -7,7 +7,6 @@ module.exports = function dashboard({
   ownerOnly,
   can,
   range,
-  activityFor,
   reportTotals,
   reporting,
   playtime,
@@ -113,6 +112,25 @@ module.exports = function dashboard({
       menu: user.role === 'admin' && can(user, 'menu') ? menuChecks() : null,
     };
   });
+  // what the rooms are waiting for: bookings until the end of tomorrow, requests not answered yet, rooms out of use
+  function roomsAhead() {
+    const now = Date.now(),
+      tomorrow = new Date(new Date().setHours(48, 0, 0, 0)).getTime();
+    return {
+      upcoming: db
+        .prepare(
+          `SELECT r.customer_name name, r.start_at, t.name room FROM reservations r JOIN cafe_tables t ON t.id = r.table_id
+        WHERE r.status = 'booked' AND r.end_at > ? AND r.start_at < ? ORDER BY r.start_at LIMIT 3`
+        )
+        .all(now, tomorrow),
+      requests: db
+        .prepare("SELECT COUNT(*) n FROM booking_requests WHERE status = 'pending' AND start_at >= ?")
+        .get(now).n,
+      maintenance: db
+        .prepare("SELECT COUNT(*) n FROM cafe_tables WHERE active = 1 AND kind != '' AND status = 'maintenance'")
+        .get().n,
+    };
+  }
   route('GET', '/api/reports/dashboard', [], ({ user, query }) => {
     ownerOnly(user);
     const [from, to] = range(query);
@@ -122,7 +140,6 @@ module.exports = function dashboard({
     const prev_from = addDays(from, -days),
       prev_to = addDays(from, -1);
     const previous = reportTotals(prev_from, prev_to);
-    const activity = activityFor(from, to);
     const { products } = reporting.paid(from, to, { audit: true });
     const sales = saleChecks(products);
     const stock = db
@@ -132,6 +149,7 @@ module.exports = function dashboard({
       FROM ingredients g WHERE active=1 AND ${STOCKED_SQL()}`
       )
       .get();
+    const { customers, heat, ...play } = playtime.report(from, to); // who played is on the Customers report
     return {
       from,
       to,
@@ -139,11 +157,10 @@ module.exports = function dashboard({
       prev_to,
       current,
       previous,
-      play: playtime.totals(from, to),
-      previous_play: playtime.totals(prev_from, prev_to),
+      play,
       stock,
-      trend: days === 1 ? activity.byHour() : activity.byDay(),
-      best: sales.slice(0, 5),
+      best: sales.slice(0, 3),
+      ...roomsAhead(),
       incomplete: sales.filter((p) => p.missing || p.ingredients.length || p.cost <= 0).length,
       losses: sales.filter((p) => !p.missing && !p.ingredients.length && p.cost > p.sales).length,
     };

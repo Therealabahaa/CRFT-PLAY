@@ -34,10 +34,9 @@ test('Owner totals match Reports and the checker separates past costs from curre
     assert.equal(dash.current[field], actual[field], field);
   assert.equal(dash.incomplete, 2);
   assert.equal(dash.current.paid_orders, 2);
-  assert.equal(
-    dash.trend.reduce((a, b) => a + b.sales, 0),
-    128
-  );
+  assert.equal(dash.current.sales, 128);
+  assert.deepEqual([dash.play.drinks, dash.play.sessions, dash.requests, dash.maintenance], [128, 0, 0, 0]);
+  assert.deepEqual(dash.upcoming, []);
   await recipe(tea, [bean(15)]);
   const audit = await get('profit-check');
   assert.equal(audit.sales.find((p) => p.name === 'Tea').margin, 13);
@@ -58,10 +57,6 @@ test('Owner totals match Reports and the checker separates past costs from curre
   assert.ok(closed.prev_to < closed.from);
   const range = await get('dashboard?from=' + closed.prev_from + '&to=' + closed.to);
   assert.equal(range.current.sales, 128);
-  assert.equal(
-    range.trend.reduce((sum, row) => sum + row.sales, 0),
-    128
-  );
   const staff = await post('users', { name: 'Till', role: 'cashier', pin: '5555' });
   const { token } = await post('login', { user_id: staff.id, pin: '5555' });
   for (const path of ['dashboard', 'profit-check', 'customers/' + first.customer_id])

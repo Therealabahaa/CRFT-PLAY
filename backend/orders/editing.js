@@ -40,6 +40,7 @@ module.exports = function editing({
   reporting,
   stockWarnings,
   waNotify,
+  discountGiven,
   arMoney,
   waWhen,
 }) {
@@ -129,6 +130,7 @@ module.exports = function editing({
         ? printEditedOrder(updated)
         : updated;
     });
+    discountGiven(result, user, { before: o });
     broadcast('orders');
     return result;
   }
@@ -149,10 +151,12 @@ module.exports = function editing({
   function replaceItems({ params, body, user }) {
     const id = Number(params.id),
       hadStaff = staffLines(id);
-    let approvedBy = null;
+    let approvedBy = null,
+      was = null;
     const out = tx(() => {
       const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
       if (!o) throw new HttpError(404, messageText('Order not found'));
+      was = o;
       if (o.status === 'cancelled')
         throw new HttpError(400, messageText('This order was cancelled — it can’t be edited'));
       if (o.source === 'staff_drink')
@@ -295,6 +299,7 @@ module.exports = function editing({
     broadcast('orders');
     broadcast('menu');
     staffAlert(id, user, hadStaff);
+    discountGiven(out, user, { before: was });
     if (out.difference < 0)
       waNotify(
         'important',

@@ -201,13 +201,32 @@ const loungeReports = (() => {
       ${list}<button class="btn" data-go="customers">${t('All customers', 'كل العملاء')}</button>`;
   }
 
-  // the "playing now" line at the top of the dashboard
+  // the rooms as they are this minute, at the top of the dashboard. The clocks and the money are kept going by loungeUI, every second.
   function now() {
     const all = loungeUI.data.rooms.filter((r) => r.kind),
-      live = all.filter((r) => r.session);
+      live = all.filter((r) => r.session),
+      free = all.filter((r) => !r.session && r.status === 'active');
     if (!all.length) return '';
-    const due = live.reduce((sum, r) => sum + loungeUI.price(r.session).amount + r.total, 0);
-    return `<button class="card dash-link dash-now" data-jump="rooms"><span><strong>🎮 ${t('Playing now', 'شغال دلوقتي')}</strong><small>${live.length ? live.map((r) => esc(r.name)).join(' · ') : t('No room is in use', 'مفيش أوضة شغالة')}</small></span><b><bdi dir="ltr">${live.length} / ${all.length}</bdi>${due ? ' · ' + money(due) : ''}</b></button>`;
+    const tile = (r) => `<button class="dash-room" data-jump="rooms" data-status="${loungeUI.status(r)}">
+      <span>${roomName(r)}</span><b data-clock="${r.id}">${loungeUI.long(loungeUI.price(r.session).minutes)}</b>
+      <small><i data-amount="${r.id}" data-plus="${r.total}">${money(loungeUI.price(r.session).amount + r.total)}</i> · <i data-left="${r.id}">${loungeUI.leftText(r.session)}</i></small></button>`;
+    return `<section class="card dash-now"><div class="row spread wrap"><h3>${t('Playing now', 'شغال دلوقتي')} <bdi dir="ltr" class="dash-badge">${live.length} / ${all.length}</bdi></h3>
+      <button class="btn small" data-jump="rooms">${t('All rooms', 'كل الأوض')}</button></div>
+      ${live.length ? `<div class="dash-rooms">${live.map(tile).join('')}</div>` : ''}
+      ${free.length ? `<p class="muted">${t('Free', 'فاضية')}: ${free.map((r) => `<bdi>${esc(r.name)}</bdi>`).join(' · ')}</p>` : live.length ? `<p class="muted">${t('No room is free', 'مفيش أوضة فاضية')}</p>` : ''}</section>`;
   }
-  return { summary, rooms, customers, now };
+  // what each room brought in and how long it was played, the best first
+  function roomBars(play, most = 6) {
+    const list = play.rooms.filter((r) => r.revenue || r.minutes).slice(0, most),
+      top = Math.max(1, ...list.map((r) => r.revenue));
+    return (
+      list
+        .map(
+          (r) => `<div class="dash-bar"><span>${roomName(r)}</span><i><u style="width:${Math.max(1.5, (r.revenue / top) * 100)}%"></u></i>
+        <small>${short(r.minutes)}</small><b>${money(r.revenue)}</b></div>`
+        )
+        .join('') || `<p class="muted">${nobody()}</p>`
+    );
+  }
+  return { summary, rooms, customers, now, roomBars, busyChart };
 })();
