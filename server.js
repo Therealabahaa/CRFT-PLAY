@@ -1826,7 +1826,7 @@ const { cancelOrder } = require('./backend/orders/cancellation')({
 lounge = require('./backend/lounge/rooms')({
   db, tx, route, addCol, broadcast, getSettings, roundMoney, OPEN_TABLE, OWED,
   recalc, nextOrderNumber, enforceDiscountCap, needAbility, can, requireOwnShift, customerForSale, orderFull,
-  removeTable, sameTableName, waNotify, arMoney, waWhen, planAllows,
+  removeTable, sameTableName, waNotify, arMoney, waWhen, planAllows, qrDataUri, guestBase: () => phone.guestBase(),
 });
 bookings = require('./backend/lounge/bookings')({
   db, tx, route, broadcast, getSettings, planAllows, waNotify, waWhen, guestBase: () => phone.guestBase(), publicMenu: () => phone.publicMenu(),

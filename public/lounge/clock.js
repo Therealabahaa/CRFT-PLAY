@@ -16,12 +16,13 @@
       <span class="row wrap">${r.last && till ? `<button class="btn small" id="lc-reopen">↩ ${t('Continue the clock', 'كمّل الوقت')}</button>` : ''}${clock ? `<button class="btn small" id="lc-start">▶ ${t('Start on this bill', 'ابدأ على نفس الفاتورة')}</button>` : ''}</span></div>`;
     const p = price(s);
     return `<div class="lg-panel" data-status="${isUp(s) ? 'up' : s.status === 'paused' ? 'paused' : 'playing'}">
-      <div><span class="lg-clock" data-clock="${t0.id}">${long(p.minutes)}</span><small>${s.status === 'paused' ? t('Paused', 'متوقف مؤقتًا') + ' · ' : ''}<span data-left="${t0.id}">${leftText(s)}</span> · ${t('from', 'من')} ${time(s.started_at)}${s.customer_name ? ' · ' + esc(s.customer_name) : ''}${s.package_name ? ' · ' + esc(s.package_name) : ''}</small></div>
+      <div><span class="lg-clock" data-clock="${t0.id}">${long(p.minutes)}</span><small>${s.status === 'paused' ? t('Paused', 'متوقف مؤقتًا') + ' · ' : ''}<span data-left="${t0.id}">${leftText(s)}</span> · ${t('from', 'من')} ${time(s.started_at)}${s.customer_name ? ' · ' + esc(s.customer_name) : ''}${s.package_name ? ' · ' + esc(s.package_name) : ''}</small>${s.code ? `<small class="lg-code">📱 ${t('Room code', 'كود الأوضة')} <b>${s.code}</b></small>` : ''}</div>
       <div class="lg-money"><small>${t('Time', 'الوقت')}</small><b data-amount="${t0.id}">${money(p.amount)}</b></div>
       <div class="row wrap lg-acts">${till ? `<button class="btn primary" id="lc-stop">⏹ ${t('Stop & pay', 'اقفل وحصّل')}</button>` : ''}
         ${!clock ? '' : s.status === 'paused' ? `<button class="btn" id="lc-resume">▶ ${t('Continue', 'كمّل')}</button>` : `<button class="btn" id="lc-pause">⏸ ${t('Pause', 'إيقاف مؤقت')}</button>`}
         ${clock ? `<button class="btn" id="lc-time">⏱ ${t('Change time', 'تغيير الوقت')}</button>` : ''}
         ${till && able('move_tables') ? `<button class="btn" id="lc-move">⇄ ${t('Another room', 'أوضة تانية')}</button>` : ''}
+        ${s.code ? `<button class="btn" id="lc-slip">🖨 ${t('Order slip', 'ورقة الطلب')}</button>` : ''}
         ${till && able('cancel_orders') ? `<button class="btn danger" id="lc-cancel">${t('Cancel time', 'إلغاء الوقت')}</button>` : ''}</div></div>`;
   };
   loungeUI.payDrinks = () => t('Pay the drinks only', 'حصّل المشروبات بس');
@@ -40,8 +41,17 @@
     on('lc-stop', () => stopModal(t0, m));
     on('lc-time', () => timeModal(t0, m));
     on('lc-move', () => moveModal(t0, m));
+    on('lc-slip', () => orderSlip(t0));
     on('lc-cancel', () => cancelModal(t0, m));
   };
+
+  // for the group to scan: the menu opens with their room and code filled in, until the time stops
+  async function orderSlip(t0) {
+    const { name, code, qr } = await api(`/api/rooms/${t0.id}/slip`);
+    await printSlip('order-' + name, `<div class="c"><b style="font-size:16px">${esc(state.settings.cafe_name)}</b><br>🎮 ${esc(name)}</div><hr>
+      <div class="c"><b>${t('Scan to order from your room', 'امسح الكود واطلب من أوضتك')}</b><br><img src="${qr}" alt="" style="width:42mm;height:42mm;margin:2mm auto;display:block">
+      ${t('Room code', 'كود الأوضة')}<br><b style="font-size:26px;letter-spacing:4px">${code}</b><br>${t('It works until your time ends.', 'شغال لحد ما وقتكم يخلص.')}</div>`);
+  }
 
   // the price is held from the moment this window opens, so what the cashier says is what is charged
   function stopModal(t0, parent) {

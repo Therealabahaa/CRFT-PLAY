@@ -186,7 +186,8 @@ test('someone in a room orders from their phone and it lands on that room’s bi
   await call('PUT', '/api/rooms/' + shut, { name: 'Broken', kind: 'PS4', rate: 40, status: 'maintenance' });
   const { shift } = await call('POST', '/api/shifts/open', {});
   const cola = await call('POST', '/api/items', { name: 'Cola', price: 15 });
-  await call('POST', `/api/rooms/${one}/start`, {});
+  const code = (await call('POST', `/api/rooms/${one}/start`, {})).session.code, code2 = (await call('POST', `/api/rooms/${two}/start`, {})).session.code;
+  assert.match(code, /^[1-9][0-9]{3}$/); assert.notEqual(code, code2);
   let n = 0;
   const guest = (p, body) => fetch(`http://127.0.0.1:${port}/guest${p}`, { method: body ? 'POST' : 'GET', headers: { 'x-crft-guest': '41.1.1.' + ++n, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body && JSON.stringify(body) });
   const ask = (d, extra) => ({ device: d.repeat(32), name: 'Omar', phone: '0101234567' + n % 10, items: [{ item_id: cola.id, qty: 2 }], ...extra });
@@ -196,12 +197,15 @@ test('someone in a room orders from their phone and it lands on that room’s bi
   assert.equal((await guest('/order', ask('a', {}))).status, 400, 'the room must be chosen');
   assert.equal((await guest('/order', ask('a', { room: String(shut) }))).status, 400);
   assert.equal((await guest('/order', ask('a', { room: '9999' }))).status, 400);
-  const sent = await guest('/order', ask('a', { room: String(one) })); assert.equal(sent.status, 200, 'order'); const { token } = await sent.json();
+  assert.equal((await guest('/order', ask('a', { room: String(one) }))).status, 400, 'the code is needed');
+  assert.equal((await guest('/order', ask('a', { room: String(one), code: code2 }))).status, 400, 'another room’s code is no use');
+  const arabic = code.replace(/[0-9]/g, d => '٠١٢٣٤٥٦٧٨٩'[d]); // typed with an Arabic keyboard
+  const sent = await guest('/order', ask('a', { room: String(one), code: arabic })); assert.equal(sent.status, 200, 'order'); const { token } = await sent.json();
   assert.equal((await (await guest(`/p/${token}.json`)).json()).room, 'Room 1');
-  await guest('/order', ask('b', { room: String(two) }));
+  await guest('/order', ask('b', { room: String(two), code: code2 }));
   await guest('/order', ask('c', { room: '0' }));
   const [a, b, c] = await call('GET', '/api/phone-orders');
-  assert.deepEqual([a, b, c].map(p => [p.tbl, p.table_id, p.type, p.clock_off]), [['Room 1', one, 'dine_in', 0], ['Room 2', two, 'dine_in', 1], ['', null, 'takeaway', null]]);
+  assert.deepEqual([a, b, c].map(p => [p.tbl, p.table_id, p.type, p.clock_off]), [['Room 1', one, 'dine_in', 0], ['Room 2', two, 'dine_in', 0], ['', null, 'takeaway', null]]);
   // accepted: on the room's bill, unpaid until the room pays
   const o = await call('POST', '/api/orders', { type: 'dine_in', table_id: one, phone_order_id: a.id, guest_name: a.name, items: [{ item_id: cola.id, qty: 2 }] });
   assert.equal(o.table_name, 'Room 1'); assert.equal(o.online, 1); assert.equal(o.payment_status, 'unpaid');
@@ -209,15 +213,55 @@ test('someone in a room orders from their phone and it lands on that room’s bi
   await call('POST', '/api/orders', { type: 'dine_in', table_id: one, phone_order_id: a.id, items: [{ item_id: cola.id, qty: 2 }] }, 400); // once only
   const followed = await (await guest(`/p/${token}.json`)).json();
   assert.equal(followed.step, 'accepted', 'followed without a tracking QR on receipts'); assert.equal(followed.room, 'Room 1');
-  // the group moves while a new request waits: it goes with them
-  await guest('/order', ask('d', { room: String(one) }));
+  // the time stops in room 2: its request is marked, and its code is finished
+  await call('POST', `/api/rooms/${two}/cancel`, { reason: 'test' });
+  assert.equal((await call('GET', '/api/phone-orders')).find(p => p.id === b.id).clock_off, 1);
+  assert.equal((await guest('/order', ask('e', { room: String(two), code: code2 }))).status, 400, 'the code ended with the time');
+  // the group moves while a new request waits: it goes with them, and so does their code
+  assert.equal((await guest('/order', ask('d', { room: String(one), code }))).status, 200);
   await call('POST', `/api/rooms/${one}/move`, { to: two });
   assert.equal((await call('GET', '/api/phone-orders')).filter(p => p.table_id === two && p.tbl === 'Room 2').length, 2);
+  assert.equal((await call('GET', '/api/rooms')).rooms.find(r => r.id === two).session.code, code);
   for (const p of await call('GET', '/api/phone-orders')) await call('POST', `/api/phone-orders/${p.id}/reject`, {});
   // not an unpaid counter order: it waits with the room's bill like any table, and can go to the next shift
   const close = await call('POST', `/api/shifts/${shift.id}/close`, { counted_cash: 0 }, 409);
   assert.match(close.error, /Room 2/); assert.doesNotMatch(close.error, /Online/);
   assert.equal(db.prepare("SELECT COUNT(*) n FROM phone_orders WHERE status = 'accepted'").get().n, 1);
+});
+
+test('the room code: on the till, on the slip and the stickers, and not open to guessing', async t => {
+  const { call, port, db } = await lounge(t);
+  await call('PUT', '/api/settings', { language: 'en' });
+  const id = (await call('POST', '/api/rooms', { name: 'Room 1', kind: 'PS5', rate: 60 })).id;
+  await call('POST', '/api/rooms', { name: 'Sofa', kind: '', rate: 0 });
+  await call('POST', '/api/shifts/open', {});
+  const cola = await call('POST', '/api/items', { name: 'Cola', price: 15 });
+  const started = await call('POST', `/api/rooms/${id}/start`, {});
+  assert.equal(started.session.code, '', 'not shown while nobody can order from a phone');
+  await call('GET', `/api/rooms/${id}/slip`, undefined, 409);
+  await call('PUT', '/api/settings', { online_menu: '1', online_slug: 'my-lounge', phone_orders: '1' });
+  const slip = await call('GET', `/api/rooms/${id}/slip`), code = slip.code;
+  assert.equal(code, db.prepare('SELECT code FROM play_sessions').get().code); assert.match(slip.qr, /^data:image/);
+  assert.deepEqual((await call('GET', '/api/rooms/qr')).map(r => r.name), ['Room 1'], 'a place with no clock has no code, so no sticker');
+  const guest = (p, ip, body) => fetch(`http://127.0.0.1:${port}/guest${p}`, { method: body ? 'POST' : 'GET', headers: { 'x-crft-guest': ip, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+  const order = (d, ip, sent, phone = '01012345678') => guest('/order', ip, { device: d.repeat(32), name: 'Omar', phone, room: String(id), code: sent, items: [{ item_id: cola.id, qty: 1 }] });
+  assert.ok((await (await guest(`/?t=${id}&c=${code}`, '41.2.2.1')).text()).includes(`CODE="${code}"`), 'the slip’s link fills the code in');
+  assert.ok((await (await guest(`/?t=${id}`, '41.2.2.1')).text()).includes('CODE=""'), 'the sticker’s does not');
+  assert.ok(!(await (await guest('/menu.json', '41.2.2.1')).text()).includes(code), 'the code is never given to a phone');
+  // someone guessing: five tries, and after that even the right code is refused to that phone and says nothing new
+  const wrong = code === '1111' ? '2222' : '1111';
+  for (let i = 0; i < 5; i++) assert.equal((await order('a', '41.3.3.3', wrong)).status, 400);
+  assert.equal((await order('a', '41.3.3.3', code)).status, 429);
+  for (const d of ['b', 'c']) for (let i = 0; i < 5; i++) await order(d, '41.3.3.3', wrong); // new "phones" on the same connection
+  assert.equal((await order('d', '41.3.3.3', code)).status, 429, 'nor by changing phones');
+  // someone really in the room, on their own connection, is not held up
+  assert.equal((await order('e', '41.4.4.4', code)).status, 200);
+  // stopped and started again: a new code
+  await call('POST', `/api/rooms/${id}/cancel`, { reason: 'test' });
+  const next = (await call('POST', `/api/rooms/${id}/start`, {})).session.code;
+  assert.notEqual(next, code);
+  assert.equal((await order('f', '41.5.5.5', code, '01012345679')).status, 400, 'an old slip is no use to the next group');
+  assert.equal((await order('f', '41.5.5.5', next, '01012345679')).status, 200);
 });
 
 test('the lounge has its own roles: attendant, buffet and shift supervisor', async t => {

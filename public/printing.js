@@ -51,6 +51,22 @@ const printDoc = (inner, paper) =>
   ui`<!doctype html><html lang="${document.documentElement.lang}" dir="${document.documentElement.dir}"><head><meta charset="utf-8"><style>${printCss(paper)}</style></head><body>${inner}</body></html>`;
 
 // Each remote order window shows the last submission for each slip, including failures.
+// one slip on the till's printer (or the browser's print window)
+async function printSlip(title, inner) {
+  const s = state.settings,
+    paper = s.paper === '58' ? '58' : '80';
+  if (window.kurDesktop) {
+    const res = await window.kurDesktop.print([{ title, html: printDoc(inner, paper) }], {
+      printer: s.printer,
+      paper,
+      direct: s.print_mode !== 'driver',
+    });
+    if (res.some((r) => !r.ok)) throw new Error(tr('Could not print: ') + res.find((r) => !r.ok).error);
+  } else {
+    $('#print-area').innerHTML = inner;
+    setTimeout(() => window.print(), 100);
+  }
+}
 function showTillPrinter(modalEl, id) {
   if (!state.settings.remote_printer) return;
   const el = document.createElement('p');

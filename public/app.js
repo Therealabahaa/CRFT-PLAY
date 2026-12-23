@@ -250,6 +250,7 @@ function drawPhoneList() {
       <ul style="margin:6px 0;padding-inline-start:18px">${p.items.map((l) => `<li><b>${l.qty}×</b> ${esc(l.name)}${l.options.length ? ` <small class="muted">+ ${esc(l.options.join(', '))}</small>` : ''}${l.note ? ` <small>“${esc(l.note)}”</small>` : ''}</li>`).join('')}</ul>
       ${p.note ? `<div style="font-size:13px">📝 ${esc(p.note)}</div>` : ''}
       ${p.clock_off ? `<div style="font-size:13px;color:var(--bad)">⚠ ${t('No clock is running in this room. Check that they are there.', 'مفيش وقت شغال في الأوضة دي. اتأكد إنهم موجودين.')}</div>` : ''}
+      ${isLounge() && !p.table_id ? `<div style="font-size:13px;color:var(--bad)">⚠ ${t('Not in a room, so there is no code. Check they are at the counter first.', 'مش في أوضة، يعني من غير كود. اتأكد إنه عند الكاونتر الأول.')}</div>` : ''}
       <div class="row spread wrap" style="gap:8px;margin-top:8px"><b>${money(p.total)}</b><div class="row" style="gap:6px"><button class="btn small" data-rej="${p.id}">Reject</button>${p.table_id ? `<button class="btn small" data-load="${p.id}">✏️ ${t('Change it', 'عدّل')}</button><button class="btn primary" data-accept="${p.id}">✔ ${t('Accept', 'اقبل')}</button>` : ui`<button class="btn primary" data-load="${p.id}">🛒 Load into the cart</button>`}</div></div></div>`
       )
       .join('');

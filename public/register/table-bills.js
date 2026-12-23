@@ -125,7 +125,7 @@ async function tablePayModal(t, orders, total, parent) {
     const ok = $('#tp-ok', m.el),
       tab = method === 'tab';
     ok.textContent = tab ? tr('🧾 Put on tab') : tr('Confirm payment');
-    ok.disabled = (tab && !nameBox.value.trim());
+    ok.disabled = tab && !nameBox.value.trim();
     $('#tp-due', m.el).textContent = money(due());
     const a = known();
     $('#tp-who', m.el).textContent =
@@ -140,8 +140,7 @@ async function tablePayModal(t, orders, total, parent) {
           : ui`A new tab is opened for ${nameBox.value.trim()}.`;
   };
   upd();
-  if (!matchMedia('(pointer:coarse)').matches)
-    $('#tp-ok', m.el).focus();
+  if (!matchMedia('(pointer:coarse)').matches) $('#tp-ok', m.el).focus();
   $('#tp-m', m.el).onclick = (e) => {
     const c = e.target.closest('.chip');
     if (!c) return;
@@ -277,8 +276,7 @@ async function tablePayModal(t, orders, total, parent) {
 // the table's bill on one slip: every item of the chosen orders, then the total. paid = { method, total } once it has been paid (= the receipt)
 async function printTableBill(t, orders, paid = null) {
   if (!orders.length) throw new Error(tr('Tick at least one order'));
-  const s = state.settings,
-    paper = s.paper === '58' ? '58' : '80';
+  const s = state.settings;
   const lines = new Map(); // the same drink with the same add-ons from several rounds is one line
   for (const o of orders)
     for (const i of o.items) {
@@ -328,15 +326,5 @@ async function printTableBill(t, orders, paid = null) {
     }
     ${!paid && add('paid_so_far') ? `<hr>${row(tr('Already paid'), '-' + money(add('paid_so_far')))}<div class="r" style="font-size:16px"><b>${esc(tr('LEFT TO PAY'))}</b><b>${money(add('owed'))}</b></div>` : ''}
     ${paid && s.receipt_footer ? `<hr><div class="c">${esc(s.receipt_footer).replace(/\n/g, '<br>')}</div>` : ''}${paid ? OrderSlips.slipPicture(s) : ''}`;
-  if (window.kurDesktop) {
-    const res = await window.kurDesktop.print([{ title: 'table-' + t.name, html: printDoc(inner, paper) }], {
-      printer: s.printer,
-      paper,
-      direct: s.print_mode !== 'driver',
-    });
-    if (res.some((r) => !r.ok)) throw new Error(tr('Could not print: ') + res.find((r) => !r.ok).error);
-  } else {
-    $('#print-area').innerHTML = inner;
-    setTimeout(() => window.print(), 100);
-  }
+  await printSlip('table-' + t.name, inner);
 }

@@ -10,6 +10,7 @@
 .lg-line > * { white-space: nowrap; } .lg-line { flex-wrap: wrap; display: flex; justify-content: space-between; gap: 8px; font-size: 14px; } .lg-line b { font-size: 16px; } .lg-line span { color: var(--muted); }
 .lg-card small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lg-rate, .lg-due { font-size: 18px; font-weight: 700; margin-top: auto; } .lg-due { color: var(--bad); }
+.lg-code b { letter-spacing: 1px; color: var(--ink, inherit); }
 .lg-res { font-size: 13px; color: var(--info); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lg-bar { height: 5px; border-radius: 9px; background: #00000014; overflow: hidden; } .lg-bar i { display: block; height: 100%; background: var(--accent); border-radius: 9px; }
 [data-status="free"].lg-card { background: #d3f2df; border-color: #a9dcbd; } [data-status="free"] .lg-state { color: #1d6b40; }

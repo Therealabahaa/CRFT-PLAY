@@ -40,7 +40,8 @@ async function onlineCard(card) {
     ${
       live
         ? ui`<hr style="margin:16px 0 12px;border:0;border-top:1px solid var(--line)">
-      <label class="check" style="margin-bottom:8px"><input type="checkbox" id="mn-ord" ${t.orders_on ? 'checked' : ''}> <span><b>🛒 Let customers order from the menu</b> ${isLounge() ? `<span class="muted">${say('— from their phone they choose their room, pick what they want and send it. It waits for you under the <b>📱</b> button; accept it and it goes on the room’s bill. Whoever is not in a room pays at the counter. Only while a shift is open.', '— العميل يختار أوضته من موبايله ويطلب ويبعت. الطلب بيستناك عند زرار <b>📱</b>، ولما تقبله يتضاف على حساب الأوضة. اللي مش في أوضة يدفع عند الكاشير. بيشتغل والوردية مفتوحة بس.')}</span>` : ui`<span class="muted">— they send the order, then pay at the counter. Each one waits for you under the <b>📱</b> button; nothing is made until you charge it. Only while a shift is open.</span>`}</span></label>
+      <label class="check" style="margin-bottom:8px"><input type="checkbox" id="mn-ord" ${t.orders_on ? 'checked' : ''}> <span><b>🛒 Let customers order from the menu</b> ${isLounge() ? `<span class="muted">${say('— from their phone they choose their room, pick what they want and send it with the room’s 4-digit code, which is new every time the room starts. It waits for you under the <b>📱</b> button; accept it and it goes on the room’s bill. Whoever is not in a room pays at the counter. Only while a shift is open.', '— العميل يختار أوضته من موبايله ويطلب ويبعت بكود الأوضة (٤ أرقام بتتغير كل ما الوقت يبدأ). الطلب بيستناك عند زرار <b>📱</b>، ولما تقبله يتضاف على حساب الأوضة. اللي مش في أوضة يدفع عند الكاشير. بيشتغل والوردية مفتوحة بس.')}</span>` : ui`<span class="muted">— they send the order, then pay at the counter. Each one waits for you under the <b>📱</b> button; nothing is made until you charge it. Only while a shift is open.</span>`}</span></label>
+      ${t.orders_on && isLounge() ? `<div style="margin-bottom:10px"><button class="btn small" id="mn-rooms" type="button">🖨 ${say('Print a QR for each room', 'اطبع كود QR لكل أوضة')}</button></div>` : ''}
       ${t.orders_on && !t.shift_open ? ui('<div class="existing" style="border:1px solid var(--warn);margin-bottom:10px">No shift is open, so the menu says ordering isn’t available right now. It opens by itself when a shift starts.</div>') : ''}
       <label class="check" style="margin-bottom:8px"><input type="checkbox" id="tr-on" ${t.on ? 'checked' : ''}> <span><b>📱 Print a tracking QR on customer receipts</b> <span class="muted">— the customer follows their order on their phone, and it buzzes when it’s ready. You move orders along on the <b>🔔 Orders board</b>.</span></span></label>
       ${
@@ -113,6 +114,24 @@ async function onlineCard(card) {
       );
       onlineCard(card);
       recheck();
+    });
+  if ($('#mn-rooms', card))
+    $('#mn-rooms', card).onclick = safe(async () => {
+      const rooms = await api('/api/rooms/qr');
+      if (!rooms.length) throw new Error(say('Add your rooms first', 'ضيف الأوض الأول'));
+      await printA4(
+        `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8mm">${rooms
+          .map(
+            (
+              r
+            ) => `<div style="border:1px dashed #999;border-radius:4mm;padding:6mm;text-align:center;break-inside:avoid">
+          <div style="font-size:22px;font-weight:700">🎮 ${esc(r.name)}</div><img src="${r.qr}" alt="" style="width:50mm;height:50mm;margin:3mm auto;display:block">
+          <div style="font-size:14px;font-weight:700">امسح الكود واطلب من أوضتك<br>Scan to order from your room</div>
+          <div style="font-size:12px;margin-top:2mm">كود الأوضة عند الكاشير · Ask the cashier for the room code</div></div>`
+          )
+          .join('')}</div>`,
+        'room-qr'
+      );
     });
   if ($('#tr-on', card))
     $('#tr-on', card).onchange = safe(async (e) => {

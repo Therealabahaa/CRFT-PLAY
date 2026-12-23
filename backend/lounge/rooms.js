@@ -1,5 +1,6 @@
 'use strict';
 
+const { randomInt } = require('node:crypto');
 const { HttpError, num, str } = require('../validation');
 const Pricing = require('../../public/lounge/pricing.js');
 
@@ -13,7 +14,7 @@ const TIME_SETTINGS = { play_round_to: 1000, play_min_minutes: 600, play_grace_m
 module.exports = function rooms({
   db, tx, route, addCol, broadcast, getSettings, roundMoney, OPEN_TABLE, OWED,
   recalc, nextOrderNumber, enforceDiscountCap, needAbility, can, requireOwnShift, customerForSale, orderFull,
-  removeTable, sameTableName, waNotify, arMoney, waWhen, planAllows,
+  removeTable, sameTableName, waNotify, arMoney, waWhen, planAllows, guestBase, qrDataUri,
 }) {
   addCol('cafe_tables', 'kind', "TEXT NOT NULL DEFAULT ''"); // '' = a plain table: drinks only, no clock
   addCol('cafe_tables', 'rate', 'REAL NOT NULL DEFAULT 0'); // price per hour
@@ -34,6 +35,17 @@ module.exports = function rooms({
     CREATE INDEX IF NOT EXISTS play_customer ON play_sessions(customer_id) WHERE customer_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_customer_phone ON customers(phone);
     CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders(customer_id) WHERE customer_id IS NOT NULL;`);
+  // 🔑 the group's own code, asked for with an order from a phone (phone.js): made when the time starts, no good once it stops, never used again within a day
+  addCol('play_sessions', 'code', "TEXT NOT NULL DEFAULT ''");
+  function newCode() {
+    for (;;) {
+      const code = String(randomInt(1000, 10000));
+      if (!db.prepare("SELECT 1 FROM play_sessions WHERE code = ? AND (status != 'ended' OR ended_at > ?)").get(code, Date.now() - 86400000)) return code;
+    }
+  }
+  for (const s of db.prepare("SELECT id FROM play_sessions WHERE status != 'ended' AND code = ''").all()) db.prepare('UPDATE play_sessions SET code = ? WHERE id = ?').run(newCode(), s.id); // rooms already playing when this version was installed
+  const phonesOrder = () => getSettings().phone_orders === '1' && !!guestBase();
+  const shown = s => s && (phonesOrder() ? s : { ...s, code: '' }); // on the screens only while customers can order from their phones
 
   const say = (en, ar) => (getSettings().language === 'ar' ? ar : en);
   const refuse = (status, en, ar, extra) => { throw new HttpError(status, say(en, ar), extra); };
@@ -72,12 +84,12 @@ module.exports = function rooms({
     const last = live ? null : db.prepare(`SELECT s.id, s.ended_at, s.minutes, s.amount FROM play_sessions s JOIN orders o ON o.id = s.order_id
       WHERE s.table_id = ? AND s.ended_at > ? AND o.table_id = s.table_id AND ${OPEN_TABLE} AND NOT EXISTS (SELECT 1 FROM order_payments p WHERE p.order_id = o.id)
       ORDER BY s.ended_at DESC LIMIT 1`).get(tableId, Date.now() - 30 * 60000) || null;
-    return { ...r, session: live ? priced(live) : null, last, now: Date.now(), pricing: pricing() };
+    return { ...r, session: live ? priced(shown(live)) : null, last, now: Date.now(), pricing: pricing() };
   }
 
   function floor() {
     const now = Date.now(), live = new Map();
-    for (const s of db.prepare("SELECT * FROM play_sessions WHERE status != 'ended'").all()) live.set(s.table_id, withSegments(s));
+    for (const s of db.prepare("SELECT * FROM play_sessions WHERE status != 'ended'").all()) live.set(s.table_id, withSegments(shown(s)));
     const next = new Map();
     for (const b of db.prepare("SELECT id, table_id, customer_name, phone, start_at, end_at FROM reservations WHERE status = 'booked' AND end_at > ? AND start_at < ? ORDER BY start_at DESC").all(now, now + 3 * 3600000)) next.set(b.table_id, b);
     const list = db.prepare(`SELECT t.id, t.name, t.seats, t.kind, t.rate, t.status, t.notes, t.sort, COUNT(o.id) open_orders, COALESCE(SUM(${OWED}), 0) total, MIN(o.created_at) since
@@ -104,9 +116,9 @@ module.exports = function rooms({
         refuse(409, 'The last group’s time in this room is not paid yet. Take the payment first, or start on the same bill.', 'وقت المجموعة اللي فاتت في الأوضة دي لسه مدفعش. حصّل الحساب الأول، أو ابدأ على نفس الفاتورة.', { unpaid: true });
       const customer = planAllows('pro') && body.customer_declined !== true ? customerForSale.forRoom(body.customer_name, body.customer_phone) : null;
       const planned = pkg ? pkg.minutes : Math.min(1440, Math.max(0, parseInt(body.planned_minutes) || 0)) || null;
-      const sid = Number(db.prepare(`INSERT INTO play_sessions(table_id, customer_id, customer_name, package_id, package_name, package_minutes, package_price, planned_minutes, players, started_at, opened_by, note)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(r.id, customer?.id ?? null, body.customer_declined === true ? '' : str(body.customer_name || customer?.name, 60), pkg?.id ?? null, pkg?.name ?? '', pkg?.minutes ?? null, pkg?.price ?? null,
-        planned, Math.min(99, Math.max(0, parseInt(body.players) || 0)), now, user.id, str(body.note, 200)).lastInsertRowid);
+      const sid = Number(db.prepare(`INSERT INTO play_sessions(table_id, customer_id, customer_name, package_id, package_name, package_minutes, package_price, planned_minutes, players, started_at, opened_by, note, code)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(r.id, customer?.id ?? null, body.customer_declined === true ? '' : str(body.customer_name || customer?.name, 60), pkg?.id ?? null, pkg?.name ?? '', pkg?.minutes ?? null, pkg?.price ?? null,
+        planned, Math.min(99, Math.max(0, parseInt(body.players) || 0)), now, user.id, str(body.note, 200), newCode()).lastInsertRowid);
       openSegment(sid, r, now);
       if (body.reservation_id && !db.prepare("UPDATE reservations SET status = 'arrived', session_id = ? WHERE id = ? AND table_id = ? AND status = 'booked'").run(sid, Number(body.reservation_id), r.id).changes)
         refuse(409, 'This reservation has changed. Refresh and try again.', 'الحجز ده اتغير. حدّث وجرّب تاني.');
@@ -229,6 +241,19 @@ module.exports = function rooms({
     changed(); return { ok: true };
   }
 
+  // ---- ordering from the room by phone ----
+  // a slip for this group: its QR opens the menu with their room and code already filled in
+  function orderSlip({ params }) {
+    if (!phonesOrder()) refuse(409, 'Ordering from the phone is switched off (Settings → Online menu)', 'الطلب من الموبايل مقفول (الإعدادات ← المنيو الأونلاين)');
+    const s = mustBeLive(params.id), r = roomRow(params.id);
+    return { name: r.name, code: s.code, qr: qrDataUri(`${guestBase()}?t=${r.id}&c=${s.code}`) };
+  }
+  // the QR to stick up in each room: it chooses the room, and the code is still asked for
+  function roomStickers() {
+    if (!guestBase()) refuse(409, 'Put your menu online first', 'حط المنيو أونلاين الأول');
+    return db.prepare("SELECT id, name FROM cafe_tables WHERE active = 1 AND kind != '' ORDER BY sort, id").all().map(r => ({ ...r, qr: qrDataUri(`${guestBase()}?t=${r.id}`) }));
+  }
+
   // ---- setting rooms and packages up ----
   function roomFields(b, was = {}) {
     const name = b.name === undefined ? was.name : str(b.name, 40);
@@ -292,6 +317,8 @@ module.exports = function rooms({
 
   const TILL = ['cashier', 'waiter'];
   route('GET', '/api/rooms', TILL, floor);
+  route('GET', '/api/rooms/qr', [], roomStickers);
+  route('GET', '/api/rooms/:id/slip', TILL, orderSlip);
   route('POST', '/api/rooms', [], saveRoom);
   route('PUT', '/api/rooms/:id', [], saveRoom);
   route('DELETE', '/api/rooms/:id', [], deleteRoom);

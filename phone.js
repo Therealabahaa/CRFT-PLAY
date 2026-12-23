@@ -125,10 +125,10 @@ addCol('phone_orders', 'device', "TEXT NOT NULL DEFAULT ''"); // the phone's own
 addCol('phone_orders', 'phone', "TEXT NOT NULL DEFAULT ''");  // the customer's phone number (required to order), so the lounge can call them
 addCol('orders', 'guest_phone', "TEXT NOT NULL DEFAULT ''");  // an online order's customer's number, copied from their phone order
 addCol('phone_orders', 'table_id', 'INTEGER'); // 🎮 the room they are sitting in, chosen from the list: the order joins its bill
-// the rooms and tables a customer may order to. A lounge only: elsewhere a table still comes from its own QR
+// the rooms a customer may order to (the ones with a clock: their code comes with it). A lounge only: elsewhere a table still comes from its own QR
 function guestRooms() {
   const s = getSettings();
-  return s.business_type === 'lounge' && s.tables_on === '1' ? db.prepare("SELECT id, name FROM cafe_tables WHERE active = 1 AND status = 'active' ORDER BY kind = '', sort, id").all() : [];
+  return s.business_type === 'lounge' && s.tables_on === '1' ? db.prepare("SELECT id, name FROM cafe_tables WHERE active = 1 AND status = 'active' AND kind != '' ORDER BY sort, id").all() : [];
 }
 const roomName = id => (id && getSettings().business_type === 'lounge' && db.prepare('SELECT name FROM cafe_tables WHERE id = ?').get(id)?.name) || undefined;
 function liveMenu() { // publicMenu + what only this PC can answer
@@ -190,13 +190,31 @@ function phoneLines(raw,type,s) {
    crft.live limits before this too (worker/index.js), so a flood never reaches this PC. */
 const LIMITS = { devWaiting: 1, devHour: 4, ipWaiting: 4, ipHour: 12, allWaiting: 20, allHour: 60 };
 var phoneHits = null; // key → times it sent an order in the last hour
-function phoneHour(key, max) { // true = under the limit (and counted)
+function phoneHour(key, max, count = true) { // true = under the limit (and counted)
   phoneHits = phoneHits || new Map();
   const now = Date.now(), list = (phoneHits.get(key) || []).filter(t => now - t < 3600e3);
   if (list.length >= max) return false;
+  if (!count) return true;
   list.push(now); phoneHits.set(key, list);
   if (phoneHits.size > 2000) phoneHits.delete(phoneHits.keys().next().value);
   return true;
+}
+// 🔑 an order for a room needs the code its group was given (backend/lounge/rooms.js): a photo of the room's QR is no use from home, or on another day.
+// The same answer for a wrong code and an empty room, and few guesses: a phone that already gave the right code is not held up by someone else's
+const codeKnown = new Set(); // 'device:session'
+function roomCode(room, sent, device, ip) { // → null, or [http code, answer]
+  const code = String(sent ?? '').replace(/[٠-٩۰-۹]/g, d => d.charCodeAt(0) & 15).replace(/[^0-9]/g, '');
+  if (!code) return [400, { error: guestText('اكتب كود الأوضة — هتلاقيه عند الكاشير'), code: true }];
+  const live = db.prepare("SELECT id, code FROM play_sessions WHERE table_id = ? AND status != 'ended'").get(room.id);
+  const wrong = [['wd:' + device, 5], ['wi:' + ip, 15], ['wr:' + room.id, 40]];
+  if (!codeKnown.has(device + ':' + live?.id) && !wrong.every(([key, max]) => phoneHour(key, max, false))) return [429, { error: guestText('محاولات كتير بكود غلط — اطلب من الكاشير') }];
+  if (!live?.code || live.code !== code) {
+    for (const [key, max] of wrong) phoneHour(key, max);
+    return [400, { error: guestText('الكود مش صح — اسأل الكاشير على كود الأوضة'), code: true }];
+  }
+  codeKnown.add(device + ':' + live.id);
+  if (codeKnown.size > 2000) codeKnown.delete(codeKnown.values().next().value);
+  return null;
 }
 function phoneReadBody(req, max) {
   return new Promise((resolve, reject) => {
@@ -232,6 +250,7 @@ async function phoneOrder(req) {
   // in a lounge they say which room they are in; '0' = not in a room: they collect it and pay at the counter
   const room = rooms.find(r => r.id === Number(b.room)) || null;
   if (rooms.length && !room && String(b.room ?? '') !== '0') return [400, { error: guestText('اختار الأوضة اللي انت فيها') }];
+  const refused = room && roomCode(room, b.code, device, ip); if (refused) return refused;
   const table = room ? room.name : rooms.length ? '' : str(b.table, 10);
   const type = table || (s.tables_on !== '1' && b.type === 'dine_in') ? 'dine_in' : 'takeaway';
   let pl; try { pl = phoneLines(b.items,type,s); } catch (e) { return [400, { error: e.message }]; }
@@ -290,7 +309,7 @@ async function guestHandler(req, res, p, query) {
     }
     const book = booking();
     if (p === '/' && book.enabled() && (query.has('book') || !phoneOrdersOn())) return html(200, book.bookingPage(base, db));
-    if (p === '/' || p === '/menu') return menuOn() ? html(200, n => menuPage(n, str(query.get('t'), 40), base).replace('</style></head><body><div class="wrap" id="w">', x => x + (book.enabled() ? `<p class="note"><a href="${base}/?book=1">📅 ${book.bookLabel()}</a></p>` : ''))) : json(404, { error: 'off' });
+    if (p === '/' || p === '/menu') return menuOn() ? html(200, n => menuPage(n, str(query.get('t'), 40), base, String(query.get('c') || '').replace(/[^0-9]/g, '').slice(0, 4)).replace('</style></head><body><div class="wrap" id="w">', x => x + (book.enabled() ? `<p class="note"><a href="${base}/?book=1">📅 ${book.bookLabel()}</a></p>` : ''))) : json(404, { error: 'off' });
     if (p === '/menu.json') return menuOn() ? json(200, liveMenu()) : json(404, { error: 'off' });
     const booked = /^\/t\/([0-9a-f]{16})(\.json)?$/.exec(p), request = booked && book.track(booked[1]);
     if (request) return booked[2] ? json(200, request) : html(200, book.trackingPage(request));
@@ -312,6 +331,11 @@ function guestText(arabic) { const s = getSettings(); return placeWords(s.langua
 const guestEnglish = {
   "اختار الأوضة اللي انت فيها": "Choose the room you are in",
   "انت في أنهي أوضة؟": "Which room are you in?",
+  "كود الأوضة": "Room code",
+  "٤ أرقام من الكاشير": "4 numbers from the cashier",
+  "اكتب كود الأوضة — هتلاقيه عند الكاشير": "Type the room code — the cashier has it",
+  "الكود مش صح — اسأل الكاشير على كود الأوضة": "That code is not right — ask the cashier for the room code",
+  "محاولات كتير بكود غلط — اطلب من الكاشير": "Too many wrong codes — order from the cashier",
   "اختار أوضتك…": "Choose your room…",
   "مش في أوضة — هستلم من الكاونتر": "Not in a room — I’ll collect at the counter",
   "اختار أوضتك الأول": "Choose your room first",
@@ -578,7 +602,7 @@ document.addEventListener('click',function(ev){if(o.step==='ready'&&!(ev.target&
 </script></body></html>`;
 }
 // the menu on the customer's phone (📋 phone menu): live prices from crft Play, and — with phone orders on — a cart that sends the order to the cashier
-function menuPage(nonce, table, base = '') {
+function menuPage(nonce, table, base = '', code = '') {
   const s = getSettings(), cafe = s.cafe_name || 'crft';
   const M = liveMenu(), room = M.rooms?.find(r => r.name === table) || M.rooms?.find(r => String(r.id) === table); // a link with ?t=<room> has it chosen already
   if (M.rooms) table = '';
@@ -640,7 +664,8 @@ section{margin-top:14px}h2{font-size:18px;font-weight:800;margin:6px 2px 10px}
 <script nonce="${nonce}">
 var evaluatePromo=${phonePricing.evaluate.toString()};
 var M=${js(M)},ROOM=${js(room ? String(room.id) : '')},TABLE=${js(table || '')},BASE=${js(base)},cart=[],cur=null,sending=false,sig=JSON.stringify(M);
-if(M.rooms&&!ROOM)try{ROOM=sessionStorage.getItem('crftRoom')||''}catch(x){}
+var CODE=${js(room ? code : '')};
+if(M.rooms)try{if(ROOM)sessionStorage.setItem('crftRoom',ROOM);else ROOM=sessionStorage.getItem('crftRoom')||'';if(CODE)sessionStorage.setItem('crftCode',CODE);else CODE=sessionStorage.getItem('crftCode')||''}catch(x){}
 try{cart=JSON.parse(sessionStorage.getItem('crftCart')||'[]')||[]}catch(x){cart=[]}
 function $(id){return document.getElementById(id)}
 function e(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
@@ -706,7 +731,7 @@ function openCart(){if(!cart.length)return close();if(M.rooms)orderKind=kindNow(
 var h='<div class="sh-h"><b>طلبك</b><button class="x" data-close aria-label="قفل">✕</button></div><ul class="lines">'+cart.map(function(l,i){
 return '<li><div class="tx"><b>'+e(l.name)+'</b>'+(l.options.length?'<small>+ '+e(l.options.join('، '))+'</small>':'')+(l.note?'<small>“'+e(l.note)+'”</small>':'')+'<small>'+money(l.unit*l.qty)+'</small></div>'+
 '<div class="qty"><button type="button" data-l="'+i+'" data-d="-1" aria-label="أقل">−</button><span>'+l.qty+'</span><button type="button" data-l="'+i+'" data-d="1" aria-label="أكتر">+</button></div></li>'}).join('')+'</ul>'+
-(M.rooms?'<h3>انت في أنهي أوضة؟ <span class="req">*</span></h3><select class="in" id="croom" aria-label="انت في أنهي أوضة؟"><option value="">اختار أوضتك…</option>'+M.rooms.map(function(r){return '<option value="'+r.id+'">'+e(r.name)+'</option>'}).join('')+'<option value="0">مش في أوضة — هستلم من الكاونتر</option></select>':TABLE?'<h3>داخل المكان</h3>':M.tables?'<h3>سفري</h3>':'<select class="in" id="ckind" aria-label="اختار نوع الطلب"><option value="">اختار نوع الطلب</option><option value="dine_in">داخل المكان</option><option value="takeaway">سفري</option></select>')+
+(M.rooms?'<h3>انت في أنهي أوضة؟ <span class="req">*</span></h3><select class="in" id="croom" aria-label="انت في أنهي أوضة؟"><option value="">اختار أوضتك…</option>'+M.rooms.map(function(r){return '<option value="'+r.id+'">'+e(r.name)+'</option>'}).join('')+'<option value="0">مش في أوضة — هستلم من الكاونتر</option></select><div id="ccodebox"><h3>كود الأوضة <span class="req">*</span></h3><input class="in" id="ccode" inputmode="numeric" maxlength="4" autocomplete="off" dir="ltr" placeholder="٤ أرقام من الكاشير" value="'+e(CODE)+'"></div>':TABLE?'<h3>داخل المكان</h3>':M.tables?'<h3>سفري</h3>':'<select class="in" id="ckind" aria-label="اختار نوع الطلب"><option value="">اختار نوع الطلب</option><option value="dine_in">داخل المكان</option><option value="takeaway">سفري</option></select>')+
 '<div id="cfees"></div><div class="sum"><span>الإجمالي</span><span id="camount"></span></div>'+
 '<h3>اسمك <span class="req">*</span></h3><input class="in" id="cname" maxlength="30" autocomplete="given-name" placeholder="علشان الكاشير ينادي عليك" value="'+e(name)+'">'+
 '<h3>رقم موبايلك <span class="req">*</span></h3><input class="in" id="cphone" type="tel" inputmode="tel" maxlength="20" autocomplete="tel" dir="ltr" placeholder="علشان نكلمك لو احتجنا" value="'+e(phone)+'">'+
@@ -714,6 +739,7 @@ return '<li><div class="tx"><b>'+e(l.name)+'</b>'+(l.options.length?'<small>+ '+
 '<div class="err" id="cerr"></div><div class="row"><button class="btn" id="csend" type="button">ابعت الطلب — '+money(t)+'</button></div>'+
 '<div class="pay" id="cpay">'+payText()+'</div>';
 open(h);
+function codeBox(){$('ccodebox').style.display=roomIn()?'':'none'}
 function price(){
   var scale=Math.pow(10,${currencyDigits()});
   function rounded(n){return Math.round((n+Number.EPSILON)*scale)/scale}
@@ -730,18 +756,19 @@ function price(){
   $('csend').disabled=!orderKind;
   $('csend').textContent=orderKind?'ابعت الطلب — '+money(rounded(base+tax)):M.rooms?'اختار أوضتك الأول':'اختار نوع الطلب';
 }
-if($('croom')){$('croom').value=orderKind?ROOM:'';$('croom').onchange=function(){ROOM=this.value;try{sessionStorage.setItem('crftRoom',ROOM)}catch(x){}orderKind=kindNow();$('cpay').innerHTML=payText();head();price()}}
+if($('croom')){$('croom').value=orderKind?ROOM:'';$('croom').onchange=function(){ROOM=this.value;try{sessionStorage.setItem('crftRoom',ROOM)}catch(x){}orderKind=kindNow();codeBox();$('cpay').innerHTML=payText();head();price()};codeBox();$('ccode').oninput=function(){CODE=this.value.trim();try{sessionStorage.setItem('crftCode',CODE)}catch(x){}}}
 if($('ckind')){$('ckind').value=orderKind;$('ckind').onchange=function(){orderKind=this.value;price()}}
 price()}
 function send(){if(sending||!orderKind)return;var name=($('cname').value||'').trim(),err=$('cerr');err.className='err';
+if(roomIn()&&CODE.length<4){err.textContent='اكتب كود الأوضة — هتلاقيه عند الكاشير';err.className='err show';$('ccode').focus();return}
 if(name.length<2){err.textContent='اكتب اسمك علشان الكاشير ينادي عليك';err.className='err show';$('cname').focus();return}
 var phone=($('cphone').value||'').replace(/[^0-9+]/g,'').replace(/^00/,'+');
 if(!/^[+]?[0-9]{8,15}$/.test(phone)){err.textContent='اكتب رقم موبايل صحيح';err.className='err show';$('cphone').focus();return}
 try{localStorage.setItem('crftName',name);localStorage.setItem('crftPhone',phone)}catch(x){}
 sending=true;$('csend').disabled=true;$('csend').textContent='بيتبعت…';
-fetch(BASE+'/order',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({device:deviceId(),name:name,phone:phone,note:$('cnote').value,table:TABLE,room:M.rooms?ROOM:undefined,type:orderKind,items:cart.map(function(l){return{item_id:l.item_id,qty:l.qty,size:l.size||'',options:l.options,note:l.note}})})})
+fetch(BASE+'/order',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({device:deviceId(),name:name,phone:phone,note:$('cnote').value,table:TABLE,room:M.rooms?ROOM:undefined,code:roomIn()?CODE:undefined,type:orderKind,items:cart.map(function(l){return{item_id:l.item_id,qty:l.qty,size:l.size||'',options:l.options,note:l.note}})})})
 .then(function(r){return r.json().then(function(j){return{ok:r.ok,j:j}})}).then(function(x){
-if(!x.ok)throw new Error(x.j.error||'حصل خطأ');cart=[];save();try{localStorage.setItem('crftLast',JSON.stringify({token:x.j.token,at:Date.now()}))}catch(y){}location.href=BASE+'/p/'+x.j.token})
+if(!x.ok){if(x.j.code&&$('ccode'))$('ccode').focus();throw new Error(x.j.error||'حصل خطأ')}cart=[];save();try{localStorage.setItem('crftLast',JSON.stringify({token:x.j.token,at:Date.now()}))}catch(y){}location.href=BASE+'/p/'+x.j.token})
 .catch(function(ex){sending=false;err.textContent=ex.message&&ex.message!=='Failed to fetch'?ex.message:'مش واصلين للمحل — اتأكد إنك على الواي فاي بتاعه وجرّب تاني';err.className='err show';$('csend').disabled=false;$('csend').textContent='جرّب تاني'})}
 document.addEventListener('click',function(ev){var t=ev.target;
 if(t.closest('[data-close]')||t===$('ov'))return close();

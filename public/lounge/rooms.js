@@ -69,7 +69,8 @@ const loungeUI = (() => {
       ${s ? `<span class="lg-clock" data-clock="${r.id}">${long(p.minutes)}</span>
         <span class="lg-line"><b data-amount="${r.id}" data-plus="${r.total}">${money(p.amount + r.total)}</b><span data-left="${r.id}">${leftText(s)}</span></span>
         ${s.planned_minutes ? `<span class="lg-bar"><i data-bar="${r.id}" style="width:${Math.min(100, (p.minutes / s.planned_minutes) * 100)}%"></i></span>` : ''}
-        ${who || s.package_name ? `<small>${esc([who, s.package_name].filter(Boolean).join(' · '))}</small>` : ''}`
+        ${who || s.package_name ? `<small>${esc([who, s.package_name].filter(Boolean).join(' · '))}</small>` : ''}
+        ${s.code ? `<small class="lg-code">📱 ${t('Room code', 'كود الأوضة')} <b>${s.code}</b></small>` : ''}`
         : r.open_orders ? `<span class="lg-due">${money(r.total)}</span><small>${t(`${r.open_orders} order${r.open_orders > 1 ? 's' : ''}`, `${r.open_orders} طلب`)} · ${tableAge(r.since)}</small>`
           : `<span class="lg-rate">${r.kind ? perHour(r.rate) : `${r.seats} ${tr('seats')}`}</span><small>${r.kind ? kindName(r.kind) : ''}</small>`}
       ${r.reservation ? `<span class="lg-res">📅 ${time(r.reservation.start_at)} · ${esc(r.reservation.customer_name)}</span>` : ''}</button>`;
@@ -157,9 +158,9 @@ const loungeUI = (() => {
       }
       if (mode === 'fixed' && minutes < 1) throw new Error(t('Enter how many minutes', 'اكتب عدد الدقايق'));
       const body = { ...(anonymous ? { customer_declined: true } : { customer_name: val(m.el, 'who'), ...(pro ? { customer_phone: val(m.el, 'phone') } : {}) }), ...(mode === 'fixed' ? { planned_minutes: minutes } : mode === 'pack' ? { package_id: pack } : {}), ...(booked ? { reservation_id: booked.id } : {}), ...(unpaid ? { same_bill: true } : {}) };
-      await api(`/api/rooms/${r.id}/start`, 'POST', body);
+      const { session } = await api(`/api/rooms/${r.id}/start`, 'POST', body);
       m.close();
-      toast(t(`${r.name} started ✔`, `${r.name} بدأت ✔`));
+      toast(t(`${r.name} started ✔`, `${r.name} بدأت ✔`) + (session?.code ? ` · ${t('room code', 'كود الأوضة')} ${session.code}` : ''));
       await watch();
     };
     $('#lg-start', m.el).onclick = safe(() => start(false));
