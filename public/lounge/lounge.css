@@ -32,6 +32,23 @@
 
 @media (max-width: 700px) { .lg-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } .lg-card { padding: 10px; min-height: 118px; } .lg-clock { font-size: 22px; } .lg-top { flex-direction: column; gap: 0; } .lg-acts .btn { flex: 1 1 40%; } }
 
+/* what is agreed with a group (session-form.js): who, how long, when they came in, a discount, and what that costs */
+.modal:has(.lg-form) { max-width: 500px; } .modal:has(.lg-form) .modal-h { padding: 12px 20px; } .modal:has(.lg-form) .modal-b { padding: 12px 20px; } .modal:has(.lg-form) .modal-f { position: sticky; bottom: 0; z-index: 2; flex-wrap: wrap; padding-block: 10px 14px; background: var(--card); } .modal:has(.lg-form) .modal-f .btn { flex: 1 1 auto; padding: 12px 16px; font-size: 16px; } .modal:has(.lg-form) .modal-f .primary { flex-grow: 2; }
+.lg-sub { display: block; margin-top: 2px; font-size: 13px; font-weight: 400; color: var(--muted); }
+.lg-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 11px; } .lg-form .lg-who, .lg-form > .field, .lg-form .existing { margin: 0; } .lg-form .chips { gap: 6px; align-items: center; } .lg-form .chips + .chips { margin-top: 8px; } #lg-what:empty { display: none; } #lg-what > small { display: block; margin-top: 6px; }
+.lg-opts { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+.lg-opts button { display: grid; justify-items: center; padding: 6px; border: 2px solid var(--line); border-radius: 12px; background: #fff; cursor: pointer; text-align: center; } .lg-opts button:hover { border-color: var(--tan); }
+.lg-opts span { font-size: 18px; line-height: 1.3; } .lg-opts small { color: var(--muted); font-size: 12px; } .lg-opts button.on { border-color: var(--maroon); background: var(--maroon); color: var(--cream); } .lg-opts .on small { color: #d8d2c6; }
+.lg-opts button:focus-visible, .lg-row:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.lg-form .chip, .lg-off .chip { padding: 6px 11px; font-size: 14px; } .lg-min { display: flex; align-items: center; gap: 6px; margin: 0; font-weight: 400; } .lg-min input { width: 74px; padding: 6px 8px; }
+.lg-folds { border: 1px solid var(--line); border-radius: 12px; background: #fff; } .lg-fold + .lg-fold { border-top: 1px solid var(--line); } .lg-fold > div { padding: 0 12px 12px; }
+.lg-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border: 0; border-radius: 12px; background: none; cursor: pointer; text-align: start; } .lg-row span { flex: 1; } .lg-row b { font-weight: 600; color: var(--muted); } .lg-row b.on { color: var(--ink); }
+.lg-row i { width: 8px; height: 8px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); } .lg-row[aria-expanded="true"] i { transform: translateY(2px) rotate(225deg); }
+.lg-form [name=at] { width: auto; padding: 6px 8px; } #lg-at-note { display: block; margin-top: 6px; } #lg-at-note:empty { display: none; }
+.lg-off { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .lg-off .chips { gap: 6px; } .lg-offin { display: flex; gap: 6px; } .lg-offin input { width: 84px !important; padding: 6px 8px; } .lg-offin .seg button { padding: 4px 10px; font-size: 13px; } .lg-warn { flex-basis: 100%; color: var(--bad); font-weight: 600; }
+.lg-sum { flex: 1 0 100%; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 7px 14px; border-radius: 12px; background: #ece7de; } .lg-sum small { display: block; color: var(--muted); font-size: 13px; } .lg-sum b { font-size: 22px; } .lg-sum s { color: var(--muted); } #lg-sum-money { text-align: end; }
+.lg-bill > .lg-bill-off { flex-wrap: wrap; } .lg-bill-off .lg-off { flex-basis: 100%; }
+
 /* who is playing: saved customers drop down over what is under them, so the window never jumps */
 .lg-who { position: relative; margin-bottom: 14px; } .lg-who .field { margin-bottom: 4px; } #lg-known { color: var(--muted); font-size: 13px; } #lg-known.ok { color: var(--ok); font-weight: 600; }
 .lg-who .customer-options { position: absolute; inset-inline: 0; top: 68px; z-index: 5; box-shadow: 0 10px 28px rgba(0, 0, 0, .18); }

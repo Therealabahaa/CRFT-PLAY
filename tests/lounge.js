@@ -147,6 +147,51 @@ test('what a cashier may do: discounts within the limit, no cancelling a long ga
   assert.equal((await call('GET', '/api/reports/overview')).play.cancelled, 1);
 });
 
+test('a start time put right, a package changed, a discount in % or money', async t => {
+  const { call, login, db } = await lounge(t);
+  await call('PUT', '/api/settings', { language: 'en', max_discount: '20', max_discount_egp: '30', play_round_to: '1' });
+  const { id } = await call('POST', '/api/rooms', { name: 'A', kind: 'PS5', rate: 60 }), b = (await call('POST', '/api/rooms', { name: 'B', kind: 'PS5', rate: 60 })).id;
+  await call('POST', '/api/play-packages', { name: 'Two hours', minutes: 120, price: 100 });
+  const pack = (await call('GET', '/api/play-packages'))[0].id, u = await call('POST', '/api/users', { name: 'Sara', role: 'cashier', pin: '5678' });
+  const till = await login(u.id, '5678'), min = 60000, start = Date.now(), post = (who, what, body, status) => who('POST', `/api/rooms/${id}/${what}`, body, status);
+  // forgotten: they came in 40 minutes ago
+  await post(till, 'start', { started_at: start + 10 * min }, 400); await post(till, 'start', { started_at: start - 13 * 60 * min }, 400); await post(till, 'start', { started_at: 'x' }, 400);
+  let s = (await post(till, 'start', { started_at: start - 40 * min + 5000, discount_type: 'percent', discount_value: 10 })).session;
+  assert.equal(s.amount, 40); assert.equal(s.net, 36); assert.equal(s.started_at, start - 40 * min + 5000);
+  assert.equal((await call('GET', '/api/rooms')).rooms.find(r => r.id === id).session.segments[0].start_at, s.started_at);
+  // earlier is anyone's; later than it was takes someone who may refund
+  s = (await post(till, 'change', { started_at: start - 60 * min + 5000 })).session;
+  assert.equal(s.amount, 60); assert.equal(s.start_was, start - 40 * min + 5000);
+  s = (await post(till, 'change', { started_at: start - 36 * min + 5000 })).session; assert.equal(s.amount, 36, 'four minutes later than first written');
+  await post(till, 'change', { started_at: start - 20 * min }, 403);
+  assert.equal((await post(call, 'change', { started_at: start - 30 * min + 5000 })).session.amount, 30);
+  await post(till, 'change', { started_at: start - 60 * min + 5000 });
+  // the discount: within the cashier's limit, or a manager's, which the cashier can still take the money for
+  await post(till, 'change', { discount_type: 'percent', discount_value: 50 }, 400); await post(till, 'change', { discount_type: 'amount', discount_value: 31 }, 400);
+  await post(till, 'change', { discount_type: 'percent', discount_value: 101 }, 400); await post(till, 'change', { discount_type: 'amount', discount_value: -1 }, 400);
+  await post(till, 'change', { discount_type: 'amount', discount_value: 25 }); // over 20% of an hour: found when the bill is made
+  await post(till, 'stop', {}, 400);
+  assert.equal((await post(call, 'change', { discount_type: 'amount', discount_value: 25 })).session.discount_big, 0, 'the same discount again changes nothing');
+  assert.equal((await post(call, 'change', { discount_type: 'percent', discount_value: 50 })).session.net, 30);
+  assert.equal((await post(till, 'change', { planned_minutes: 90 })).session.discount_value, 50, 'other changes leave it alone');
+  // the hours become a package, and back
+  s = (await post(till, 'change', { package_id: pack })).session; assert.equal(s.amount, 100); assert.equal(s.planned_minutes, 120);
+  s = (await post(till, 'change', { package_id: pack, planned_minutes: 150 })).session; assert.equal(s.planned_minutes, 150);
+  s = (await post(till, 'change', { package_id: null, planned_minutes: 0 })).session; assert.equal(s.amount, 60); assert.equal(s.package_name, ''); assert.equal(s.planned_minutes, null);
+  await post(till, 'pause', {}); await post(till, 'resume', {});
+  await post(call, 'change', { started_at: Date.now() }, 400); // not after the first pause
+  const { order } = await post(till, 'stop', { expected: 60 });
+  assert.equal(order.discount, 30); assert.equal(order.total, 30);
+  await call('POST', `/api/tables/${id}/pay`, { method: 'cash' });
+  // a room is never counted twice for the same hour
+  await post(till, 'start', { started_at: start - 30 * min }, 409);
+  await till('POST', `/api/rooms/${b}/start`, { started_at: start - 30 * min + 5000, package_id: pack });
+  // money off, given while stopping; a discount bigger than the time leaves nothing to pay, never less
+  const sold = await call('POST', `/api/rooms/${b}/stop`, { discount_type: 'amount', discount_value: 500 });
+  assert.equal(sold.order.total, 0); assert.equal(sold.order.discount, 100);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM play_sessions WHERE status != 'ended'").get().n, 0);
+});
+
 test('reservations, and rooms asked for from the phone', async t => {
   const { call, port, db } = await lounge(t);
   await call('PUT', '/api/settings', { language: 'en', online_menu: '1', online_slug: 'my-lounge' });

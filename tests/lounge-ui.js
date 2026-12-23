@@ -132,6 +132,50 @@ async function test() {
   assert.equal((await api('/api/customers')).length, 1, 'nobody was saved');
   console.log('PASS starting a room: saved customer, search, no details');
 
+  // ---- forgotten clock and a discount: when the room starts, then put right while it plays
+  const three = (await api('/api/rooms', 'POST', { name: 'Room 3', kind: 'PS5', rate: 60 })).id;
+  const playing = async () => (await api('/api/tables/' + three)).room.session;
+  await run("go('tables')");
+  await click(`[data-room="${three}"]`);
+  await click('[data-m=fixed]');
+  await click('[data-min="60"]');
+  await click('[data-fold=came]');
+  await click('[data-ago="15"]');
+  await click('[data-fold=off]');
+  assert.equal(await run("document.querySelector('#lg-came').hidden"), true, 'one section open at a time');
+  await click('[data-off="25"]');
+  assert.match(await run("document.querySelector('#lg-sum-money').textContent"), /60\.00.*45\.00/);
+  const seen = await run(
+    "(b=>b.top>=0&&b.bottom<=innerHeight)(document.querySelector('#lg-start').getBoundingClientRect())"
+  );
+  assert.ok(seen, 'Start stays in sight');
+  await shot('start-forgotten-en');
+  await click('#lg-anon');
+  await wait(`document.querySelector('[data-room="${three}"] .lg-clock')`);
+  let s = await playing();
+  assert.ok(Math.abs(s.minutes - 15) < 0.5 && s.discount_value === 25 && s.planned_minutes === 60);
+  await click(`[data-room="${three}"]`);
+  await click('#lc-time');
+  await click('[data-fold=came]');
+  await click('[data-ago="30"]');
+  await click('[data-fold=off]');
+  await click('[data-unit=amount]');
+  await type('[name=off]', '10');
+  await shot('edit-en');
+  await click('#lt-ok');
+  await wait("document.querySelectorAll('.overlay').length === 1 && !document.querySelector('.lg-form')");
+  s = await playing();
+  assert.ok(Math.abs(s.minutes - 45) < 0.5, 'half an hour earlier');
+  assert.deepEqual([s.discount_type, s.discount_value, s.planned_minutes], ['amount', 10, 60]);
+  await click('#lc-stop');
+  await wait("!!document.querySelector('#ls-total')");
+  assert.equal(await run("document.querySelector('[name=off]').value"), '10', 'the agreed discount is there');
+  await closeAll();
+  await api(`/api/rooms/${three}/cancel`, 'POST', { reason: 'test' });
+  await api('/api/rooms/' + three, 'DELETE');
+  await run("go('tables')");
+  console.log('PASS a forgotten start and a discount');
+
   // ---- a drink on the room, then stop and pay it all
   await api('/api/orders', 'POST', { type: 'dine_in', table_id: one, items: [{ item_id: cola.id, qty: 2 }] });
   await run("go('tables')");

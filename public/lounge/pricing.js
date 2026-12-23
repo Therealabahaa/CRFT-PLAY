@@ -58,6 +58,12 @@
     return { minutes, amount: roundUp(amount, opts.round_to), overtime };
   }
 
+  // what is left of the time's price after the discount agreed with this group (the bill works its own out the same way)
+  function afterDiscount(session, amount) {
+    const value = Math.max(0, Number(session.discount_value) || 0);
+    return Math.max(0, amount - (session.discount_type === 'amount' ? value : (amount * Math.min(value, 100)) / 100));
+  }
+
   function formatDuration(minutes) {
     const totalSec = Math.max(0, Math.floor(minutes * 60));
     const h = Math.floor(totalSec / 3600);
@@ -67,5 +73,5 @@
     return `${pad(h)}:${pad(m)}:${pad(s)}`;
   }
 
-  return { compute, roundUp, formatDuration };
+  return { compute, roundUp, afterDiscount, formatDuration };
 });

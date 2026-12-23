@@ -19,7 +19,8 @@ const loungeUI = (() => {
   // ---- the clocks: worked out here every second with the same rules the server charges by (pricing.js) ----
   const data = { rooms: [], packages: [], requests: 0, pricing: {}, skew: 0 };
   const now = () => Date.now() + data.skew;
-  const price = (s, pricing = data.pricing) => Pricing.compute(s, pricing, now());
+  // amount = after the discount agreed with them; full = before it
+  const price = s => { const p = Pricing.compute(s, data.pricing, now()); return { ...p, full: p.amount, amount: roundMoney(Pricing.afterDiscount(s, p.amount)) }; };
   const left = s => (s.planned_minutes ? s.planned_minutes - price(s).minutes : null);
   const isUp = s => s.planned_minutes && left(s) <= 0;
   const told = new Set(); // sessions whose time was already announced on this screen
@@ -63,13 +64,13 @@ const loungeUI = (() => {
   const STATUS = { free: ['Free', 'فاضية'], playing: ['Playing', 'شغالة'], paused: ['Paused', 'متوقفة'], up: ['Time is up', 'الوقت خلص'], bill: ['Not paid', 'لم تُدفع'], closed: ['Maintenance', 'صيانة'] };
   function card(r) {
     const st = status(r), s = r.session, p = s && price(s);
-    const who = s?.customer_name || (r.reservation && !s ? '' : '');
+    const about = s ? [s.customer_name, s.package_name, loungeUI.discountText(loungeUI.discountOf(s))].filter(Boolean).join(' · ') : '';
     return `<button class="card lg-card" data-room="${r.id}" data-status="${st}">
       <span class="lg-top"><b>${icon(r.kind)} ${esc(r.name)}</b><span class="lg-state">${t(...STATUS[st])}</span></span>
       ${s ? `<span class="lg-clock" data-clock="${r.id}">${long(p.minutes)}</span>
         <span class="lg-line"><b data-amount="${r.id}" data-plus="${r.total}">${money(p.amount + r.total)}</b><span data-left="${r.id}">${leftText(s)}</span></span>
         ${s.planned_minutes ? `<span class="lg-bar"><i data-bar="${r.id}" style="width:${Math.min(100, (p.minutes / s.planned_minutes) * 100)}%"></i></span>` : ''}
-        ${who || s.package_name ? `<small>${esc([who, s.package_name].filter(Boolean).join(' · '))}</small>` : ''}
+        ${about ? `<small>${esc(about)}</small>` : ''}
         ${s.code ? `<small class="lg-code">📱 ${t('Room code', 'كود الأوضة')} <b>${s.code}</b></small>` : ''}`
         : r.open_orders ? `<span class="lg-due">${money(r.total)}</span><small>${t(`${r.open_orders} order${r.open_orders > 1 ? 's' : ''}`, `${r.open_orders} طلب`)} · ${tableAge(r.since)}</small>`
           : `<span class="lg-rate">${r.kind ? perHour(r.rate) : `${r.seats} ${tr('seats')}`}</span><small>${r.kind ? kindName(r.kind) : ''}</small>`}
@@ -94,7 +95,7 @@ const loungeUI = (() => {
       known.className = '';
       known.textContent = phone.value.trim() ? t('A new number is saved for next time.', 'الرقم الجديد بيتحفظ للمرة الجاية.')
         : name.value.trim() ? t('Add the mobile to save this customer for next time.', 'اكتب الموبايل عشان العميل يتحفظ للمرة الجاية.')
-          : t('Type a name or mobile and saved customers show up.', 'اكتب الاسم أو الموبايل والعملاء المحفوظين هيظهروا.');
+          : t('Saved customers show up as you type.', 'العملاء المحفوظين بيظهروا وانت بتكتب.');
     };
     phone.addEventListener('input', () => { phone.value = phone.value.replace(/[٠-٩۰-۹]/g, d => String(d.charCodeAt(0) & 15)); });
     for (const x of [name, phone]) x.addEventListener('input', hint);
@@ -106,75 +107,14 @@ const loungeUI = (() => {
     } });
   }
 
-  // ---- starting a room ----
-  function startModal(r, { unpaid = false } = {}) {
-    const booked = r.reservation && r.reservation.start_at - now() < 45 * 60000 ? r.reservation : null;
-    const packs = data.packages.filter(p => !p.kind || p.kind === r.kind);
-    let mode = 'open', minutes = 60, pack = packs[0]?.id;
-    const pro = planOk('pro'); // saved customers come with Pro; below it a room has only a name
-    const m = modal({
-      title: `${icon(r.kind)} ${r.name}`,
-      returnTo: () => $(`[data-room="${r.id}"]`),
-      body: `<div class="row spread" style="margin-bottom:12px"><span class="muted">${kindName(r.kind)}</span><b>${perHour(r.rate)}</b></div>
-        ${booked ? `<div class="existing" style="margin-bottom:12px">📅 ${t('Reserved for', 'محجوزة لـ')} <b>${esc(booked.customer_name)}</b> · ${time(booked.start_at)}–${time(booked.end_at)}</div>`
-          : r.reservation ? `<div class="existing" style="margin-bottom:12px">📅 ${t('Reserved from', 'محجوزة من')} <b>${time(r.reservation.start_at)}</b> (${esc(r.reservation.customer_name)})</div>` : ''}
-        ${pro ? guestFields(booked?.customer_name, booked?.phone) : `<div class="field"><label>${t('Name (optional)', 'الاسم (اختياري)')}</label><input name="who" maxlength="60" autocomplete="off"></div>`}
-        <div class="seg" id="lg-mode" style="margin-bottom:12px"><button data-m="open" class="on">${t('Open time', 'وقت مفتوح')}</button><button data-m="fixed">${t('Set time', 'وقت محدد')}</button>${packs.length ? `<button data-m="pack">${t('Package', 'باقة')}</button>` : ''}</div>
-        <div id="lg-what"></div>`,
-      footer: `<button class="btn" data-close>${tr('Cancel')}</button>${pro ? `<button class="btn" id="lg-anon">${t('Start without details', 'ابدأ بدون بيانات')}</button>` : ''}<button class="btn primary big" id="lg-start">▶ ${t('Start', 'ابدأ')}</button>`,
-    });
-    const draw = () => {
-      $$('#lg-mode button', m.el).forEach(b => b.classList.toggle('on', b.dataset.m === mode));
-      $('#lg-what', m.el).innerHTML = mode === 'open' ? `<p class="muted" style="margin:0 0 12px">${t('The clock runs until you stop it.', 'الوقت شغال لحد ما توقفه.')}</p>`
-        : mode === 'fixed' ? `<div class="chips" style="margin-bottom:12px">${[30, 60, 90, 120, 180, 240].map(n => `<div class="chip ${n === minutes ? 'on' : ''}" data-min="${n}">${short(n)}</div>`).join('')}
-            <input id="lg-min" type="number" min="5" max="1440" step="5" value="${minutes}" style="width:90px" aria-label="${t('Minutes', 'الدقايق')}"></div>
-            <p class="muted" style="margin:0 0 12px" id="lg-sum">${sum()}</p>`
-          : `<div class="chips" style="margin-bottom:12px">${packs.map(p => `<div class="chip ${p.id === pack ? 'on' : ''}" data-pack="${p.id}">${esc(p.name)} · ${money(p.price)}</div>`).join('')}</div>
-            <p class="muted" style="margin:0 0 12px">${t('Time after the package is at the hour price.', 'أي وقت بعد الباقة بسعر الساعة.')}</p>`;
-    };
-    const sum = () => t(`${short(minutes)} is about ${money(Pricing.compute({ segments: [{ start_at: 0, end_at: minutes * 60000, rate: r.rate }] }, data.pricing, 0).amount)}. The till says when the time is up.`,
-      `${short(minutes)} بحوالي ${money(Pricing.compute({ segments: [{ start_at: 0, end_at: minutes * 60000, rate: r.rate }] }, data.pricing, 0).amount)}. البرنامج هينبهك لما الوقت يخلص.`);
-    draw();
-    m.el.addEventListener('click', e => {
-      const b = e.target.closest('[data-m],[data-min],[data-pack]');
-      if (!b) return;
-      if (b.dataset.m) mode = b.dataset.m; else if (b.dataset.min) minutes = +b.dataset.min; else pack = +b.dataset.pack;
-      draw();
-    });
-    m.el.addEventListener('input', e => {
-      if (e.target.id !== 'lg-min') return;
-      minutes = Math.max(0, parseInt(e.target.value) || 0);
-      $$('[data-min]', m.el).forEach(c => c.classList.toggle('on', +c.dataset.min === minutes));
-      $('#lg-sum', m.el).textContent = sum();
-    });
-    if (pro) guestSearch(m, () => $('#lg-start', m.el).focus());
-    if (!TOUCH()) $(pro && !booked ? '[name=who]' : '#lg-start', m.el).focus();
-    for (const x of $$('[name=who],[name=phone]', m.el))
-      x.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('#lg-start', m.el).click(); } });
-    const start = async anonymous => {
-      if (pro && !anonymous && !val(m.el, 'who').trim() && !val(m.el, 'phone').trim()) {
-        $('[name=who]', m.el).focus();
-        throw new Error(t('Write the customer’s name or mobile, or press “Start without details”.', 'اكتب اسم العميل أو موبايله، أو اضغط «ابدأ بدون بيانات».'));
-      }
-      if (mode === 'fixed' && minutes < 1) throw new Error(t('Enter how many minutes', 'اكتب عدد الدقايق'));
-      const body = { ...(anonymous ? { customer_declined: true } : { customer_name: val(m.el, 'who'), ...(pro ? { customer_phone: val(m.el, 'phone') } : {}) }), ...(mode === 'fixed' ? { planned_minutes: minutes } : mode === 'pack' ? { package_id: pack } : {}), ...(booked ? { reservation_id: booked.id } : {}), ...(unpaid ? { same_bill: true } : {}) };
-      const { session } = await api(`/api/rooms/${r.id}/start`, 'POST', body);
-      m.close();
-      toast(t(`${r.name} started ✔`, `${r.name} بدأت ✔`) + (session?.code ? ` · ${t('room code', 'كود الأوضة')} ${session.code}` : ''));
-      await watch();
-    };
-    $('#lg-start', m.el).onclick = safe(() => start(false));
-    if (pro) $('#lg-anon', m.el).onclick = safe(() => start(true));
-  }
-
   function open(id) {
     const r = byId(id);
     if (!r) return;
     if (r.status === 'maintenance') return toast(t('This room is under maintenance (Set up rooms)', 'الأوضة دي في الصيانة (إعداد الأوض)'), 'err');
-    if (r.kind && !r.session && !r.open_orders && able('rooms_clock')) return startModal(r);
+    if (r.kind && !r.session && !r.open_orders && able('rooms_clock')) return loungeUI.startModal(r); // session-form.js
     return tableModal(id);
   }
-  return { t, KINDS, icon, kindName, long, short, time, perHour, data, now, price, left, isUp, leftText, watch, card, status, STATUS, visits, guestFields, guestSearch, startModal, open, byId };
+  return { t, KINDS, icon, kindName, long, short, time, perHour, data, now, price, left, isUp, leftText, watch, card, status, STATUS, visits, guestFields, guestSearch, open, byId };
 })();
 
 // the Tables screen of the till becomes the floor: the rooms first, then any plain tables

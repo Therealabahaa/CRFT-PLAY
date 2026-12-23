@@ -79,7 +79,7 @@ async function tableModal(id, notice = '') {
     body: `
     ${loungeUI.panel(t)}
     ${notice ? `<div class="existing" role="alert" style="border:2px solid var(--maroon);margin:0 0 12px">⚠ ${esc(notice)}</div>` : ''}
-    <div class="row wrap spread" style="margin-bottom:12px"><div><span style="font-size:30px;font-weight:800;color:${t.orders.length ? 'var(--bad)' : 'var(--ok)'}">${t.orders.length ? money(t.total) : tr('Free')}</span>${t.orders.length ? ` <span class="muted">${ui`${t.orders.length} order${t.orders.length > 1 ? 's' : ''}`} · ${tableAge(t.orders[0].created_at)}</span>` : ''}</div>
+    <div class="row wrap spread" style="margin-bottom:12px"><div><span style="font-size:30px;font-weight:800;color:${t.orders.length ? 'var(--bad)' : 'var(--ok)'}">${t.orders.length ? money(t.total) : t.room?.session ? '' : tr('Free')}</span>${t.orders.length ? ` <span class="muted">${ui`${t.orders.length} order${t.orders.length > 1 ? 's' : ''}`} · ${tableAge(t.orders[0].created_at)}</span>` : ''}</div>
       <div class="row wrap">${t.orders.length && cashier ? ui('<button class="btn" id="tm-bill">🖨 Print bill</button>') : ''}${t.orders.length && able('move_tables') ? ui('<button class="btn" id="tm-move">↔ Move table</button>') : ''}${draft ? ui`<button class="btn" id="tm-add">📝 Continue the unsent order (${draft})</button>` : ui('<button class="btn" id="tm-add">＋ Add order</button>')}</div></div>
     ${
       t.orders.length
