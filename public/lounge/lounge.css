@@ -1,0 +1,34 @@
+/* 🎮 the rooms screen, a room's clock, reservations. Colours and shapes are the till's (style.css). */
+.lg-filters { margin-bottom: 14px; } .lg-filters:empty { display: none; } .lg-filters .chip { padding: 6px 12px; } .lg-filters small { color: var(--muted); }
+.lg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
+.lg-card { display: flex; flex-direction: column; gap: 6px; min-height: 132px; padding: 12px 14px; text-align: start; cursor: pointer; border-width: 2px; }
+.lg-card:hover { border-color: var(--tan); } .lg-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.lg-top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; } .lg-top b { font-size: 17px; overflow-wrap: anywhere; }
+.lg-state { font-size: 12px; font-weight: 700; white-space: nowrap; color: var(--muted); }
+.lg-clock { text-align: left; font-size: 28px; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; direction: ltr;  unicode-bidi: isolate; }
+[dir="rtl"] .lg-clock { text-align: right; }
+.lg-line > * { white-space: nowrap; } .lg-line { flex-wrap: wrap; display: flex; justify-content: space-between; gap: 8px; font-size: 14px; } .lg-line b { font-size: 16px; } .lg-line span { color: var(--muted); }
+.lg-card small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lg-rate, .lg-due { font-size: 18px; font-weight: 700; margin-top: auto; } .lg-due { color: var(--bad); }
+.lg-res { font-size: 13px; color: var(--info); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lg-bar { height: 5px; border-radius: 9px; background: #00000014; overflow: hidden; } .lg-bar i { display: block; height: 100%; background: var(--accent); border-radius: 9px; }
+[data-status="free"].lg-card { background: #d3f2df; border-color: #a9dcbd; } [data-status="free"] .lg-state { color: #1d6b40; }
+[data-status="playing"].lg-card { border-color: var(--maroon); background: #fff; } [data-status="playing"] .lg-state { color: var(--ink); }
+[data-status="paused"].lg-card, [data-status="paused"].lg-panel { background: #fff4e5; border-color: #e7c48f; } [data-status="paused"] .lg-state { color: var(--warn); }
+[data-status="up"].lg-card, [data-status="bill"].lg-card, [data-status="up"].lg-panel { background: #f8d7d4; border-color: var(--bad); } :is([data-status="up"], [data-status="bill"]) .lg-state { color: var(--bad); }
+[data-status="up"] .lg-bar i { background: var(--bad); }
+[data-status="closed"].lg-card { opacity: .6; border-style: dashed; }
+
+/* the clock at the top of a room's bill */
+.lg-panel { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; border: 2px solid var(--line); background: #fff; border-radius: 12px; padding: 12px 14px; margin-bottom: 14px; }
+.lg-panel > div:first-child { flex: 1 1 220px; } .lg-panel small { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; } .lg-panel small span { display: inline; }
+.lg-panel .lg-clock { font-size: 34px; display: block; } .lg-money { text-align: end; } .lg-money b { font-size: 24px; }
+.lg-acts { flex-basis: 100%; gap: 8px; }
+.lg-bill > div { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); } .lg-bill label { margin: 0; font-size: 15px; color: var(--ink); font-weight: 400; } .lg-bill input { width: 80px; }
+.lg-bill .lg-total { border: 0; font-size: 18px; font-weight: 700; } .lg-total b { font-size: 30px; }
+.lg-pick { display: flex !important; justify-content: space-between; margin-top: 8px; font-weight: 400; }
+.lg-asks { margin-bottom: 14px; border: 2px solid var(--accent); } .lg-asks > div { padding-top: 10px; margin-top: 10px; border-top: 1px solid var(--line); }
+
+/* room usage in the reports */
+.lg-hours { display: grid; grid-template-columns: repeat(24, 1fr); gap: 3px; align-items: end; height: 130px; margin-top: 12px; direction: ltr; } .lg-hours div { display: flex; flex-direction: column; justify-content: flex-end; height: 100%; text-align: center; font-size: 11px; color: var(--muted); } .lg-hours i { display: block; background: var(--maroon); border-radius: 4px 4px 0 0; min-height: 1px; }
+@media (max-width: 700px) { .lg-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } .lg-card { padding: 10px; min-height: 118px; } .lg-clock { font-size: 22px; } .lg-top { flex-direction: column; gap: 0; } .lg-acts .btn { flex: 1 1 40%; } .lg-hours div span:nth-child(odd) { font-size: 9px; } }

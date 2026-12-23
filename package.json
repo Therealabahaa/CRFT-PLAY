@@ -1,26 +1,19 @@
 {
   "name": "playstation-cyber-manager",
   "productName": "crft Play",
-  "version": "1.4.1",
-  "description": "crft Play - gaming lounge management: sessions, cashier, inventory, shifts, reports",
+  "version": "2.0.0",
+  "description": "crft Play - rooms, till and management system for PlayStation lounges",
   "author": "crft studios",
-  "main": "electron/main.js",
+  "main": "main.js",
   "scripts": {
-    "app": "electron .",
-    "server": "node --disable-warning=ExperimentalWarning server.js",
-    "start": "node --disable-warning=ExperimentalWarning server.js",
-    "test": "node --disable-warning=ExperimentalWarning test/smoke.js && node test/plans.js && node --disable-warning=ExperimentalWarning test/group-bill.js && node --disable-warning=ExperimentalWarning test/stock.js && node --disable-warning=ExperimentalWarning test/telegram.js",
-    "dist": "electron-builder --win nsis"
-  },
-  "license": "ISC",
-  "type": "commonjs",
-  "dependencies": {
-    "exceljs": "^4.4.0",
-    "express": "^4.22.3"
-  },
-  "devDependencies": {
-    "electron": "^43.8.1",
-    "electron-builder": "^26.0.12"
+    "start": "electron .",
+    "server": "node server.js",
+    "test": "node tests/run.js",
+    "predist": "node tests/local-release.js && npm test",
+    "dist": "electron-builder --win nsis",
+    "test:ui": "node tests/run.js --ui",
+    "test:full": "node tests/run.js --full",
+    "format:check": "prettier --check \"public/{admin,app,cafe-service,checkout,delivery,order-slips,orders,pos,printing,reports,settings,settings-home,staff,workbook}.js\" \"public/{cafe-service,delivery}.css\" cafe-service.js order-printing.js \"tests/{cafe-ui,local-release,run,settings-home}.js\""
   },
   "build": {
     "appId": "com.pscyber.manager",
@@ -33,33 +26,61 @@
       "enableEmbeddedAsarIntegrityValidation": true,
       "onlyLoadAppFromAsar": true
     },
-    "directories": {
-      "output": "dist",
-      "buildResources": "build"
-    },
     "files": [
-      "electron/**",
+      "main.js",
+      "preload.js",
       "server.js",
-      "src/**",
-      "public/**",
-      "build/icon.png",
+      "license.js",
+      "licence-guard.js",
+      "account.js",
+      "owner-recovery.js",
+      "updater.js",
+      "online-menu.js",
+      "remote-link.js",
+      "order-printing.js",
+      "staff-drinks.js",
+      "cafe-service.js",
+      "cafe-reports.js",
+      "expenses.js",
+      "qr.js",
+      "phone.js",
+      "telegram.js",
+      "sheet-read.js",
+      "desktop/**/*",
+      "backend/**/*",
+      "public/**/*",
+      "build/icon.ico",
       "package.json"
     ],
     "win": {
+      "icon": "build/icon.ico",
       "target": "nsis",
-      "icon": "build/icon.png",
       "signAndEditExecutable": false
     },
-    "afterPack": "./build/afterPack.js",
-    "afterAllArtifactBuild": "./build/afterAllArtifactBuild.js",
     "nsis": {
       "oneClick": false,
-      "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": "always",
-      "createStartMenuShortcut": true,
       "shortcutName": "crft Play",
+      "installerIcon": "build/icon.ico",
+      "include": "build/installer.nsh",
+      "perMachine": false,
+      "createStartMenuShortcut": true,
       "artifactName": "crft-Play-Setup-${version}.exe"
-    }
+    },
+    "directories": {
+      "output": "dist"
+    },
+    "electronLanguages": [
+      "en-US"
+    ],
+    "afterPack": "./build/afterPack.js",
+    "afterAllArtifactBuild": "./build/afterAllArtifactBuild.js"
+  },
+  "private": true,
+  "devDependencies": {
+    "electron": "^44.5.1",
+    "electron-builder": "^26.15.3",
+    "prettier": "3.5.3"
   }
 }

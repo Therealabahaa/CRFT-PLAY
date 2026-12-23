@@ -1,40 +1,115 @@
 <!doctype html>
-<html lang="ar" dir="rtl">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>crft Play</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%232a78d6'/><path d='M9 21h14M11 11h10a4 4 0 0 1 4 4v2a4 4 0 0 1-4 4H11a4 4 0 0 1-4-4v-2a4 4 0 0 1 4-4z' stroke='white' stroke-width='2' fill='none'/></svg>">
-  <link rel="stylesheet" href="css/app.css">
-  <link rel="stylesheet" href="css/phone.css">
+  <link rel="icon" href="/crft-icon.png">
+  <meta name="theme-color" content="#111111">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/cafe-service.css">
+  <link rel="stylesheet" href="/delivery.css">
+  <link rel="stylesheet" href="/expenses.css">
+  <link rel="stylesheet" href="/settings-home.css">
+  <link rel="stylesheet" href="/lounge/lounge.css">
 </head>
 <body>
-  <div id="app">
-    <main class="si-panel">
-      <div class="si-inner">
-        <h2>crft Play</h2>
-        <p id="startup-status" role="status">جارٍ التحميل… · Loading…</p>
-        <a id="startup-retry" href="" hidden>إعادة المحاولة · Retry</a>
-      </div>
-    </main>
-  </div>
+  <div id="root"></div>
   <div id="modal-root"></div>
   <div id="toasts" aria-live="polite"></div>
-  <script src="js/pricing.js"></script>
-  <script src="js/phone-layout.js"></script>
-  <script type="module">
-    try {
-      await import('./js/app.js');
-    } catch (error) {
-      console.error(error);
-      const status = document.getElementById('startup-status');
-      if (status) {
-        status.textContent = location.protocol === 'file:'
-          ? 'افتح البرنامج من start.bat · Open crft Play using start.bat.'
-          : 'تعذر تحميل البرنامج. · crft Play could not load.';
-        document.getElementById('startup-retry').hidden = location.protocol === 'file:';
-      }
-    }
-  </script>
+  <div id="print-area"></div>
+  <script src="/ar.js"></script>
+  <script src="/i18n.js"></script>
+  <script src="/currency.js"></script>
+  <script src="/order-slips.js"></script>
+  <script src="/core/state.js"></script>
+  <script src="/core/format.js"></script>
+  <script src="/core/access.js"></script>
+  <script src="/core/api.js"></script>
+  <script src="/core/dialogs.js"></script>
+  <script src="/core/session.js"></script>
+  <script src="/core/live.js"></script>
+  <script src="/app.js"></script>
+  <script src="/workbook.js"></script>
+  <script src="/printing.js"></script>
+  <script src="/checkout.js"></script>
+  <script src="/register/split-payment.js"></script>
+  <script src="/register/receipt.js"></script>
+  <script src="/register/drafts.js"></script>
+  <script src="/pos.js"></script>
+  <script src="/register/barcodes.js"></script>
+  <script src="/register/selection.js"></script>
+  <script src="/register/totals.js"></script>
+  <script src="/register/editing.js"></script>
+  <script src="/register/cart.js"></script>
+  <script src="/register/customers.js"></script>
+  <script src="/register/submission.js"></script>
+  <script src="/sales/filters.js"></script>
+  <script src="/sales/board.js"></script>
+  <script src="/orders.js"></script>
+  <script src="/sales/changes.js"></script>
+  <script src="/cafe-pricing.js"></script>
+  <script src="/delivery.js"></script>
+  <script src="/cafe-service.js"></script>
+  <script src="/cafe-reports.js"></script>
+  <script src="/reporting/shift-summary.js"></script>
+  <script src="/shift.js"></script>
+  <script src="/tabs.js"></script>
+  <script src="/sales/account-settlement.js"></script>
+  <script src="/stock/controls.js"></script>
+  <script src="/inventory.js"></script>
+  <script src="/stock/overview.js"></script>
+  <script src="/stock/ingredients.js"></script>
+  <script src="/stock/receiving.js"></script>
+  <script src="/stock/corrections.js"></script>
+  <script src="/stock/tracking.js"></script>
+  <script src="/stock/suppliers.js"></script>
+  <script src="/stock/recipes.js"></script>
+  <script src="/stock/history.js"></script>
+  <script src="/settings-home.js"></script>
+  <script src="/market-prices.js"></script>
+  <script src="/market.js"></script>
+  <script src="/admin.js"></script>
+  <script src="/catalog/recipe-book.js"></script>
+  <script src="/catalog/products.js"></script>
+  <script src="/catalog/import.js"></script>
+  <script src="/reporting/periods.js"></script>
+  <script src="/reporting/charts.js"></script>
+  <script src="/reporting/dashboard.js"></script>
+  <script src="/reporting/tenders.js"></script>
+  <script src="/reports.js"></script>
+  <script src="/reporting/analysis.js"></script>
+  <script src="/reporting/overview.js"></script>
+  <script src="/reporting/print.js"></script>
+  <script src="/reporting/detail.js"></script>
+  <script src="/staff.js"></script>
+  <script src="/configuration/payments.js"></script>
+  <script src="/settings.js"></script>
+  <script src="/configuration/permissions.js"></script>
+  <script src="/configuration/business.js"></script>
+  <script src="/configuration/devices.js"></script>
+  <script src="/configuration/online.js"></script>
+  <script src="/configuration/alerts.js"></script>
+  <script src="/expenses.js"></script>
+  <script src="/payroll.js"></script>
+  <script src="/team/pay-details.js"></script>
+  <script src="/team/pay-actions.js"></script>
+  <script src="/team/pay-output.js"></script>
+  <script src="/talabat.js"></script>
+  <script src="/lounge/pricing.js"></script>
+  <script src="/tables.js"></script>
+  <script src="/register/table-bills.js"></script>
+  <script src="/register/table-setup.js"></script>
+  <script src="/lounge/rooms.js"></script>
+  <script src="/lounge/clock.js"></script>
+  <script src="/lounge/room-setup.js"></script>
+  <script src="/lounge/reservations.js"></script>
+  <script src="/lounge/room-reports.js"></script>
+  <script src="/team/clock.js"></script>
+  <script src="/team/attendance-records.js"></script>
+  <script src="/attendance.js"></script>
+  <script src="/team.js"></script>
+  <script src="/staff-drinks.js"></script>
+  <script src="/phone-layout.js"></script>
 </body>
 </html>
