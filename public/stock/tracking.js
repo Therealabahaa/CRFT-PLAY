@@ -5,7 +5,7 @@
 const costOfLines = (lines) =>
   lines.reduce((a, l) => a + (Number(l.qty) || 0) * ucost(invById(l.ingredient_id)), 0);
 /* 📦 What to track: everything (as always), only the ⭐ important items, or nothing (recipes for the cost only). Tracking only the 15–20 items that
-   cost the most gives most of the value: the weekly count takes minutes, and the food cost still includes everything. */
+   cost the most gives most of the value: the weekly count takes minutes, and the cost still includes everything. */
 async function trackingModal() {
   const d = await api('/api/inventory/tracking');
   let mode = d.mode;

@@ -294,7 +294,6 @@ module.exports = function attendance({
   return {
     clockIn,
     todayMinutes,
-    fmtMin,
     clockScreen,
     recordClock,
     attendanceReport,

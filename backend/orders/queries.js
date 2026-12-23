@@ -14,7 +14,6 @@ module.exports = function orderQueries({
   messageText,
   HttpError,
   broadcast,
-  cafe,
   phone,
   staffTaken,
 }) {
@@ -36,10 +35,9 @@ module.exports = function orderQueries({
       )
       .get(id);
     if (!o) return null;
-    if (o.type === 'delivery') o.delivery = cafe.details(id);
     o.items = db
       .prepare(
-        `SELECT oi.*, COALESCE(c.station, '') station, COALESCE(it.barcode, '') <> '' packet FROM order_items oi LEFT JOIN items it ON it.id = oi.item_id LEFT JOIN categories c ON c.id = it.category_id
+        `SELECT oi.*, COALESCE(it.barcode, '') <> '' packet FROM order_items oi LEFT JOIN items it ON it.id = oi.item_id
     WHERE oi.order_id = ? ORDER BY oi.id`
       )
       .all(id)
@@ -106,8 +104,6 @@ module.exports = function orderQueries({
       args = [Number(query.shift) || 0];
       limit = 3000;
     } // every sale of one shift (managers)
-    else if (query.scope === 'delivery_due' && user.role !== 'waiter')
-      where = "o.type='delivery' AND o.status!='cancelled' AND o.payment_status='unpaid'";
     else if (query.scope === 'active')
       where = `o.status != 'cancelled' AND (o.status IN ('new','preparing','ready') OR o.payment_status = 'unpaid')`;
     else if (query.scope === 'range' && can(user, 'reports')) {
@@ -129,15 +125,10 @@ module.exports = function orderQueries({
       where = s ? '(o.shift_id = ? OR (o.shift_id IS NULL AND o.created_at >= ?))' : '0';
       args = s ? [s.id, opened] : [];
     }
-    if (['dine_in', 'takeaway', 'delivery'].includes(query.channel)) {
-      where += " AND o.channel = 'store' AND o.type = ?";
+    if (['dine_in', 'takeaway'].includes(query.channel)) {
+      where += " AND o.type = ? AND o.source != 'staff_drink'";
       args.push(query.channel);
     }
-    if (query.channel === 'store') where += " AND o.type!='delivery'";
-    if (['store', 'talabat'].includes(query.channel)) {
-      where += ' AND o.channel = ?';
-      args.push(query.channel);
-    } // in the café only, or Talabat only
     if (query.channel === 'staff_drink') where += " AND o.source='staff_drink'";
     if (query.number && /^\d+$/.test(query.number)) {
       where += ' AND o.number IN (?,?)';
@@ -164,7 +155,7 @@ module.exports = function orderQueries({
       COALESCE(SUM(CASE WHEN o.status = 'cancelled' AND o.payment_status = 'refunded' THEN ${amount} ELSE 0 END), 0) refunded_amount FROM orders o WHERE ${where}`
       )
       .get(...(method ? [method, method, ...args] : args));
-    const by = { cash: 0, card: 0, online: 0, talabat: 0, payroll: 0 };
+    const by = { cash: 0, card: 0, online: 0, payroll: 0 };
     const breakdown = db
       .prepare(
         `SELECT p.method id, COUNT(DISTINCT o.id) orders, SUM(p.amount) total
@@ -177,11 +168,9 @@ module.exports = function orderQueries({
       const k =
         m.id === 'shift'
           ? 'deferred'
-          : m.id === 'talabat_cash'
-            ? 'cash'
-            : ['cash', 'card', 'talabat', 'payroll'].includes(m.id)
-              ? m.id
-              : 'online';
+          : ['cash', 'card', 'payroll'].includes(m.id)
+            ? m.id
+            : 'online';
       by[k] = roundMoney((by[k] || 0) + m.total);
       by[k + '_n'] = (by[k + '_n'] || 0) + m.orders;
     }

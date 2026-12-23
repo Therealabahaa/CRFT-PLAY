@@ -16,7 +16,6 @@ const NAV_ORDER = [
   'customers',
   'reports',
   'expenses',
-  'talabat',
   'team',
   'settings',
 ];
@@ -32,17 +31,10 @@ const VIEW_PLAN = {
   customers: 'pro',
   reports: 'pro',
   expenses: 'pro',
-  talabat: 'pro',
   attendance: 'pro',
   payroll: 'pro',
 };
 const planOk = (need) => !need || (PLAN_RANK[state.plan] || 3) >= PLAN_RANK[need];
-// ☕ Café / 🍽 Restaurant / ☕🍽 Both plans: the restaurant extras (kitchen & bar printers, ⏸ held courses, 👥 guests)
-// are in Restaurant and Both. Tables and waiters are in every plan. The server checks the same.
-const PLAN_TYPE_NAMES = { cafe: 'Café', restaurant: 'Restaurant', both: 'Café & Restaurant' };
-const restoOk = () => (state.planType || 'both') !== 'cafe';
-const restoLocked = (what) =>
-  ui`<div class="existing" style="font-size:13px">🔒 ${esc(what)} is in the <b>Restaurant</b> and <b>Café & Restaurant</b> plans. This one is on the <b>${esc(tr(PLAN_TYPE_NAMES[state.planType] || 'Café'))}</b> plan — ask crft to change it (<b class="selectable">crft.live/buy</b>); nothing saved here is lost.</div>`;
 function lockedNote(el, title, need) {
   el.innerHTML = ui`<div class="page-head"><h2>${esc(title)}</h2></div><div class="card" style="max-width:560px">
     <h3 style="margin-bottom:6px">🔒 ${esc(title)} is in the ${PLAN_NAMES[need]} bundle</h3>
@@ -56,10 +48,9 @@ async function boot() {
     state.user = me.user;
     state.settings = me.settings;
     state.plan = me.plan || 'max';
-    state.planType = me.plan_type || 'both';
-    const draft = sessionStorage.getItem('cafe-language-cart');
+    const draft = sessionStorage.getItem('language-cart');
     if (draft) {
-      sessionStorage.removeItem('cafe-language-cart');
+      sessionStorage.removeItem('language-cart');
       try {
         const saved = JSON.parse(draft);
         if (saved.user === me.user.id && Array.isArray(saved.pos?.cart)) Object.assign(pos, saved.pos);
@@ -83,6 +74,7 @@ async function boot() {
     const a = e.target.closest('a');
     if (a) {
       e.preventDefault();
+      if (a.dataset.view === 'pos') leaveRoom();
       go(a.dataset.view);
     }
   };
@@ -99,7 +91,14 @@ async function boot() {
   startSSE();
   loungeUI.watch();
   if (isOwner() && state.settings.old_play_failed === '1')
-    toast(cafeUI.t('The data of the old crft Play could not be brought over. It is still safe on this PC: contact crft before adding anything here.', 'بيانات crft Play القديم متنقلتش. هي لسه محفوظة على الجهاز: كلّم crft قبل ما تضيف أي حاجة هنا.'), 'err', 20000);
+    toast(
+      say(
+        'The data of the old crft Play could not be brought over. It is still safe on this PC: contact crft before adding anything here.',
+        'بيانات crft Play القديم متنقلتش. هي لسه محفوظة على الجهاز: كلّم crft قبل ما تضيف أي حاجة هنا.'
+      ),
+      'err',
+      20000
+    );
   refreshShiftTag?.();
   phoneCheck();
   clearInterval(phoneCheck.timer);
@@ -121,7 +120,7 @@ async function boot() {
   go(views[first] && canView(views[first]) ? first : landing);
   if (isOwner() && state.settings.choose_currency && !state.user.must_change_pin) {
     const m = modal({
-      title: tr('Choose your café currency'),
+      title: tr('Choose your lounge currency'),
       body: ui`<div class="field"><label for="setup-currency">Currency for prices, receipts and reports</label><select id="setup-currency">${currencyOptions()}</select></div><p>Choose before adding prices or financial records.</p>`,
       footer: ui('<button class="btn primary" id="save-currency">Save currency</button>'),
     });
@@ -172,6 +171,7 @@ async function phoneCheck() {
   state.phone = list;
   if (!list.length) {
     fab?.remove();
+    if ($('#phone-list')) phoneModal.m?.close(); // the last one was handled
     return;
   }
   if (!fab) {
@@ -186,7 +186,9 @@ async function phoneCheck() {
   fab.innerHTML = ui`📱 <b>${list.length}</b> phone order${list.length > 1 ? 's' : ''} waiting`;
   if (fresh.length && phoneCheck.ready) {
     phoneBeep();
-    toast(ui`📱 New phone order — ${fresh.map((p) => p.name).join(', ')}`);
+    toast(
+      ui`📱 New phone order — ${fresh.map((p) => (p.table_id ? p.tbl + ' · ' : '') + p.name).join(', ')}`
+    );
     fab.classList.remove('ping');
     void fab.offsetWidth;
     fab.classList.add('ping');
@@ -233,20 +235,37 @@ function drawPhoneList() {
     return;
   }
   const mins = minutesSinceUtc;
+  const t = say;
   box.innerHTML =
-    ui`<p class="muted" style="margin:0 0 10px;font-size:13px">Press <b>Load into the cart</b>, check it, then <b>Send to the barista</b>. The customer pays when they collect it: on the Orders board, <b>💳 Take payment</b> before handing it over.</p>` +
+    (list.some((p) => p.table_id)
+      ? `<p class="muted" style="margin:0 0 10px;font-size:13px">${t('Accept an order from a room and it goes straight to the buffet and onto the room’s bill.', 'اقبل طلب الأوضة ويروح على طول للبوفيه ويتضاف على حساب الأوضة.')}</p>`
+      : '') +
+    (list.every((p) => p.table_id)
+      ? ''
+      : ui`<p class="muted" style="margin:0 0 10px;font-size:13px">Press <b>Load into the cart</b>, check it, then <b>Send to the buffet</b>. The customer pays when they collect it: on the Orders board, <b>💳 Take payment</b> before handing it over.</p>`) +
     list
       .map(
         (p) => ui`<div class="card" style="margin-bottom:10px;padding:12px 14px">
-      <div class="row spread wrap" style="gap:6px"><b style="font-size:17px">📱 ${p.id} — ${esc(p.name)} ${p.type ? kindPill(p) : ''}${p.phone ? ` <a href="tel:${esc(p.phone)}" dir="ltr" style="font-size:14px;font-weight:600">📞 ${esc(p.phone)}</a>` : ''}</b><span class="muted" style="font-size:13px">${p.tbl ? ui`Table ${esc(p.tbl)} · ` : ''}${mins(p.created_at) < 1 ? tr('just now') : mins(p.created_at) + tr(' min ago')}</span></div>
+      <div class="row spread wrap" style="gap:6px"><b style="font-size:17px">📱 ${p.id} — ${esc(p.name)} ${p.table_id ? `<span class="pill new" style="font-size:15px">🎮 ${esc(p.tbl)}</span>` : p.type ? kindPill(p) : ''}${p.phone ? ` <a href="tel:${esc(p.phone)}" dir="ltr" style="font-size:14px;font-weight:600">📞 ${esc(p.phone)}</a>` : ''}</b><span class="muted" style="font-size:13px">${p.tbl && !p.table_id ? ui`Table ${esc(p.tbl)} · ` : ''}${mins(p.created_at) < 1 ? tr('just now') : mins(p.created_at) + tr(' min ago')}</span></div>
       <ul style="margin:6px 0;padding-inline-start:18px">${p.items.map((l) => `<li><b>${l.qty}×</b> ${esc(l.name)}${l.options.length ? ` <small class="muted">+ ${esc(l.options.join(', '))}</small>` : ''}${l.note ? ` <small>“${esc(l.note)}”</small>` : ''}</li>`).join('')}</ul>
       ${p.note ? `<div style="font-size:13px">📝 ${esc(p.note)}</div>` : ''}
-      <div class="row spread wrap" style="gap:8px;margin-top:8px"><b>${money(p.total)}</b><div class="row" style="gap:6px"><button class="btn small" data-rej="${p.id}">Reject</button><button class="btn primary" data-load="${p.id}">🛒 Load into the cart</button></div></div></div>`
+      ${p.clock_off ? `<div style="font-size:13px;color:var(--bad)">⚠ ${t('No clock is running in this room. Check that they are there.', 'مفيش وقت شغال في الأوضة دي. اتأكد إنهم موجودين.')}</div>` : ''}
+      <div class="row spread wrap" style="gap:8px;margin-top:8px"><b>${money(p.total)}</b><div class="row" style="gap:6px"><button class="btn small" data-rej="${p.id}">Reject</button>${p.table_id ? `<button class="btn small" data-load="${p.id}">✏️ ${t('Change it', 'عدّل')}</button><button class="btn primary" data-accept="${p.id}">✔ ${t('Accept', 'اقبل')}</button>` : ui`<button class="btn primary" data-load="${p.id}">🛒 Load into the cart</button>`}</div></div></div>`
       )
       .join('');
   box.onclick = safe(async (e) => {
     const rej = e.target.closest('[data-rej]'),
-      load = e.target.closest('[data-load]');
+      load = e.target.closest('[data-load]'),
+      yes = e.target.closest('[data-accept]');
+    if (yes) {
+      yes.disabled = true;
+      try {
+        await phoneAccept(state.phone.find((p) => p.id === Number(yes.dataset.accept)));
+      } finally {
+        yes.disabled = false;
+      }
+      return;
+    }
     if (rej) {
       if (
         !(await confirmBox(
@@ -262,25 +281,11 @@ function drawPhoneList() {
     if (load) await phoneLoad(state.phone.find((p) => p.id === Number(load.dataset.load)));
   });
 }
-async function phoneLoad(p) {
-  if (!p) return;
-  if (pos.edit) throw new Error(tr('Finish or stop editing the order in the POS first'));
-  if (
-    (pos.cart.length || cafeUI.direct()) &&
-    !pos.phone &&
-    !(await confirmBox(
-      tr('The POS already has items in the cart. Replace them with this phone order?'),
-      tr('Replace')
-    ))
-  )
-    return;
-  await loadMenu(true);
-  posReset();
-  pos.channel = 'store';
-  pos.type = p.type || (p.tbl ? 'dine_in' : '');
-  pos.phone = { type: p.type, id: p.id, name: p.name, tbl: p.tbl };
-  pos.note = [p.tbl ? tr('Table ') + p.tbl : '', p.note].filter(Boolean).join(' · ').slice(0, 300);
-  const gone = [];
+// the order's lines with today's prices, and the names of what is no longer on the menu
+function phoneCart(p) {
+  const gone = [],
+    lines = [];
+  let changed = false;
   for (const l of p.items) {
     const it = state.menu.items.find((x) => x.id === l.item_id);
     if (!it) {
@@ -289,8 +294,65 @@ async function phoneLoad(p) {
     }
     const opts = l.options.filter((n) => it.options.some((o) => o.name === n));
     const size = it.sizes?.length ? (sizeOf(it, l.size) || it.sizes[0]).name : ''; // a size no longer on the menu: the first size, checked by the cashier
-    pos.cart.push(cartLine(it, opts, l.note || '', l.qty, size, it.by_weight ? Number(l.grams) || 1000 : 0)); // ⚖️ ordered online by the kg
+    lines.push(cartLine(it, opts, l.note || '', l.qty, size, false));
+    changed ||= size !== (l.size || '');
   }
+  return { lines, gone, changed: changed || !!gone.length };
+}
+// 🎮 an order from a room, as it is: made now, paid with the room's time. Anything that needs a look goes through the cart instead.
+async function phoneAccept(p) {
+  if (!p) return;
+  await Promise.all([loadMenu(true), loadTables()]);
+  const { lines, changed } = phoneCart(p);
+  if (changed || !state.tables.some((x) => x.id === p.table_id)) return phoneLoad(p);
+  const o = await api('/api/orders', 'POST', {
+    type: 'dine_in',
+    table_id: p.table_id,
+    phone_order_id: p.id,
+    guest_name: p.name,
+    note: p.note,
+    items: lines.map(serializePosItem),
+    client_ref: newSaleReference(),
+    ...(state.settings.ask_customer_info === '1'
+      ? { customer_contact: { name: p.name, phone: p.phone } }
+      : {}),
+  });
+  await phoneSent(o, p);
+}
+async function phoneSent(o, p) {
+  toast(
+    say(
+      `${p.tbl}: order ${orderNo(o.number)} accepted ✔ It is on the room’s bill`,
+      `${p.tbl}: طلب ${orderNo(o.number)} اتقبل ✔ واتضاف على حساب الأوضة`
+    )
+  );
+  await phoneCheck();
+  autoPrintCopy(o, 'ticket');
+  showStockWarnings(o);
+}
+async function phoneLoad(p) {
+  if (!p) return;
+  if (pos.edit) throw new Error(tr('Finish or stop editing the order in the POS first'));
+  if (
+    pos.cart.length &&
+    !pos.phone &&
+    !(await confirmBox(
+      tr('The POS already has items in the cart. Replace them with this phone order?'),
+      tr('Replace')
+    ))
+  )
+    return;
+  await Promise.all([loadMenu(true), loadTables()]);
+  posReset();
+  pos.type = p.type || (p.tbl ? 'dine_in' : '');
+  pos.phone = { type: p.type, id: p.id, name: p.name, tbl: p.tbl, phone: p.phone };
+  if (state.tables.some((x) => x.id === p.table_id)) pos.table = p.table_id; // on the room's bill
+  pos.note = [p.tbl && !pos.table ? tr('Table ') + p.tbl : '', p.note]
+    .filter(Boolean)
+    .join(' · ')
+    .slice(0, 300);
+  const { lines, gone } = phoneCart(p);
+  pos.cart.push(...lines);
   phoneModal.m?.close();
   if (gone.length) toast(tr('⚠ No longer on the menu, left out: ') + gone.join(', '), 'err', 8000);
   if (state.view === views.pos) {

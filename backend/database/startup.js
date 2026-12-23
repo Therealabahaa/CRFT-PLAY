@@ -92,7 +92,7 @@ module.exports = function openDatabase({ DATA_DIR, logError, fs, path, crypto, D
       const upgrade =
         db
           .prepare(
-            "SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name IN ('payment_methods','market_events')"
+            "SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name IN ('payment_methods','play_sessions')"
           )
           .get().n !== 2;
       try {
@@ -199,7 +199,7 @@ CREATE TABLE IF NOT EXISTS shift_moves (
     db.exec(
       `CREATE TABLE IF NOT EXISTS login_log (id INTEGER PRIMARY KEY, created_at TEXT NOT NULL DEFAULT (datetime('now')), user_id INTEGER, user_name TEXT, action TEXT NOT NULL, success INTEGER NOT NULL DEFAULT 1, reason TEXT NOT NULL DEFAULT '', shift_id INTEGER)`
     ); // every sign-in, failed attempt and sign-out (same idea as the Iki till)
-    // 🔗 the tablets and other computers allowed to open crft Play over the network (the café PC itself never needs linking). Only a hash of each device's key is kept.
+    // 🔗 the tablets and other computers allowed to open crft Play over the network (the lounge PC itself never needs linking). Only a hash of each device's key is kept.
     db.exec(
       `CREATE TABLE IF NOT EXISTS devices (id INTEGER PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, linked_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT (datetime('now')), last_seen TEXT)`
     );
@@ -213,10 +213,8 @@ CREATE TABLE IF NOT EXISTS shift_moves (
         db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
     }
     addCol('orders', 'shift_id', 'INTEGER');
-    addCol('categories', 'station', `TEXT NOT NULL DEFAULT ''`); // 🍽 where this category's tickets print: '' = the main ticket printer, else a station id from Settings
     addCol('orders', 'service_rate', 'REAL NOT NULL DEFAULT 0'); // the service charge % on this order, fixed when it was made
     addCol('orders', 'service', 'REAL NOT NULL DEFAULT 0'); // the service charge amount
-    addCol('orders', 'guests', 'INTEGER NOT NULL DEFAULT 0'); // 👥 how many people sat down (given with a table's first order; 0 = not given)
     addCol('orders', 'split_from', 'INTEGER'); // ✂ the order this one was split from (same day, same round)
 
     // inventory v2: purchase units, prepared batches, purchases, stock counts, and a richer stock ledger (inventory_log)
@@ -256,22 +254,17 @@ CREATE TABLE IF NOT EXISTS shift_moves (
     addCol('inventory_log', 'balance_after', 'REAL');
     addCol('inventory_log', 'purchase_id', 'INTEGER');
     addCol('inventory_log', 'order_item_id', 'INTEGER'); // the order line a sale movement was for: what each product really used, frozen at the sale
-    addCol('orders', 'offer_items', 'TEXT'); // a Talabat order's offer when sold: {"item id": % off} (NULL = the order's % on every item)
     addCol('inventory_log', 'count_id', 'INTEGER');
     addCol('orders', 'client_ref', 'TEXT'); // one-time key sent by the till, so a double-click can never create two orders
     db.exec(
       'CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_ref ON orders(client_ref) WHERE client_ref IS NOT NULL'
     );
     addCol('users', 'must_change_pin', 'INTEGER NOT NULL DEFAULT 0');
-    addCol('orders', 'channel', "TEXT NOT NULL DEFAULT 'store'"); // 'store' | 'talabat'
-    addCol('orders', 'channel_ref', "TEXT NOT NULL DEFAULT ''"); // the platform's own order number
-    addCol('orders', 'commission', 'REAL NOT NULL DEFAULT 0'); // platform commission kept on this order (fixed at the time of sale)
-    addCol('items', 'talabat_price', 'REAL');
     // staff / manager tabs: someone takes a drink now (stock comes off at once) and pays later, one or several at a time
     db.exec(
       `CREATE TABLE IF NOT EXISTS accounts (id INTEGER PRIMARY KEY, name TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT (datetime('now')))`
     );
-    addCol('orders', 'account_id', 'INTEGER'); // set = the order is on someone's tab (unpaid until settled)                                   // optional price on Talabat; empty = same as in-store
+    addCol('orders', 'account_id', 'INTEGER'); // set = the order is on someone's tab (unpaid until settled)
     addCol('accounts', 'user_id', 'INTEGER'); // the staff member this tab belongs to (so its drinks can come off their pay)
     addCol('orders', 'payroll_item_id', 'INTEGER'); // set = this tab order was paid out of a salary (the payroll line it was deducted on)
     db.exec(
@@ -305,9 +298,9 @@ CREATE INDEX IF NOT EXISTS idx_invlog_order ON inventory_log(order_id);
 `);
     db.exec(
       `CREATE TABLE IF NOT EXISTS ing_categories (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE)`
-    ); // the café's own groups for stock items (Milk & dairy, Syrups, Packaging…)
+    ); // the lounge's own groups for stock items (Cold drinks, Snacks, Hot drinks…)
     addCol('ingredients', 'category_id', 'INTEGER');
-    // 🍽 recipes made easier (restaurants): track only the important items, trim loss, made-on-demand items
+    // 🍽 recipes made easier: track only the important items, trim loss, made-on-demand items
     addCol('ingredients', 'key_item', 'INTEGER NOT NULL DEFAULT 0'); // ⭐ still tracked and counted when the owner tracks only the important items
     addCol('ingredients', 'yield_pct', 'REAL NOT NULL DEFAULT 100'); // what is left to use after trimming / peeling / cooking (1 kg of meat → 80% usable)
     addCol('ingredients', 'on_demand', 'INTEGER NOT NULL DEFAULT 0'); // a made-in-house item made as it is sold: its own ingredients come off stock at the sale
@@ -336,8 +329,7 @@ CREATE INDEX IF NOT EXISTS idx_invlog_order ON inventory_log(order_id);
   CREATE INDEX IF NOT EXISTS idx_orders_account ON orders(account_id) WHERE account_id IS NOT NULL;
   CREATE INDEX IF NOT EXISTS idx_invlog_reason ON inventory_log(reason, created_at);
   CREATE INDEX IF NOT EXISTS idx_invlog_shift ON inventory_log(shift_id) WHERE shift_id IS NOT NULL;
-  CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(date);
-  CREATE INDEX IF NOT EXISTS idx_orders_talabat ON orders(paid_at) WHERE channel = 'talabat';`);
+  CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(date);`);
 
     return { snapshot, isDailyBackup, byBackupDay, pruneBackups, dbIntegrity, addCol };
   }

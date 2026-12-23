@@ -12,13 +12,15 @@ const PREP_COLS = [
 views.board = {
   title: tr('Orders board'),
   icon: '🔔',
-  roles: ['cashier'],
-  hidden: () => !boardOn(), // with table service the barista taps ☕ Start, which locks the order
+  get roles() {
+    return isWaiter() && !hasPerm('board') ? ['cashier'] : ['cashier', 'waiter'];
+  },
+  hidden: () => !boardOn(), // with table service the buffet taps ☕ Start, which locks the order
   async render(el) {
-    el.innerHTML = ui`<div class="page-head"><h2>🔔 Orders board</h2><div class="row wrap" style="gap:8px">
+    el.innerHTML = ui`<div class="page-head"><h2>🔔 Orders board</h2><div class="row wrap" style="gap:8px${isWaiter() ? ';display:none' : ''}">
         <button class="btn" id="b-clear" title="Every order in Ready has been handed over">👋 All ready handed over</button>
         <button class="btn" id="b-all" title="Empty the board (e.g. it was not used for a while)">Clear board</button></div></div>
-      <p class="muted" style="margin:-6px 0 12px;font-size:13px">${state.settings.qr_tracking === '1' ? ui`Tap each order along as you make it — a customer who scanned the QR on their receipt sees it change on their phone straight away, and their phone buzzes when it is <b>Ready</b>.` : cafeUI.t('Update each order as you prepare it.', 'حدّث حالة كل طلب أثناء تحضيره.')} ${cafeUI.t('Acknowledge a cancellation once the affected stations have stopped work.', 'أكّد استلام الإلغاء بعد توقف المحطات المعنية عن التحضير.')}</p>
+      <p class="muted" style="margin:-6px 0 12px;font-size:13px">${state.settings.qr_tracking === '1' ? ui`Tap each order along as you make it — a customer who scanned the QR on their receipt sees it change on their phone straight away, and their phone buzzes when it is <b>Ready</b>.` : say('Update each order as you prepare it.', 'حدّث حالة كل طلب أثناء تحضيره.')} ${say('Acknowledge a cancellation once the affected stations have stopped work.', 'أكّد استلام الإلغاء بعد توقف المحطات المعنية عن التحضير.')}</p>
       <div id="b-cancellations" role="alert" aria-atomic="true"></div>
       <div id="b-list"><div class="empty">Loading…</div></div>`;
     $('#b-clear', el).onclick = safe(async () => {
@@ -82,7 +84,7 @@ views.board = {
         this.list = list;
         this.draw();
       }),
-      cafeUI.kitchenAlerts(),
+      drawCancellations(),
     ]);
   },
   draw() {
@@ -101,13 +103,13 @@ views.board = {
           : o.prep === 'preparing'
             ? btn('waiting', '↩', false) + btn('ready', tr('✅ Ready'), true)
             : btn('preparing', '↩', false) +
-              (toPay(o) && !o.table_id && !o.delivery
-                ? `<button class="btn small primary" data-pay="${o.id}">${tr('💳 Take payment')}</button>`
-                : btn('done', o.table_id && toPay(o) ? tr('🍽 Served') : tr('👋 Handed over'), true));
+              (toPay(o) && !o.table_id
+                ? isWaiter() ? `<small class="muted">${say('The cashier takes the payment', 'الكاشير يحصّل الأول')}</small>` : `<button class="btn small primary" data-pay="${o.id}">${tr('💳 Take payment')}</button>`
+                : btn('done', o.table_id && toPay(o) ? tr('✅ Served') : tr('👋 Handed over'), true));
       return `<div class="kcard ${PREP_COLS.find((c) => c[0] === o.prep)[2]} ${late ? 'late' : ''}">
         <div class="hd"><span>${orderNo(o.number)}${o.guest_name ? ` <small style="font-weight:700">· ${esc(o.guest_name)}</small>` : ''}${o.guest_phone ? ` <small class="muted" dir="ltr">📞 ${esc(o.guest_phone)}</small>` : ''}</span><span class="muted" style="font-size:13px;font-weight:600" title="${esc(fmtDT(o.created_at))}">${o.prep === 'ready' && o.prep_ready_at ? 'ready ' + ago(mins(o.prep_ready_at)) : ago(m)}</span></div>
-        ${kindPill(o)}${o.channel === 'talabat' ? `<span class="pill preparing">${esc(o.platform_name)}${o.channel_ref ? ' ' + esc(o.channel_ref) : ''}</span>` : ''}${o.account_id ? ui`<span class="pill unpaid">Tab · ${esc(o.account_name || '')}</span>` : ''}${o.online ? ui`<span class="pill new">📱 Online</span>` : ''}${o.table_name ? `<span class="pill new">🍽 ${esc(o.table_name)}</span>` : ''}${toPay(o) ? (o.table_id ? ui`<span class="pill unpaid">On the table’s bill · ${money(o.total)}</span>` : ui`<span class="pill unpaid">💳 Not paid · ${money(o.total)}</span>`) : ''}
-        <ul>${o.items.map((i) => `<li><b>${i.qty}×</b> ${esc(i.name)}${i.to_go ? ' · ' + tr('Takeaway') : ''}${i.offer_name ? ' · ' + esc(i.offer_name) : ''}${i.options.length ? `<br><small class="muted">+ ${esc(i.options.map((x) => x.name).join(', '))}</small>` : ''}${i.note ? `<br><small>“${esc(i.note)}”</small>` : ''}</li>`).join('')}</ul>
+        ${kindPill(o)}${o.account_id ? ui`<span class="pill unpaid">Tab · ${esc(o.account_name || '')}</span>` : ''}${o.online ? ui`<span class="pill new">📱 Online</span>` : ''}${o.table_name ? `<span class="pill new">🎮 ${esc(o.table_name)}</span>` : ''}${toPay(o) ? (o.table_id ? ui`<span class="pill unpaid">On the table’s bill · ${money(o.total)}</span>` : ui`<span class="pill unpaid">💳 Not paid · ${money(o.total)}</span>`) : ''}
+        <ul>${o.items.map((i) => `<li><b>${i.qty}×</b> ${esc(i.name)}${i.offer_name ? ' · ' + esc(i.offer_name) : ''}${i.options.length ? `<br><small class="muted">+ ${esc(i.options.map((x) => x.name).join(', '))}</small>` : ''}${i.note ? `<br><small>“${esc(i.note)}”</small>` : ''}</li>`).join('')}</ul>
         ${o.note ? `<div style="font-size:13px;margin-bottom:6px">📝 ${esc(o.note)}</div>` : ''}
         <div class="row" style="gap:6px;justify-content:flex-end">${actions}</div></div>`;
     };
@@ -118,3 +120,41 @@ views.board = {
     }).join('')}</div>`;
   },
 };
+
+async function drawCancellations() {
+  const box = $('#b-cancellations');
+  if (!box) return;
+  const request = (box.sequence || 0) + 1;
+  box.sequence = request;
+  const alerts = await api('/api/prep/cancellations');
+  if (!box.isConnected || request !== box.sequence) return;
+  if (alerts.some((a) => !box.querySelector('[data-ack="' + a.id + '"]'))) beep();
+  if (box.dataset.list === alerts.map((a) => a.id).join(',')) return;
+  box.dataset.list = alerts.map((a) => a.id).join(',');
+  box.innerHTML = alerts
+    .map((a) => {
+      const label =
+        a.cancellation === 'partial'
+          ? say('Cancel listed items only', 'إلغاء الأصناف التالية فقط')
+          : say('Order cancelled', 'تم إلغاء الطلب');
+      const heading = [
+        label,
+        orderNo(a.number),
+        a.parent ? say('Original order ', 'الطلب الأصلي ') + orderNo(a.parent) : '',
+        a.table_name,
+        fmtDT(a.created_at),
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      return `<section class="card kitchen-alert"><div class="row spread wrap"><strong>${esc(heading)}</strong>
+      <button class="btn small" data-ack="${a.id}">${say('Acknowledge', 'تأكيد الاستلام')}</button></div>
+      <ul>${a.items.map((i) => `<li><b>${i.qty} × ${esc(i.name)}</b>${i.options.length ? ' + ' + esc(i.options.map((x) => x.name).join(', ')) : ''}${i.note ? ' · ' + esc(i.note) : ''}</li>`).join('')}</ul></section>`;
+    })
+    .join('');
+  box.onclick = safe(async (e) => {
+    const b = e.target.closest('[data-ack]');
+    if (!b) return;
+    await api('/api/prep/cancellations/' + b.dataset.ack + '/ack', 'POST', {});
+    await drawCancellations();
+  });
+}

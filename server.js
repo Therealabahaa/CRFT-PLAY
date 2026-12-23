@@ -26,7 +26,7 @@ function logError(...a) {
 process.on('uncaughtException', e => logError('uncaughtException', e));
 process.on('unhandledRejection', e => logError('unhandledRejection', e));
 
-const { db, DB_FILE, BACKUP_DIR, IMPORT_PENDING, IMPORT_STAGED, IMPORT_CHECK, hadData, initialize } = require('./backend/database/startup')({
+const { db, DB_FILE, BACKUP_DIR, IMPORT_PENDING, IMPORT_STAGED, IMPORT_CHECK, initialize } = require('./backend/database/startup')({
   DATA_DIR, logError, fs, path, crypto, DatabaseSync,
 });
 let phone = null; // the phone pages (phone.js), set up further down
@@ -34,15 +34,15 @@ let lounge = null, bookings = null; // 🎮 rooms with a clock, 📅 reservation
 let onlineMenu = null; // the online menu on crft.live (online-menu.js), set up after phone
 const { snapshot, isDailyBackup, byBackupDay, pruneBackups, dbIntegrity, addCol } = initialize();
 // ---------- helpers ----------
-const { messageText, displaySettings, weightLabel, fmtQ, arQ, AR_UNIT } = require('./backend/presentation')({
-  db, getSettings, q4,
+const { messageText, displaySettings, fmtQ, arQ, AR_UNIT } = require('./backend/presentation')({
+  db, q4,
 });
 const { HttpError, num, str, isDate } = require('./backend/validation');
 const currencyRules = require('./public/currency.js');
-let cafeCurrency = db.prepare("SELECT value FROM settings WHERE key = 'currency'").get()?.value || 'EGP';
-if (!currencyRules.codes.includes(cafeCurrency)) cafeCurrency = 'EGP';
-const currencyDigits = () => currencyRules.digits(cafeCurrency);
-const roundMoney = n => currencyRules.round(n, cafeCurrency);
+let shopCurrency = db.prepare("SELECT value FROM settings WHERE key = 'currency'").get()?.value || 'EGP';
+if (!currencyRules.codes.includes(shopCurrency)) shopCurrency = 'EGP';
+const currencyDigits = () => currencyRules.digits(shopCurrency);
+const roundMoney = n => currencyRules.round(n, shopCurrency);
 const round2 = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 // AUD-001: audit rows that must outlive the transaction they were recorded in (a refused approval rolls it back) are
 // written once it has ended. Outside a transaction they are written at once.
@@ -60,59 +60,52 @@ const inDays = col => `(${col} >= kur_day_start(?) AND ${col} < kur_day_end(?))`
 const hashPin = (pin, salt) => crypto.scryptSync(String(pin), salt, 32).toString('hex');
 
 const DEFAULT_SETTINGS = {
-  packaging_on:'0', own_delivery_on:'0', captains_on:'0', captain_required:'0', captain_remember:'1', offers_on:'0', variance_on:'0',
+  offers_on: '0',
   monthly_expenses_on:'0', spread_expenses_on:'0',
-  cafe_name: 'My café', language: 'en', currency: 'EGP', transfer_label: 'Bank transfer / wallet', waste_alert_min: '100', tax_rate: '0', address: '', phone: '',
-  receipt_logo: '',    // the café's own logo for the slips, set in Settings → Business: a black-and-white PNG data: URL made by the page, or '' for none
+  cafe_name: 'My lounge', language: 'en', currency: 'EGP', transfer_label: 'Bank transfer / wallet', waste_alert_min: '100', tax_rate: '0', address: '', phone: '',
+  receipt_logo: '',    // the lounge's own logo for the slips, set in Settings → Business: a black-and-white PNG data: URL made by the page, or '' for none
   receipt_footer: 'Thank you for visiting!', loyalty_earn: '1', loyalty_value: '0.05', qr_ordering: '0',
   block_when_out: '0', // '1' = refuse a sale if an ingredient is short; '0' = allow it, record negative stock and alert management
-  auto_print: '1',     // print a customer receipt + a barista ticket automatically after every sale (desktop app)
+  auto_print: '1',     // print a customer receipt + a buffet ticket automatically after every sale (desktop app)
   staff_drinks_on: '1',
-  remote_access: '0',  // '1' = other computers may open crft Play too (an owner from home through Tailscale, or on the café Wi-Fi) — takes effect when crft Play restarts
+  remote_access: '0',  // '1' = other computers may open crft Play too (an owner from home through Tailscale, or on the lounge Wi-Fi) — takes effect when crft Play restarts
   open_drawer_on_cash: '1', // open the cash drawer by itself when a payment is taken in cash (desktop app)
   printer: '',         // '' = Windows default printer, '__ask' = show the print window each time, otherwise a printer name
-  ticket_printer: '',  // where barista tickets print: '' = the same printer as the receipts, otherwise a printer name (e.g. a second printer at the bar)
+  ticket_printer: '',  // where buffet tickets print: '' = the same printer as the receipts, otherwise a printer name (e.g. a second printer at the bar)
   paper: '80',         // roll width in mm: '80' or '58'
   print_mode: 'direct', // 'direct' = crft Play draws the slip itself and sends it straight to the receipt printer (works whatever Windows driver is installed); 'driver' = through the Windows printer driver
   max_discount_egp: '', // the biggest discount in EGP a cashier may give on one order ('' = no EGP limit, only the % limit applies)
   max_discount: '20',  // the biggest discount (in %) a cashier may give; managers have no limit
-  talabat_commission: '0', // % Talabat keeps from each Talabat order
-  talabat_discount: '0', // % off every new Talabat order while Talabat runs a special offer ('0' = no offer)
-  talabat_offer_items: '', // which items the offer is on: '' = all items at talabat_discount %, else JSON {"item id": % or null} (null = talabat_discount %)
-  talabat_offer_on: '1', // the offer switch: '0' = Talabat orders at full price, the % above kept for next time ('1' by default, so a % set before this switch keeps applying)
-  staff_discount: '0', // % off the menu price when a cashier's / barista's tab drink is taken off their pay
+  staff_discount: '0', // % off the menu price when a staff member's tab drink is taken off their pay
   tables_on: '0',      // '1' = 🍽 table service: an order can be sent to a table and paid when the table asks for the bill (Settings → Sales)
   tabs_on: '1',        // '0' = no tabs: every sale is paid at once (Settings → Sales). Tabs still owing stay on the Tabs screen until they are settled
   waiters_on: '0',     // '1' = waiters take the table orders on tablets: staff with the Waiter role may sign in (only with table service on) and can only send orders to a table
-  business_type: 'cafe',
+  business_type: 'cafe', // always 'lounge' (seed); without it, the plain till the shared tests start from
+  board_on: process.env.KUR_PLAIN ? '1' : '0', // '1' = 🔔 a separate buffet screen: whoever makes the drinks sees them there and marks them ready (Settings → Sales)
   play_round_to: '1', play_min_minutes: '0', play_grace_minutes: '0', // 🎮 the playtime: rounded up to this much money, the least time charged, the first free minutes (backend/lounge/rooms.js)
   play_sound: '1',     // a sound at the till when a room's time is up
   online_booking: '1', // customers may ask for a room on crft.live/m/<name> (with the online menu on)
   work_display: 'hours',
   barcode_sales: '0',
-  stations: '',        // 🍽 kitchen & bar printers: JSON [{id:'s1', name:'Kitchen', printer:'…'}]. Each menu category prints at one ('' = the main ticket printer)
   stock_tracking: 'all', // 📦 how much stock is tracked: 'all' | 'key' (only the ⭐ items) | 'off' (recipes only work out the cost) — Inventory → What to track
   instapay_fee: '0', vodafone_fee: '0', other_fee: '0',
   card_fee: '0',      // 💳 % the bank keeps from every card payment (the card machine fee) — taken off the profit in Reports
   shift_payments: '0',
   counter_type: 'ask',
   service_charge: '0', // % service charge added to every dine-in order (0 = none). Kept on each order when it is made, so a later change never rewrites a bill
-  weight_sales: '0',   // '1' = ⚖️ items can be sold by weight (price per kg, the cashier types the grams)
   tax_inclusive: '0',  // '1' = menu prices already include the tax (VAT): the tax is taken out of the price, not added on top
   zatca_on: '0',       // '1' = 🧾 e-invoice (ZATCA phase 1): receipts are simplified tax invoices with the seller's VAT number and the ZATCA QR code
   vat_number: '',      // the 15-digit VAT registration number (starts and ends with 3)
-  seller_name: '',     // the registered business name printed on the invoice and in its QR ('' = the café name)
+  seller_name: '',     // the registered business name printed on the invoice and in its QR ('' = the lounge name)
   cr_number: '',       // commercial registration number (optional, printed on the invoice)
   shift_naming: 'cashier', // 'cashier' = a shift is named after who started it; 'period' = by the named shifts below (several people work one shift)
   shift_list: '',          // ⏱ the named shifts, JSON [{ name, from, to }] — as many as the place works ('' = ☀️ Morning 06:00–16:00 and 🌙 Night 16:00–06:00)
   number_reset: 'day',     // order numbers start again from 1: 'day' = every night at midnight; 'shifts' = once all the day's shifts are over (a night shift past midnight keeps counting)
   number_reset_shifts: '2' // with shifts named after the cashier, 'shifts' = after this many shifts
 };
-const MARKET_SERVICE = ['tables_on', 'waiters_on', 'service_charge']; // a supermarket with a café corner keeps its own table service choices (saved as market_*)
-const BUSINESS_TYPES = ['lounge', 'cafe', 'restaurant', 'supermarket', 'bakery']; // crft Play is a lounge; the others are crft Café's own kinds of place, kept because the shared code reads them
 const VAT_NO = /^3\d{13}3$/; // a Saudi VAT registration number: 15 digits, the first and last are 3
 const operationalSettings = require('./backend/operations/settings')({ db, getSettings, messageText });
-const { shiftList, newShiftLabel, shiftLabelText, shiftLabelAr, cleanStations } = operationalSettings;
+const { shiftList, newShiftLabel, shiftLabelText, shiftLabelAr } = operationalSettings;
 /* 🔢 Order numbers. By default they start again from 1 every night at midnight. With "once all the shifts are over" (Settings → Sales → Shifts) a
    shift that starts a new round of numbers is marked (shifts.numbers_restart): with named shifts, the first shift in the list (☀️ Morning) — or
    any shift, if no round started for 30 hours (a day the first shift didn't open); with shifts named after the cashier, every N shifts.
@@ -149,7 +142,7 @@ const zatcaOn = () => { const s = getSettings(); return s.zatca_on === '1' && VA
 const isTaxInvoice = o => zatcaOn() && o.payment_status === 'paid' && o.payment_method !== 'payroll'; // a sale already issued as a tax invoice: it never changes
 const isoTime = t => new Date(String(t).replace(' ', 'T') + 'Z').toISOString().replace(/\.\d{3}Z$/, 'Z');
 function zatcaQr(when, total, vat) { // the 5-field QR (seller, VAT number, time, total, VAT), for an invoice or a credit note
-  const s = getSettings(), digits = currencyRules.digits(cafeCurrency), seller = s.seller_name || s.cafe_name;
+  const s = getSettings(), digits = currencyRules.digits(shopCurrency), seller = s.seller_name || s.cafe_name;
   const text = zatcaTlv([seller, s.vat_number, when, total.toFixed(digits), vat.toFixed(digits)]);
   zatcaQrCache = zatcaQrCache || new Map();
   let qr = zatcaQrCache.get(text);
@@ -177,32 +170,11 @@ function creditNoteOf(o) {
   return { no: 'CN-' + String(c.id).padStart(6, '0'), invoice_no: c.invoice_no, issued_at: when, invoice_at: isoTime(o.paid_at || o.created_at), total: c.total, vat: c.vat,
     net: roundMoney(c.total - c.vat), reason: c.reason, ...zatcaQr(when, c.total, c.vat) };
 }
-db.exec(`CREATE TABLE IF NOT EXISTS talabat_payouts (id INTEGER PRIMARY KEY, date TEXT NOT NULL, for_month TEXT, amount REAL NOT NULL, note TEXT NOT NULL DEFAULT '', user_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')))`);
-addCol('talabat_payouts', 'method', "TEXT NOT NULL DEFAULT 'online'"); // how Talabat paid: 'online' (bank transfer / wallet) or 'cash'
-// Keep the original channel/payment codes readable by earlier clients. New orders carry a
-// platform ID plus its name and rate at sale, so later edits cannot rewrite old receipts.
-db.exec(`CREATE TABLE IF NOT EXISTS delivery_platforms (
-  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL COLLATE NOCASE UNIQUE, active INTEGER NOT NULL DEFAULT 1,
-  commission REAL NOT NULL DEFAULT 0, discount REAL NOT NULL DEFAULT 0, offer_on INTEGER NOT NULL DEFAULT 0, offer_items TEXT);
-  CREATE TABLE IF NOT EXISTS delivery_prices (
-    item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
-    platform_id INTEGER NOT NULL REFERENCES delivery_platforms(id), price REAL NOT NULL,
-    PRIMARY KEY (item_id, platform_id));`);
-addCol('orders', 'platform_id', 'INTEGER');
-addCol('orders', 'platform_name', 'TEXT');
-addCol('orders', 'commission_rate', 'REAL');
-addCol('delivery_platforms', 'payout_schedule', "TEXT NOT NULL DEFAULT 'monthly'");
-addCol('orders', 'payout_schedule', "TEXT NOT NULL DEFAULT 'monthly'");
-addCol('talabat_payouts', 'payout_schedule', "TEXT NOT NULL DEFAULT 'monthly'");
 // sizes: [{ name: 'Small', price: 60, factor: 1 }, { name: 'Large', price: 80, factor: 1.5 }] — each size has its own in-store price, and its
 // factor scales the item's recipe (a Large uses 1.5× of every ingredient). Empty = the item has no sizes. items.price is kept = the first size's price.
 addCol('items', 'sizes', "TEXT NOT NULL DEFAULT '[]'");
 addCol('order_items', 'size', "TEXT NOT NULL DEFAULT ''");             // the size sold ('' = no size); the line's name also carries it: "Latte (Large)"
 addCol('order_items', 'size_factor', 'REAL NOT NULL DEFAULT 1');       // the recipe factor of that size at the time of sale (a remake uses the same amounts)
-// ⚖️ selling by weight (coffee beans, nuts… — Settings → Sales → Selling by weight): the item's price is for 1 kg and its recipe is what 1 kg uses.
-// The cashier types the grams; the line is priced and takes stock for that weight, and its name carries it: "Brazil beans (300 g)".
-addCol('items', 'by_weight', 'INTEGER NOT NULL DEFAULT 0');
-addCol('order_items', 'grams', 'INTEGER NOT NULL DEFAULT 0');          // the weight sold (0 = not sold by weight); qty is still how many of that weight
 // 🧾 tax: each order keeps the % and whether the prices already included it, so a later change in Settings never rewrites a bill
 addCol('orders', 'tax_rate', 'REAL');
 addCol('orders', 'tax_incl', 'INTEGER NOT NULL DEFAULT 0');
@@ -299,75 +271,35 @@ addCol('shifts', 'label', "TEXT NOT NULL DEFAULT ''");
 addCol('shifts', 'numbers_restart', 'INTEGER NOT NULL DEFAULT 0'); // 🔢 1 = order numbers start again from 1 with this shift (Settings → Sales → Shifts: once all the shifts are over)
 addCol('shifts', 'orders_before', 'INTEGER'); // the last order id when this shift opened: where its round of numbers starts
 addCol('shifts', 'moved_tables', "TEXT NOT NULL DEFAULT ''"); // 🍽 JSON [{ name, orders, total }]: unpaid tables handed on to the next shift when this one ended
-addCol('talabat_payouts', 'period_start', 'TEXT');
-addCol('talabat_payouts', 'platform_id', 'INTEGER NOT NULL DEFAULT 1');
-addCol('talabat_payouts', 'client_ref', 'TEXT');
-db.exec('CREATE UNIQUE INDEX IF NOT EXISTS payout_client_ref ON talabat_payouts(client_ref) WHERE client_ref IS NOT NULL');
-if (!db.prepare("SELECT 1 FROM settings WHERE key = 'delivery_platforms_v1'").get()) tx(() => {
-  cafeCurrency = 'EGP';
-  db.prepare("UPDATE settings SET value = 'EGP' WHERE key = 'currency'").run();
-  const legacy = Object.fromEntries(db.prepare("SELECT key, value FROM settings WHERE key LIKE 'talabat_%'").all().map(r => [r.key, r.value]));
-  const used = Object.keys(legacy).length || db.prepare(`SELECT 1 FROM orders WHERE channel = 'talabat'
-    UNION ALL SELECT 1 FROM talabat_payouts UNION ALL SELECT 1 FROM items WHERE talabat_price IS NOT NULL LIMIT 1`).get();
-  if (used || hadData) db.prepare(`INSERT INTO delivery_platforms(id,name,active,commission,discount,offer_on,offer_items)
-    VALUES (1,'Talabat',?,?,?,?,?)`).run(1, Number(legacy.talabat_commission) || 0, Number(legacy.talabat_discount) || 0,
-    legacy.talabat_offer_on === '0' ? 0 : 1, legacy.talabat_offer_items || null);
-  // Reserve ID 1 for old clients even if a new café starts with a different provider.
-  if (!db.prepare("SELECT 1 FROM sqlite_sequence WHERE name='delivery_platforms'").get())
-    db.prepare("INSERT INTO sqlite_sequence(name,seq) VALUES ('delivery_platforms',1)").run();
-  db.prepare("INSERT INTO settings(key,value) VALUES ('delivery_platforms_v1','1')").run();
-  db.exec(`UPDATE orders SET platform_id = 1, platform_name = 'Talabat',
-    commission_rate = CASE WHEN paid_total > 0 THEN commission * 100 / paid_total END WHERE channel = 'talabat';
-    INSERT INTO delivery_prices SELECT id, 1, talabat_price FROM items WHERE talabat_price IS NOT NULL;`);
-});
-function deliveryPlatforms() { return db.prepare('SELECT * FROM delivery_platforms ORDER BY active DESC, name').all(); }
-function getPlatform(id) {
-  const p = db.prepare('SELECT * FROM delivery_platforms WHERE id = ?').get(Number(id));
-  if (!p) throw new HttpError(400, messageText('Choose a delivery platform'));
-  return p;
-}
 /* ---------- 📦 bundles: Starter / Pro / Max ----------
    The crft account's bundle travels inside its signed token (license.js), so editing a file can't change it. An activation
    key sold before bundles, a token from before them, or a copy run from source gets everything (max). Nothing is ever
    deleted: what a bundle doesn't include is only locked — shown with 🔒 in the app — and opens again after an upgrade.
-   Pro adds: stock & recipes, reports, expenses, Talabat, attendance & payroll, customers. Max adds: the online menu,
+   Pro adds: stock & recipes, reports, expenses, attendance & payroll, customers. Max adds: the online menu,
    opening crft Play from home, QR order tracking & phone orders, and the Telegram bot. (crft.live checks its own parts too.) */
-/* Each bundle also comes for one kind of place — ☕ Café, 🍽 Restaurant or ☕🍽 Both — priced differently on crft.live. Tables, waiters and dine-in service charges are in every
-   kind. The restaurant extras are only in Restaurant and Both: kitchen & bar printers (stations), ⏸ held courses,
-   👥 guests and the "kitchen" wording. A Café plan may only be a café; a Restaurant plan only a restaurant; Both may be any of the three. */
 const PLAN_RANK = { starter: 1, pro: 2, max: 3 };
-const PLAN_TYPE_NAME = { cafe: 'Café', restaurant: 'Restaurant', both: 'Café & Restaurant' };
-const SHOP_TYPES_FOR = { cafe: ['cafe', 'lounge', 'supermarket', 'bakery'], restaurant: ['restaurant'], both: BUSINESS_TYPES };
-let planSeen = { at: 0, plan: 'max', type: 'both' };
+let planSeen = { at: 0, plan: 'max' };
 function readPlan() {
   if (Date.now() - planSeen.at < 30000) return planSeen; // read again every 30 s: an upgrade shows within a minute of renewing
-  let plan = 'max', type = 'both', activatedMax = false;
+  let plan = 'max', activatedMax = false;
   try {
     const lic = require('./license.js');
     const saved = fs.readFileSync(path.join(process.env.LOCALAPPDATA || os.homedir(), 'PlayStation Cyber', 'license.key'), 'utf8');
     const st = lic.status(lic.machineId(), saved);
     activatedMax = st.ok && st.plan === 'max' && saved.includes('.');
     if (st.ok && PLAN_RANK[st.plan]) plan = st.plan;
-    if (st.ok) type = SHOP_TYPES_FOR[st.type] ? st.type : 'cafe';
   } catch { /* no licence file (a copy run from source): everything */ }
-  // tests (KUR_PLAN, KUR_PLAN_TYPE) can only LOWER the bundle — setting them on a PC never unlocks anything
-  if (!process.env.KUR_PLAIN) type = 'cafe'; // crft Play has one kind of place; the restaurant extras stay off
+  // tests (KUR_PLAN) can only LOWER the bundle — setting them on a PC never unlocks anything
   if (PLAN_RANK[process.env.KUR_PLAN] && PLAN_RANK[process.env.KUR_PLAN] < PLAN_RANK[plan]) plan = process.env.KUR_PLAN;
-  const t = process.env.KUR_PLAN_TYPE; if (SHOP_TYPES_FOR[t] && (type === 'both' || type === t)) type = t;
-  planSeen = { at: Date.now(), plan, type, activatedMax };
+  planSeen = { at: Date.now(), plan, activatedMax };
   return planSeen;
 }
 function currentPlan() { return readPlan().plan; }
-function currentPlanType() { return readPlan().type; }
-const restaurantPlan = () => currentPlanType() !== 'cafe'; // the restaurant extras are in Restaurant and Both
-function requireRestaurantPlan(what) {
-  if (!restaurantPlan()) throw new HttpError(403, messageText`${what} is in the Restaurant and Café & Restaurant plans of crft Play. Ask crft to upgrade.`);
-}
 function planAllows(need) { return PLAN_RANK[currentPlan()] >= PLAN_RANK[need]; }
 const PLAN_NAME = { pro: 'Pro', max: 'Max' };
 // the API routes each bundle adds (the screens that use only these are locked the same way in public/app.js)
 const PLAN_ROUTES = [
-  ['pro', /^\/api\/(reservations|booking-requests|inventory|ingredients|ing-categories|purchases|waste-items|payables|recipe-book|reports|expenses|money|talabat|attendance|clock|payroll|customers)(\/|$)|^\/api\/items\/\d+\/(recipe|ready)$/],
+  ['pro', /^\/api\/(reservations|booking-requests|inventory|ingredients|ing-categories|purchases|waste-items|payables|recipe-book|reports|expenses|money|attendance|clock|payroll|customers)(\/|$)|^\/api\/items\/\d+\/(recipe|ready)$/],
   ['max', /^\/api\/(online-menu|telegram|whatsapp|track-info|phone-orders)(\/|$)/],
 ];
 const planLocked = pathname => PLAN_ROUTES.find(([need, re]) => re.test(pathname) && !planAllows(need))?.[0] || null;
@@ -378,20 +310,19 @@ function hasFinancialRecords() {
   return !!db.prepare(`SELECT EXISTS(SELECT 1 FROM items) OR EXISTS(SELECT 1 FROM orders)
     OR EXISTS(SELECT 1 FROM expenses) OR EXISTS(SELECT 1 FROM purchases) OR EXISTS(SELECT 1 FROM ingredients WHERE cost != 0)
     OR EXISTS(SELECT 1 FROM shifts WHERE opening_cash != 0 OR counted_cash IS NOT NULL OR counted_online IS NOT NULL)
-    OR EXISTS(SELECT 1 FROM shift_moves) OR EXISTS(SELECT 1 FROM talabat_payouts) OR EXISTS(SELECT 1 FROM money_checks)
+    OR EXISTS(SELECT 1 FROM shift_moves) OR EXISTS(SELECT 1 FROM money_checks)
     OR EXISTS(SELECT 1 FROM payroll_items) OR EXISTS(SELECT 1 FROM payroll_runs)
     OR EXISTS(SELECT 1 FROM payroll_profiles WHERE rate != 0 OR allowance != 0 OR insurance != 0) AS locked`).get().locked;
 }
-// Slips go to the café PC's receipt printer when the till is used from ANOTHER device: Remote System Control (it reaches this PC as 127.0.0.1
-// with its marker) or a tablet / phone / laptop on the café Wi-Fi (or Tailscale). The crft Play window on this PC prints by itself, as always.
-const viaCafePrinter = req => !isLoopback(req.socket.remoteAddress) || req.headers['x-crft-remote-link'] === '1';
+// Slips go to the lounge PC's receipt printer when the till is used from ANOTHER device: Remote System Control (it reaches this PC as 127.0.0.1
+// with its marker) or a tablet / phone / laptop on the lounge Wi-Fi (or Tailscale). The crft Play window on this PC prints by itself, as always.
+const viaTillPrinter = req => !isLoopback(req.socket.remoteAddress) || req.headers['x-crft-remote-link'] === '1';
 function clientSettings(req) {
   const settings = getSettings();
-  cafe.client(settings);
   settings.has_shift_payments = !!db.prepare("SELECT 1 FROM order_payments WHERE method='shift' AND (amount>0 OR tip>0) LIMIT 1").get();
   for (const m of settings.payment_methods) m.used = hasPayments(m.id);
   delete settings.remote_link; // Older databases may still contain the former desktop switch.
-  settings.remote_printer = viaCafePrinter(req);
+  settings.remote_printer = viaTillPrinter(req);
   settings.shifts = shiftList(); // ⏱ the named shifts, ready to use
   settings.currency_locked = hasFinancialRecords();
   settings.tabs_owing = !!db.prepare(`SELECT 1 FROM orders o WHERE ${OPEN_TAB} LIMIT 1`).get(); // switched off, the Tabs screen stays until everyone has paid
@@ -402,33 +333,12 @@ function getSettings() {
   const s = { ...DEFAULT_SETTINGS };
   for (const r of db.prepare('SELECT key, value FROM settings').all()) if (r.key !== 'tab_prices' && r.key !== 'wa_config' && r.key !== 'old_play' && !r.key.startsWith('money_') && !r.key.startsWith('backup_') && !r.key.startsWith('manager_')) s[r.key] = r.value; // wa_config holds the Telegram bot token, money_* the owner's balances, backup_* where the backups are copied: never sent to cashiers
   delete s.kitchen_cancel_on; // Ignore the retired preference in older databases.
-  s.currency = cafeCurrency;
+  s.currency = shopCurrency;
   s.payment_methods = paymentMethods();
   const other = s.payment_methods.find(m => m.id === 'other');
   if (other && !other.active && findPaymentMethod(other.name) !== 'other') other.legacy = true;
-  s.delivery_platforms = deliveryPlatforms();
-  const legacy = s.delivery_platforms.find(p => p.id === 1);
-  if (legacy) Object.assign(s, { talabat_commission: String(legacy.commission), talabat_discount: String(legacy.discount),
-    talabat_offer_on: String(legacy.offer_on), talabat_offer_items: legacy.offer_items || '' });
   if (!planAllows('max')) for (const k of MAX_SETTINGS) s[k] = '0'; // not in this bundle: read as off everywhere (phone page, online menu, home link)
-  const kinds = SHOP_TYPES_FOR[currentPlanType()];
-  if (!kinds.includes(s.business_type)) s.business_type = kinds[0]; // a Restaurant plan is a restaurant; a Café plan a café (what was saved is kept for an upgrade)
-  if (!restaurantPlan()) s.stations = ''; // the restaurant extras read as off on a Café plan (kept as set)
-  // Mask food-service preferences without overwriting them when the owner switches back.
-  if (s.business_type === 'supermarket') Object.assign(s, {
-    barcode_sales: '1', tables_on: s.market_tables_on ?? '0', stations: '', counter_type: 'takeaway',
-    waiters_on: s.market_tables_on === '1' ? s.market_waiters_on ?? '0' : '0', service_charge: s.market_tables_on === '1' ? s.market_service_charge ?? '0' : '0'
-  });
-  if (s.business_type === 'bakery') {
-    s.barcode_sales = s.bakery_barcode_sales ?? '1';
-    s.weight_sales = s.bakery_weight_sales ?? '1';
-  }
-  if (!planAllows('pro')) {
-    s.variance_on = s.packaging_on = '0';
-    delete s.ask_customer_info;
-  }
-  if (s.business_type === 'supermarket') s.own_delivery_on = s.packaging_on = s.offers_on = s.captains_on = s.variance_on = '0';
-  s.plan_type = currentPlanType();
+  if (!planAllows('pro')) delete s.ask_customer_info;
   return s;
 }
 
@@ -437,11 +347,11 @@ function seed() {
   if (db.prepare('SELECT COUNT(*) c FROM users').get().c === 0) {
     const salt = crypto.randomBytes(8).toString('hex');
     db.prepare('INSERT INTO users(name, role, pin_hash, salt, must_change_pin) VALUES (?,?,?,?,0)').run('Owner', 'owner', hashPin('1234', salt), salt);
-    // a new lounge: rooms and tables on, Arabic, no cashier questions. KUR_PLAIN = the shared café tests, which start from the till's own defaults.
+    // a new lounge: rooms and tables on, Arabic, no cashier questions. KUR_PLAIN = the shared lounge tests, which start from the till's own defaults.
     if (!process.env.KUR_PLAIN) for (const [k, v] of Object.entries({ business_type: 'lounge', cafe_name: 'My lounge', language: 'ar', tables_on: '1', tabs_on: '1', counter_type: 'takeaway', staff_drinks_on: '1' }))
       db.prepare('INSERT OR IGNORE INTO settings(key, value) VALUES (?,?)').run(k, v);
   }
-  // a new install starts EMPTY (only the Manager account): no sample menu, stock or sales — the café adds its own
+  // a new install starts EMPTY (only the Manager account): no sample menu, stock or sales — the lounge adds its own
 }
 // One-time upgrade of stock data created before the ledger existed: normalise movement types, create an
 // "opening balance" movement for any stock that had no recorded history, and back-fill the running balance.
@@ -510,7 +420,7 @@ function q4(n) { return Math.round((Number(n) + Number.EPSILON) * 10000) / 10000
 // never moves (the row is marked untracked), it is not counted and sends no low-stock alerts. A made-on-demand item never holds stock itself.
 const stockMode = () => { const v = db.prepare("SELECT value FROM settings WHERE key = 'stock_tracking'").get()?.value; return ['all', 'key', 'off'].includes(v) ? v : 'all'; };
 // The ingredient picker excludes ready-made products. Keep their barcode balances
-// moving on both sales and deliveries, even when recipe tracking is limited.
+// moving on both sales and purchases, even when recipe tracking is limited.
 const isTracked = g => {
   const m = stockMode();
   return m === 'all' || (m === 'key' && !!g?.key_item) ||
@@ -519,11 +429,11 @@ const isTracked = g => {
 const isStocked = g => isTracked(g) && !(g?.is_prepared && g?.on_demand);
 db.function('kur_stocked', { deterministic: false }, (key, prep, od, product_id) => isStocked({ product_id, key_item: key, is_prepared: prep, on_demand: od }) ? 1 : 0);
 const STOCKED_SQL = (a = 'g') => `kur_stocked(${a}.key_item, ${a}.is_prepared, ${a}.on_demand, ${a}.product_id)`;
-// Dated deliveries are a subset of tracked stock. Undated units are consumed last.
+// Dated purchases are a subset of tracked stock. Undated units are consumed last.
 db.exec(`CREATE TABLE IF NOT EXISTS stock_lots (
  id INTEGER PRIMARY KEY, ingredient_id INTEGER NOT NULL REFERENCES ingredients(id),
  expires TEXT NOT NULL, received REAL NOT NULL, remaining REAL NOT NULL, purchase_id INTEGER);
- CREATE INDEX IF NOT EXISTS idx_market_product ON ingredients(product_id);
+ CREATE INDEX IF NOT EXISTS idx_ingredient_product ON ingredients(product_id);
  CREATE INDEX IF NOT EXISTS lot_stock ON stock_lots(ingredient_id,expires) WHERE remaining>0;
  CREATE TABLE IF NOT EXISTS lot_sales (
  order_id INTEGER NOT NULL, lot_id INTEGER NOT NULL REFERENCES stock_lots(id), qty REAL NOT NULL, PRIMARY KEY(order_id,lot_id));`);
@@ -531,36 +441,16 @@ const { realUses, useCost, moveStock, applyAverageCost, stockWarnings, addItems,
   db, q4, HttpError, messageText, isTracked, stockAlert, isStocked, roundMoney,
   resolveItemLines: (order, lines, id) => resolveItemLines(order, lines, id),
 });
-const cafePricing = require('./public/cafe-pricing');
-const marketSaving = require('./public/market-prices.js');
-addCol('items','market_rule',"TEXT NOT NULL DEFAULT ''");
-addCol('orders','market_saving','REAL NOT NULL DEFAULT 0');
 function recalc(id) {
   db.prepare('UPDATE orders SET staff_sale = EXISTS(SELECT 1 FROM order_items WHERE order_id = orders.id AND staff = 1) WHERE id = ?').run(id);
   const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
   const sub = roundMoney(db.prepare('SELECT COALESCE(SUM(unit_price * qty), 0) s FROM order_items WHERE order_id = ?').get(id).s);
-  let saving = 0;
-  if (o.channel !== 'talabat' && getSettings().business_type === 'supermarket') {
-    const day = new Date().toLocaleDateString('sv');
-    const groups = db.prepare(`SELECT i.id, i.market_rule, i.price, SUM(l.qty) qty FROM order_items l JOIN items i ON i.id=l.item_id
-      WHERE l.order_id=? AND i.market_rule<>'' AND i.by_weight=0 AND l.size='' AND l.staff=0 GROUP BY i.id`).all(id); // no offer on top of a staff price
-    db.prepare('UPDATE order_items SET market_share=NULL WHERE order_id=? AND market_share IS NOT NULL').run(id);
-    for(const g of groups) g.saving = marketSaving(JSON.parse(g.market_rule),g.qty,g.price,day);
-    saving = roundMoney(groups.reduce((n,g)=>n+g.saving,0));
-    if(saving) reporting.snapshotMarket(id,groups,saving);
-  }
-  db.prepare('UPDATE orders SET market_saving=? WHERE id=?').run(saving,id);
-  const net = Math.max(0,sub-saving);
-  let disc = saving + (o.discount_type === 'percent' ? net * Math.min(o.discount_value, 100) / 100 : Math.min(o.discount_value, net));
-  const offer = o.discount_type === 'percent' ? offerMap(o.offer_items, o.discount_value) : null; // a Talabat offer on some items, each at its own %
-  if (offer) disc = db.prepare('SELECT unit_price, qty, item_id FROM order_items WHERE order_id = ?').all(id).reduce((a, l) => a + l.unit_price * l.qty * (offer.get(l.item_id) || 0) / 100, 0);
-  const promo = o.promo_rules ? cafe.promotion(o,roundMoney(disc)) : 0;
-  if (promo) disc = promo;
-  disc = roundMoney(Math.max(0, disc));
-  const packedLines = o.packed && o.service_rate ? db.prepare('SELECT qty,unit_price,offer_saving FROM order_items WHERE order_id=? AND to_go=1').all(id) : [];
-  const service = roundMoney(cafePricing.serviceBase(sub,disc,packedLines,promo) * (o.service_rate || 0) / 100); // 🍽 the order's service charge, on what is left after the discount
+  const typed = o.discount_type === 'percent' ? sub * Math.min(o.discount_value, 100) / 100 : Math.min(o.discount_value, sub);
+  const promo = offers.promotion(o, roundMoney(typed)); // 🏷 the menu's offers, when they take off more than a typed discount
+  const disc = roundMoney(Math.max(0, promo || typed));
+  const service = roundMoney((sub - disc) * (o.service_rate || 0) / 100); // 🍽 the order's service charge, on what is left after the discount
   // the tax the order was made with (an order from before this was kept takes today's setting); prices that already include it have it taken out
-  const rate = o.tax_rate ?? num(getSettings().tax_rate), incl = o.tax_rate == null ? getSettings().tax_inclusive === '1' : !!o.tax_incl, base = sub - disc + service + o.delivery_fee;
+  const rate = o.tax_rate ?? num(getSettings().tax_rate), incl = o.tax_rate == null ? getSettings().tax_inclusive === '1' : !!o.tax_incl, base = sub - disc + service;
   const tax = roundMoney(incl ? base * rate / (100 + rate) : base * rate / 100);
   db.prepare('UPDATE orders SET subtotal = ?, discount = ?, service = ?, tax = ?, total = ?, tax_rate = ?, tax_incl = ? WHERE id = ?')
     .run(sub, disc, service, tax, roundMoney(incl ? base : base + tax), rate, incl ? 1 : 0, id);
@@ -568,22 +458,13 @@ function recalc(id) {
 
 function enforceDiscountCap(id, role) { // cashiers have a limit on discounts; anything bigger needs the manager (checked when an order is made AND when it is edited)
   if (role === 'admin') return;
-  const row = db.prepare('SELECT subtotal-market_saving-promo_saving subtotal, discount-market_saving-promo_saving discount, channel FROM orders WHERE id = ?').get(id), cap = Math.min(100, Math.max(0, num(getSettings().max_discount, 20)));
-  if (row.channel === 'talabat') return; // a Talabat order only ever carries Talabat's own offer (set in Settings), never a cashier's discount
+  const row = db.prepare('SELECT subtotal-promo_saving subtotal, discount-promo_saving discount FROM orders WHERE id = ?').get(id), cap = Math.min(100, Math.max(0, num(getSettings().max_discount, 20)));
   if (row.discount > row.subtotal * cap / 100 + 0.5 / 10 ** currencyDigits()) throw new HttpError(400, messageText`A discount above ${cap}% needs the owner (or a manager allowed to give big discounts)`);
   const capEgp = getSettings().max_discount_egp === '' ? null : num(getSettings().max_discount_egp, NaN);
-  if (capEgp !== null && Number.isFinite(capEgp) && row.discount > capEgp + 0.5 / 10 ** currencyDigits()) throw new HttpError(400, messageText`A discount above ${cafeCurrency} ${capEgp} needs the owner (or a manager allowed to give big discounts)`);
+  if (capEgp !== null && Number.isFinite(capEgp) && row.discount > capEgp + 0.5 / 10 ** currencyDigits()) throw new HttpError(400, messageText`A discount above ${shopCurrency} ${capEgp} needs the owner (or a manager allowed to give big discounts)`);
 }
-// a stored offer -> Map(item id -> % off), or null = no item list (the % is on every item). Takes {"id": % or null} (null = `def`) or an older plain list of ids (all at `def`).
-function offerMap(v, def) {
-  let a; try { a = typeof v === 'string' ? (v ? JSON.parse(v) : null) : v; } catch { return null; }
-  if (!a || typeof a !== 'object') return null;
-  const pct = x => Math.min(100, Math.max(0, num(x == null || x === '' ? def : x)));
-  const m = new Map(Array.isArray(a) ? a.map(id => [Number(id), pct(null)]) : Object.entries(a).map(([id, p]) => [Number(id), pct(p)]));
-  return m.size ? m : null;
-}
-function orderServiceRate(type, channel) {
-  return channel === 'store' && type === 'dine_in' ? Math.min(30, Math.max(0, num(getSettings().service_charge))) : 0;
+function orderServiceRate(type) {
+  return type === 'dine_in' ? Math.min(30, Math.max(0, num(getSettings().service_charge))) : 0;
 }
 // ---------- routing ----------
 const routes = [];
@@ -593,7 +474,6 @@ function route(method, pattern, auth, handler) {
   const re = new RegExp('^' + pattern.replace(/:([a-z]+)/g, (_, k) => { keys.push(k); return '([^/]+)'; }) + '$');
   routes.push({ method, re, keys, auth, handler });
 }
-const ALL = true;
 
 // --- public (customer-facing + login) ---
 route('GET', '/api/public/info', 'public', () => {
@@ -605,9 +485,9 @@ const menuQuery = buildMenuQuery(STOCKED_SQL);
 
 // --- auth ---
 const { listStaff, listEmployees, createEmployee, updateEmployee } = require('./backend/operations/employees')({
-  db, tx, broadcast, getSettings, messageText, hashPin, savePay, syncStaffTabs,
+  db, tx, messageText, hashPin, savePay, syncStaffTabs,
   // These shared authentication helpers are initialized later, before requests are served.
-  customRole: id => customRole(id), validPin: pin => validPin(pin),
+  customRole: id => customRole(id), roleTitle: name => roleTitle(name), validPin: pin => validPin(pin),
 });
 route('GET', '/api/staff', 'public', listStaff);
 const failures = new Map();
@@ -653,7 +533,7 @@ route('GET', '/api/login-info', 'public', () => {
   return { language: getSettings().language, staff: db.prepare(`SELECT id, name, role FROM users WHERE active = 1 AND role != 'staff' ORDER BY name`).all().filter(u => u.role !== 'waiter' || waitersOn()), // employees only clock in / out; waiters only while tablets are switched on
     open_shift: open ? (r => r && { ...r, shift_name: shiftLabelText(r.label) })(db.prepare(`SELECT s.id, s.opened_at, s.label, u.name AS owner_name FROM shifts s JOIN users u ON u.id = s.user_id WHERE s.id = ?`).get(open.id)) : null };
 });
-/* 🔗 Linking a device. A tablet (or a second computer) on the café Wi-Fi can't even see the sign-in screen until someone signed in on an
+/* 🔗 Linking a device. A tablet (or a second computer) on the lounge Wi-Fi can't even see the sign-in screen until someone signed in on an
    allowed screen (the owner or a manager) makes a one-time code in Settings and it is typed on that tablet: the tablet then keeps its own
    secret key and sends it with every request. A code lasts 10 minutes, links one device, and is thrown away after 5 wrong tries. Unlinking a
    device in Settings locks it out at once, even if someone is signed in on it. */
@@ -680,13 +560,13 @@ route('POST', '/api/devices/code', [], ({ user, req }) => {
   return { code: linkCode.code, expires_in: 600 };
 });
 route('POST', '/api/devices/link', 'public', ({ body, req }) => {
-  if (!fromNetwork(req)) throw new HttpError(400, messageText('This is the café computer — it doesn’t need linking'));
+  if (!fromNetwork(req)) throw new HttpError(400, messageText('This is the lounge computer — it doesn’t need linking'));
   const name = str(body.name, 40).trim(), code = String(body.code ?? '').replace(/\s/g, '');
   if (!name) throw new HttpError(400, messageText('Give this device a name, e.g. Tablet 1'));
-  if (!linkCode || Date.now() > linkCode.until) { linkCode = null; throw new HttpError(400, messageText('No link code is waiting, or it has run out — make a new one on the café computer (Settings → Linked devices)')); }
+  if (!linkCode || Date.now() > linkCode.until) { linkCode = null; throw new HttpError(400, messageText('No link code is waiting, or it has run out — make a new one on the lounge computer (Settings → Linked devices)')); }
   if (code !== linkCode.code) {
     if (++linkCode.tries >= 5) linkCode = null;
-    throw new HttpError(400, linkCode ? messageText('Wrong link code') : messageText('Wrong link code 5 times — make a new one on the café computer'));
+    throw new HttpError(400, linkCode ? messageText('Wrong link code') : messageText('Wrong link code 5 times — make a new one on the lounge computer'));
   }
   const key = crypto.randomBytes(32).toString('hex'), by = linkCode.by; linkCode = null;
   const id = Number(db.prepare('INSERT INTO devices(name, token_hash, linked_by) VALUES (?,?,?)').run(name, deviceHash(key), by).lastInsertRowid);
@@ -700,9 +580,9 @@ route('DELETE', '/api/devices/:id', [], ({ params, user, req }) => {
   if (!db.prepare('DELETE FROM devices WHERE id = ?').run(Number(params.id)).changes) throw new HttpError(404, messageText('Not found'));
   return { ok: true };
 });
-route('POST', '/api/logout', ALL,({ token, user }) => { db.prepare('DELETE FROM sessions WHERE token = ?').run(token); logLogin(user?.id, user?.name, 'logout', true, '', user?.role === 'cashier' ? currentShift()?.id ?? null : null); return { ok: true }; });
+route('POST', '/api/logout', true,({ token, user }) => { db.prepare('DELETE FROM sessions WHERE token = ?').run(token); logLogin(user?.id, user?.name, 'logout', true, '', user?.role === 'cashier' ? currentShift()?.id ?? null : null); return { ok: true }; });
 route('GET', '/api/login-log', [], () => db.prepare('SELECT created_at, user_name, action, success, reason, shift_id FROM login_log ORDER BY id DESC LIMIT 150').all());
-route('GET', '/api/me', ALL, ({ user, req }) => ({ user, settings: clientSettings(req), plan: currentPlan(), plan_type: currentPlanType(), alerts: can(user, 'settings') ? dataAlerts() : [] }));
+route('GET', '/api/me', true, ({ user, req }) => ({ user, settings: clientSettings(req), plan: currentPlan(), alerts: can(user, 'settings') ? dataAlerts() : [] }));
 // problems with the safety of the data, told to a manager as they sign in (otherwise they only show in Settings, where nobody looks every day)
 function dataAlerts() {
   const out = [];
@@ -712,9 +592,9 @@ function dataAlerts() {
     if (!last || Date.now() - last > 3 * 3600e3) out.push('crft Play has not been able to back up your data for a while — open Settings → Data & backup and press “Back up now”.');
     const c = copyDir() && copyLast();
     if (c && !c.ok) out.push(`The backup could not be copied to your second place: ${c.error} — see Settings → Data & backup.`);
-    // the phone menu and tracking used to run on the café Wi-Fi; they are on crft.live now, under the online menu's address
+    // the phone menu and tracking used to run on the lounge Wi-Fi; they are on crft.live now, under the online menu's address
     const st = getSettings();
-    if ((st.qr_menu === '1' || st.qr_tracking === '1') && !phone?.guestBase()) out.push('The phone menu, phone orders and order tracking now work through crft.live, on any mobile data — turn on Settings → Online menu and print its QR (the old café Wi-Fi QR no longer opens).');
+    if ((st.qr_menu === '1' || st.qr_tracking === '1') && !phone?.guestBase()) out.push('The phone menu, phone orders and order tracking now work through crft.live, on any mobile data — turn on Settings → Online menu and print its QR (the old lounge Wi-Fi QR no longer opens).');
   } catch (e) { logError('data alerts', e); }
   return out;
 }
@@ -741,7 +621,7 @@ function resetVerifiedOwner(accountId, ownerId, password) {
 }
 
 // Every signed-in person can change their own password (4–40 characters, letters/numbers/anything). Other sessions of the user are signed out.
-route('POST', '/api/me/pin', ALL, ({ body, user, token }) => {
+route('POST', '/api/me/pin', true, ({ body, user, token }) => {
   const u = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
   const okNow = crypto.timingSafeEqual(Buffer.from(hashPin(str(body.current_pin, 40), u.salt)), Buffer.from(u.pin_hash));
   if (!okNow) throw new HttpError(400, messageText('Your current password is not right'));
@@ -759,12 +639,11 @@ route('PUT', '/api/settings', [], ({ body, user, req }) => {
   if (body.staff_discount !== undefined || body.tab_prices !== undefined) ownerOnly(user);
   const legacyPct = body.staff_discount === undefined ? null : num(body.staff_discount,NaN);
   if (legacyPct !== null && !(legacyPct>=0 && legacyPct<=100)) throw new HttpError(400,messageText('Choose a tab price and a discount from 0 to 100%.'));
-  for (const k of Object.keys(body || {})) { const area = k === 'staff_discount' ? 'payroll' : k === 'talabat_commission' || k === 'talabat_discount' || k === 'talabat_offer_on' || k === 'talabat_offer_items' ? 'talabat' : 'settings'; if (!can(user, area)) throw new HttpError(403, messageText`The owner has not allowed managers to change this (${PERM_LABEL[area].split(' — ')[0]})`); }
+  for (const k of Object.keys(body || {})) { const area = k === 'staff_discount' ? 'payroll' : 'settings'; if (!can(user, area)) throw new HttpError(403, messageText`The owner has not allowed managers to change this (${PERM_LABEL[area].split(' — ')[0]})`); }
   tx(() => {
     const put = db.prepare('INSERT INTO settings(key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
-    const before = getSettings(), market = (body.business_type ?? before.business_type) === 'supermarket';
-    const up = { run: (k, v) => put.run(market && MARKET_SERVICE.includes(k) ? 'market_' + k : k, v) };
-    cafe.settings(body, up, user);
+    const before = getSettings();
+    const up = { run: (k, v) => put.run(k, v) };
     lounge.saveSettings(body, (k, v) => put.run(k, v));
     if (body.ask_receipt !== undefined) up.run('ask_receipt', body.ask_receipt === '1' ? '1' : '0');
     if (body.ask_customer_info !== undefined) {
@@ -778,18 +657,18 @@ route('PUT', '/api/settings', [], ({ body, user, req }) => {
     expenseBook.settings(body,up,before);
     if (body.payment_method !== undefined) changePaymentMethod(body.payment_method);
     const feeKeys = paymentMethods().map(m => m.id).map(id => id + '_fee');
-    for (const k of ['language', 'currency', 'transfer_label', 'waste_alert_min', 'qr_tracking', 'phone_orders', 'block_when_out', 'auto_print', 'open_drawer_on_cash', 'remote_access', 'printer', 'ticket_printer', 'paper', 'print_mode', 'max_discount', 'max_discount_egp', 'talabat_commission', 'talabat_discount', 'talabat_offer_on', 'talabat_offer_items', 'receipt_footer', 'cafe_name', 'receipt_logo', 'receipt_bottom_image', 'receipt_bottom_qr', 'receipt_bottom_text', 'online_menu', 'online_slug', 'tables_on', 'waiters_on', 'tabs_on', 'staff_drinks_on', 'business_type', 'work_display', 'barcode_sales', 'scale_prefix', 'stations', 'shift_payments', 'counter_type', 'service_charge', 'weight_sales', 'tax_rate', 'tax_inclusive', 'zatca_on', 'vat_number', 'seller_name', 'cr_number', 'shift_naming', 'shift_list', 'number_reset', 'number_reset_shifts', ...feeKeys]) if (body[k] !== undefined) {
+    for (const k of ['language', 'currency', 'transfer_label', 'waste_alert_min', 'qr_tracking', 'phone_orders', 'block_when_out', 'auto_print', 'open_drawer_on_cash', 'remote_access', 'printer', 'ticket_printer', 'paper', 'print_mode', 'max_discount', 'max_discount_egp', 'receipt_footer', 'cafe_name', 'receipt_logo', 'receipt_bottom_image', 'receipt_bottom_qr', 'receipt_bottom_text', 'online_menu', 'online_slug', 'tables_on', 'waiters_on', 'tabs_on', 'staff_drinks_on', 'offers_on', 'board_on', 'work_display', 'barcode_sales', 'shift_payments', 'counter_type', 'service_charge', 'tax_rate', 'tax_inclusive', 'zatca_on', 'vat_number', 'seller_name', 'cr_number', 'shift_naming', 'shift_list', 'number_reset', 'number_reset_shifts', ...feeKeys]) if (body[k] !== undefined) {
       if (k === 'language') { up.run(k, displaySettings.language(body[k])); continue; }
       if (k === 'currency') {
         const code = body.currency;
         if (!currencyRules.codes.includes(code)) throw new HttpError(400, messageText('Choose a listed currency'));
-        if (code !== cafeCurrency && hasFinancialRecords()) throw new HttpError(409, messageText('This café already has prices or financial records in ') + cafeCurrency);
+        if (code !== shopCurrency && hasFinancialRecords()) throw new HttpError(409, messageText('This lounge already has prices or financial records in ') + shopCurrency);
         up.run(k, code); continue;
       }
       if (k === 'waste_alert_min') {
         const amount = Number(body[k]);
         if (!Number.isFinite(amount) || amount < 0) throw new HttpError(400, messageText('Enter a waste alert amount of zero or more'));
-        up.run(k, String(currencyRules.round(amount, body.currency || cafeCurrency))); continue;
+        up.run(k, String(currencyRules.round(amount, body.currency || shopCurrency))); continue;
       }
       if (k === 'transfer_label') { // older clients can still rename their transfer option
         const name = str(body[k], 40) || 'Bank transfer';
@@ -797,38 +676,14 @@ route('PUT', '/api/settings', [], ({ body, user, req }) => {
         up.run(k, name); db.prepare("INSERT INTO payment_methods(id, name) VALUES ('other', ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name").run(name); continue;
       }
       if (k === 'online_slug') { up.run(k, onlineMenu.cleanSlug(body[k])); continue; } // the name in crft.live/m/<name>
-      if (k === 'cafe_name') { up.run(k, displaySettings.cafeName(body[k])); continue; }
+      if (k === 'cafe_name') { up.run(k, displaySettings.placeName(body[k])); continue; }
       if (k === 'receipt_logo') { up.run(k, displaySettings.receiptLogo(body[k])); continue; }
       // the picture at the bottom of the receipt: an uploaded picture, or a QR code made from a link (one replaces the other)
       if (k === 'receipt_bottom_image') { up.run(k, displaySettings.receiptPicture(body[k])); up.run('receipt_bottom_qr', ''); continue; }
       if (k === 'receipt_bottom_qr') { const text = displaySettings.receiptQrText(body[k]); up.run(k, text); up.run('receipt_bottom_image', text ? qrDataUri(text) : ''); continue; }
       if (k === 'receipt_bottom_text') { up.run(k, displaySettings.receiptPictureText(body[k])); continue; }
-      if (k === 'talabat_offer_items') { // '' / [] / {} = every item at the offer %; otherwise {"item id": its own % or null for the offer %}
-        const raw = body[k], entries = Array.isArray(raw) ? raw.map(id => [id, null]) : raw && typeof raw === 'object' ? Object.entries(raw) : [];
-        const out = {};
-        for (const [id, p] of entries) {
-          const n = Number(id); if (!Number.isInteger(n) || n <= 0 || !db.prepare('SELECT 1 FROM items WHERE id = ?').get(n)) continue;
-          const v = p == null || p === '' ? null : Number(p);
-          if (v !== null && !(v >= 0 && v <= 100)) throw new HttpError(400, messageText('Each item’s discount must be a % from 0 to 100'));
-          out[n] = v === null ? null : Math.round(v * 100) / 100;
-        }
-        up.run(k, Object.keys(out).length ? JSON.stringify(out) : ''); continue;
-      }
       if (k === 'work_display') operationalSettings.checkWorkDisplay(body[k]);
-      if (k === 'business_type') {
-        // Also accept a connected tablet's pre-upgrade settings form.
-        if (body[k] === 'market') { body[k] = 'cafe'; body.barcode_sales = '1'; }
-        if (body[k] === 'both') body[k] = 'restaurant';
-        if (!BUSINESS_TYPES.includes(body[k])) throw new HttpError(400, messageText('Choose Café, Restaurant, Supermarket or Bakery'));
-        if (body[k] === 'supermarket' && db.prepare(`SELECT 1 FROM orders o WHERE o.table_id IS NOT NULL AND ${OPEN_TABLE} LIMIT 1`).get())
-          throw new HttpError(409, messageText('Close open table bills before switching to Supermarket.'));
-        if (!SHOP_TYPES_FOR[currentPlanType()].includes(body[k])) throw new HttpError(403, messageText`This shop type is not in your plan (${messageText(PLAN_TYPE_NAME[currentPlanType()])}). Ask crft to change your plan.`);
-        up.run(k, body[k]); continue;
-      }
-      if (k === 'stations' && (Array.isArray(body[k]) ? body[k].length : String(body[k] || '').trim())) requireRestaurantPlan(messageText('Kitchen & bar printers'));
-      if (k === 'scale_prefix') operationalSettings.checkScalePrefix(body[k]);
       if (k === 'counter_type') { up.run(k, operationalSettings.counterType(body[k])); continue; }
-      if (k === 'stations') { operationalSettings.saveStations(body[k], up); continue; }
       if (k === 'service_charge') { const n = Number(body[k]); if (!(n >= 0 && n <= 30)) throw new HttpError(400, messageText('The service charge must be a % from 0 to 30')); up.run(k, String(Math.round(n * 100) / 100)); continue; }
       if (feeKeys.includes(k)) { const n = Number(body[k]); if (!(n >= 0 && n <= 20)) throw new HttpError(400, messageText('Payment fees must be between 0% and 20%')); up.run(k, String(Math.round(n * 1000) / 1000)); continue; }
       if (k === 'tax_rate') { const n = Number(body[k]); if (!(n >= 0 && n <= 100)) throw new HttpError(400, messageText('The tax must be a % from 0 to 100')); up.run(k, String(Math.round(n * 100) / 100)); continue; }
@@ -846,30 +701,19 @@ route('PUT', '/api/settings', [], ({ body, user, req }) => {
       }
       if (k === 'receipt_footer') { up.run(k, displaySettings.receiptFooter(body[k])); continue; }
       const v = str(body[k], 200);
-      if (k === 'max_discount_egp') { if (v === '') { up.run(k, ''); continue; } const n = Number(v); if (!(n >= 0 && n <= 1e6)) continue; up.run(k, String(currencyRules.round(n, body.currency || cafeCurrency))); continue; }
+      if (k === 'max_discount_egp') { if (v === '') { up.run(k, ''); continue; } const n = Number(v); if (!(n >= 0 && n <= 1e6)) continue; up.run(k, String(currencyRules.round(n, body.currency || shopCurrency))); continue; }
       if (k === 'paper' && !['58', '80'].includes(v)) continue;
       if (k === 'print_mode' && !['direct', 'driver'].includes(v)) continue;
-      if (k === 'max_discount' || k === 'talabat_commission' || k === 'talabat_discount') { const n = Number(v); if (!(n >= 0 && n <= 100)) continue; up.run(k, String(Math.round(n * 100) / 100)); continue; }
-      const bakeryOption = (k === 'barcode_sales' || k === 'weight_sales') && getSettings().business_type === 'bakery';
-      up.run(bakeryOption ? 'bakery_' + k : k, ['barcode_sales', 'shift_payments', 'qr_tracking', 'phone_orders', 'block_when_out', 'auto_print', 'open_drawer_on_cash', 'remote_access', 'talabat_offer_on', 'online_menu', 'tables_on', 'waiters_on', 'tabs_on', 'staff_drinks_on', 'weight_sales', 'tax_inclusive', 'zatca_on'].includes(k) ? (v === '1' ? '1' : '0') : v);
-    }
-    // an open bill must never be left on a Tables screen that is gone
-    if ((market || before.business_type === 'supermarket') && before.tables_on === '1' && getSettings().tables_on !== '1'
-      && db.prepare(`SELECT 1 FROM orders o WHERE o.table_id IS NOT NULL AND ${OPEN_TABLE} LIMIT 1`).get())
-      throw new HttpError(409, messageText('Close open table bills before switching table service off.'));
-    if (Object.keys(body).some(k => k.startsWith('talabat_'))) {
-      db.prepare("INSERT OR IGNORE INTO delivery_platforms(id,name) VALUES (1,'Talabat')").run();
-      const columns = { talabat_commission: 'commission', talabat_discount: 'discount', talabat_offer_on: 'offer_on', talabat_offer_items: 'offer_items' };
-      for (const [key, column] of Object.entries(columns)) if (body[key] !== undefined) {
-        db.prepare(`UPDATE delivery_platforms SET active = 1, ${column} = COALESCE((SELECT value FROM settings WHERE key=?), ${column}) WHERE id=1`).run(key);
-      }
+      if (k === 'max_discount') { const n = Number(v); if (!(n >= 0 && n <= 100)) continue; up.run(k, String(Math.round(n * 100) / 100)); continue; }
+      up.run(k, ['barcode_sales', 'shift_payments', 'qr_tracking', 'phone_orders', 'block_when_out', 'auto_print', 'open_drawer_on_cash', 'remote_access', 'online_menu', 'tables_on', 'waiters_on', 'tabs_on', 'staff_drinks_on', 'offers_on', 'board_on', 'tax_inclusive', 'zatca_on'].includes(k) ? (v === '1' ? '1' : '0') : v);
     }
   });
-  if (body.currency !== undefined) cafeCurrency = body.currency;
+  if (body.currency !== undefined) shopCurrency = body.currency;
   if (['language', 'currency', 'online_menu', 'online_slug', 'cafe_name', 'receipt_logo'].some(k => body[k] !== undefined)) onlineMenu.sync(true); // published (or taken down) at once
   broadcast('settings');
   // a new staff discount also applies to the drinks already taken off this month's pay (not only to the next ones)
-  if (body.stations !== undefined || body.staff_drinks_on !== undefined) broadcast('menu');
+  if (body.staff_drinks_on !== undefined || body.offers_on !== undefined) broadcast('menu');
+  if (body.board_on === '1') buffetRole();
   if (legacyPct !== null) saveTabRules({...tabRules(),employee:{mode:legacyPct?'discount':'full',pct:legacyPct}});
   return clientSettings(req);
 });
@@ -879,13 +723,12 @@ route('GET', '/api/users', [], listEmployees);
 /* ---------- roles: owner, manager, cashier ----------
    Owner: everything, always. Manager ('admin' in the database and the code): only what the owner allows (Settings → 👑 Owner). Cashier: the till.
    To the rest of the code an owner IS a manager — role 'admin' with owner = true — so every "managers only" check lets them through, and the
-   owner's switches below then narrow down what a plain manager may do. (The old Barista role was folded into Cashier.) */
+   owner's switches below then narrow down what a plain manager may do. (The old Buffet role was folded into Cashier.) */
 const PERMS = [
   ['menu', 'Menu — add and edit items, prices, recipes and add-ons'],
-  ['inventory', 'Inventory — stock items, deliveries, counts, corrections, suppliers’ bills'],
+  ['inventory', 'Inventory — stock items, purchases, counts, corrections, suppliers’ bills'],
   ['reports', 'Reports — sales, profit and money, and the sales of other days'],
   ['expenses', 'Expenses — see, add and delete'],
-  ['talabat', 'Delivery platforms — settings, payouts and commission'],
   ['payroll', 'Payroll — salaries, bonuses, deductions, paying staff, the staff discount'],
   ['staff', 'Staff — add and edit cashiers and managers, reset passwords'],
   ['shifts', 'Past shifts and the sign-in log'],
@@ -897,7 +740,7 @@ const PERMS = [
 ];
 const PERM_LABEL = Object.fromEntries(PERMS);
 // 👑 "Who can do what" (Settings → Owner): the everyday abilities of the till, each switchable per role. The defaults are how crft always
-// worked, so a café that never opens the table sees no change. undefined = the ability does not apply to that role (the route decides).
+// worked, so a lounge that never opens the table sees no change. undefined = the ability does not apply to that role (the route decides).
 const ABILITIES = [
   ['sales', 'See the Sales list (today’s orders and their totals)', { admin: true, cashier: true, waiter: false }],
   ['edit_orders', 'Change an order after it is made', { admin: true, cashier: true, waiter: true }],
@@ -909,6 +752,9 @@ const ABILITIES = [
   ['expected_cash', 'See the shift’s money — sales and the cash expected (off = they count the drawer blind)', { admin: true, cashier: false }], // cashiers: off unless the owner ticks it
   ['drawer_moves', 'Cash in / out of the drawer', { admin: true, cashier: true }],
   ['open_drawer', 'Open the cash drawer without a sale', { admin: true, cashier: true }],
+  ...(process.env.KUR_PLAIN ? [] : [ // 🎮 the lounge's own
+    ['rooms_clock', 'Start, pause and change a room’s time', { admin: true, cashier: true, waiter: true }],
+    ['board', 'Orders board — see the drinks to make and mark them ready', { admin: true, cashier: true, waiter: true }]]),
 ];
 const ABILITY_LABEL = Object.fromEntries(ABILITIES.map(([k, l]) => [k, l]));
 // every manager area can be given to a cashier or a waiter too (off unless the owner ticks it) — the owner decides everything
@@ -931,6 +777,18 @@ function rolePerms(role) { // the ticks of one role; a key that is missing does 
 db.exec(`CREATE TABLE IF NOT EXISTS custom_roles (id INTEGER PRIMARY KEY, name TEXT NOT NULL, base TEXT NOT NULL, perms TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL DEFAULT (datetime('now')))`);
 addCol('users', 'custom_role_id', 'INTEGER');
 const ROLE_BASES = ['admin', 'cashier', 'waiter'];
+// 🎮 a lounge starts with a role of its own (and gets Buffet with the buffet screen), which the owner can rename, change or delete like any other. Kept in English, shown in the till's language.
+const LOUNGE_ROLES = { 'Shift supervisor': 'مشرف الوردية', Buffet: 'البوفيه' };
+function readyRole(name, base, perms) { // once: a role the owner deleted does not come back
+  const key = 'role_' + name.toLowerCase().replace(/\W/g, '_');
+  if (process.env.KUR_PLAIN || db.prepare('SELECT 1 FROM settings WHERE key = ?').get(key)) return;
+  db.prepare('INSERT INTO custom_roles(name, base, perms) SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM custom_roles WHERE lower(name) = lower(?))').run(name, base, JSON.stringify(perms), name);
+  db.prepare("INSERT INTO settings(key, value) VALUES (?, '1')").run(key);
+}
+const buffetRole = () => readyRole('Buffet', 'waiter', { rooms_clock: false, board: true }); // with the separate buffet screen
+const boardOn = () => getSettings().board_on === '1';
+const roleTitle = name => (Object.hasOwn(LOUNGE_ROLES, name) && getSettings().language === 'ar' ? LOUNGE_ROLES[name] : name);
+if (getSettings().business_type === 'lounge') readyRole('Shift supervisor', 'cashier', { refunds: true, discounts: true, shifts: true, attendance: true, expected_cash: true });
 const customRole = id => id ? db.prepare('SELECT * FROM custom_roles WHERE id = ?').get(id) || null : null;
 function customPerms(cr) { // the base's ticks as they are now, changed where the owner ticked this role differently
   const base = rolePerms(cr.base); let p = {};
@@ -941,6 +799,8 @@ const permsOf = user => { const cr = customRole(user?.custom_role_id); return cr
 const can = (user, area) => !!user && (!!user.owner || (['admin', 'cashier', 'waiter'].includes(user.role) && !!permsOf(user)[area]));
 const able = (user, k) => !!user && (!!user.owner || permsOf(user)[k] !== false); // an everyday ability: on unless the owner took it away
 function needAbility(user, k) { if (!able(user, k)) throw new HttpError(403, messageText`The owner has not allowed this for your role (${messageText(ABILITY_LABEL[k].split(' (')[0])})`); }
+// the Orders board: cashiers, and in a lounge the attendant or whoever makes the drinks, while the owner lets them
+function needBoard(user) { if (user.role === 'waiter' && !can(user, 'board')) throw new HttpError(403, messageText('Not allowed for your role')); }
 // which request needs which ability (checked for everyone but the owner, after the role check)
 const ABILITY_OF = [['GET', /^\/api\/orders(\/summary)?$/, 'sales'], ['PATCH', /^\/api\/orders\/\d+$/, 'edit_orders'], ['*', /^\/api\/orders\/\d+\/items$/, 'edit_orders'], ['POST', /^\/api\/orders\/\d+\/cancel$/, 'cancel_orders'],
   ['POST', /^\/api\/tables\/\d+\/move$/, 'move_tables'], ['POST', /^\/api\/orders\/\d+\/remake$/, 'remakes'], ['POST', /^\/api\/inventory\/waste$/, 'remakes'],
@@ -951,9 +811,9 @@ function checkAbility(user, method, pathname) {
   const hit = ABILITY_OF.find(([m, re]) => (m === '*' || m === method) && re.test(pathname));
   if (hit) needAbility(user, hit[2]);
 }
-// a discount typed on a normal order needs 🏷 give_discounts (a delivery platform's own discount is not the cashier's)
-function checkDiscount(user, body, channel, was) { // was: the order as it is (editing keeps a discount someone allowed gave earlier)
-  if (channel === 'talabat' || body?.channel === 'talabat' || body?.platform_id || !body || body.discount_value === undefined || !(num(body.discount_value) > 0)) return;
+// a discount typed on an order needs 🏷 give_discounts
+function checkDiscount(user, body, was) { // was: the order as it is (editing keeps a discount someone allowed gave earlier)
+  if (!body || body.discount_value === undefined || !(num(body.discount_value) > 0)) return;
   if (was && num(was.discount_value) === num(body.discount_value) && (was.discount_type === 'percent') === (body.discount_type === 'percent')) return;
   needAbility(user, 'give_discounts');
 }
@@ -972,10 +832,10 @@ const ownerOnly = user => { if (!user?.owner) throw new HttpError(403, messageTe
 // Legacy percent settings supply the initial tab prices.
 const managerDiscount = () => Math.min(100, Math.max(0, num(db.prepare(`SELECT value FROM settings WHERE key = 'manager_discount'`).get()?.value, 0)));
 // the manager-only requests of each area (the rest of the API is for everyone signed in). Lists other screens read (stock items for the recipe
-// editor, staff for payroll…) stay readable; only changing them needs the switch. Reports, money, expenses, payroll, Talabat and shifts are private.
+// editor, staff for payroll…) stay readable; only changing them needs the switch. Reports, money, expenses, payroll and shifts are private.
 const AREA_OF = [[/^\/api\/(items|categories)(\/|$)/, 'menu'], [/^\/api\/(ingredients|ing-categories|inventory|purchases|payables)(\/|$)/, 'inventory'],
-  [/^\/api\/(reports|money)(\/|$)/, 'reports'], [/^\/api\/expenses(\/|$)/, 'expenses'], [/^\/api\/talabat(\/|$)/, 'talabat'], [/^\/api\/payroll(\/|$)/, 'payroll'],
-  [/^\/api\/(users|roles)(\/|$)/, 'staff'], [/^\/api\/(shifts|login-log)(\/|$)/, 'shifts'], [/^\/api\/attendance(\/|$)/, 'attendance'], [/^\/api\/accounts(\/|$)/, 'tabs'], [/^\/api\/(backup|whatsapp|telegram|remote-info|devices|track-info|tables|rooms|play-packages|customers|service-options)(\/|$)/, 'settings']];
+  [/^\/api\/(reports|money)(\/|$)/, 'reports'], [/^\/api\/expenses(\/|$)/, 'expenses'], [/^\/api\/payroll(\/|$)/, 'payroll'],
+  [/^\/api\/(users|roles)(\/|$)/, 'staff'], [/^\/api\/(shifts|login-log)(\/|$)/, 'shifts'], [/^\/api\/attendance(\/|$)/, 'attendance'], [/^\/api\/accounts(\/|$)/, 'tabs'], [/^\/api\/(backup|whatsapp|telegram|remote-info|devices|track-info|tables|rooms|play-packages|customers)(\/|$)/, 'settings']];
 const READ_OK = new Set(['menu', 'inventory', 'staff', 'tabs', 'settings']);
 const areaOf = pathname => AREA_OF.find(([re]) => re.test(pathname))?.[1];
 function checkArea(user, method, pathname) {
@@ -985,16 +845,16 @@ function checkArea(user, method, pathname) {
 }
 // a manager-only request a cashier or waiter may still make: the owner gave their role that area (Inventory, Expenses, Reports…)
 const cashierMay = (user, pathname) => (user.role === 'cashier' || user.role === 'waiter') && (pathname === '/api/settings'
-  ? ['settings', 'payroll', 'talabat'].some(k => permsOf(user)[k]) // saving settings checks each one against its own area (the staff discount = payroll…)
+  ? ['settings', 'payroll'].some(k => permsOf(user)[k]) // saving settings checks each one against its own area (the staff discount = payroll…)
   : !!areaOf(pathname) && !!permsOf(user)[areaOf(pathname)]);
 const permList = () => {
-  const custom = db.prepare('SELECT * FROM custom_roles ORDER BY id').all();
+  const custom = db.prepare('SELECT * FROM custom_roles ORDER BY id').all().filter(shownRole);
   return {
     perms: managerPerms(), // the managers' ticks, as before
     roles: { admin: managerPerms(), cashier: rolePerms('cashier'), waiter: rolePerms('waiter'), ...Object.fromEntries(custom.map(c => ['c' + c.id, customPerms(c)])) },
-    custom: custom.map(c => ({ id: c.id, key: 'c' + c.id, name: c.name, base: c.base, people: db.prepare('SELECT COUNT(*) n FROM users WHERE custom_role_id = ? AND active = 1').get(c.id).n })),
+    custom: custom.map(c => ({ id: c.id, key: 'c' + c.id, name: roleTitle(c.name), base: c.base, people: db.prepare('SELECT COUNT(*) n FROM users WHERE custom_role_id = ? AND active = 1').get(c.id).n })),
     list: PERMS.map(([key, label]) => ({ key, label })),
-    abilities: ABILITIES.map(([key, label, d]) => ({ key, label, roles: Object.keys(d) })),
+    abilities: ABILITIES.filter(([key]) => key !== 'board' || boardOn()).map(([key, label, d]) => ({ key, label, roles: Object.keys(d) })),
     manager_discount: managerDiscount(), tab_prices:tabRules(),
   };
 };
@@ -1005,7 +865,9 @@ function roleName(body, exceptId = 0) {
   if (db.prepare('SELECT 1 FROM custom_roles WHERE lower(name) = lower(?) AND id != ?').get(name, exceptId)) throw new HttpError(400, messageText`There is already a role called ${name}`);
   return name;
 }
-route('GET', '/api/roles', [], () => db.prepare('SELECT id, name, base FROM custom_roles ORDER BY id').all().map(c => ({ ...c, key: 'c' + c.id }))); // for the Staff screen
+// the Buffet role goes away with the buffet screen, unless someone still has it
+const shownRole = c => c.name !== 'Buffet' || boardOn() || !!db.prepare('SELECT 1 FROM users WHERE custom_role_id = ? AND active = 1').get(c.id);
+route('GET', '/api/roles', [], () => db.prepare('SELECT id, name, base FROM custom_roles ORDER BY id').all().filter(shownRole).map(c => ({ ...c, name: roleTitle(c.name), ready: Object.hasOwn(LOUNGE_ROLES, c.name) ? c.name : undefined, key: 'c' + c.id }))); // for the Staff screen
 route('POST', '/api/roles', [], ({ user, body }) => {
   ownerOnly(user);
   if (!ROLE_BASES.includes(body.base)) throw new HttpError(400, messageText('Choose what the role works like'));
@@ -1048,7 +910,7 @@ route('PUT', '/api/permissions', [], ({ user, body }) => {
   broadcast('settings');
   return permList();
 });
-// the old Barista role is now Cashier; and a café without an owner (data from before owners existed) gets one: its first manager account
+// the old Buffet role is now Cashier; and a lounge without an owner (data from before owners existed) gets one: its first manager account
 db.exec(`UPDATE users SET role = 'cashier' WHERE role = 'barista'`);
 if (!db.prepare(`SELECT 1 FROM users WHERE role = 'owner' AND active = 1`).get()) {
   const first = db.prepare(`SELECT id, name FROM users WHERE role = 'admin' AND active = 1 ORDER BY id LIMIT 1`).get();
@@ -1080,16 +942,16 @@ route('PUT', '/api/users/:id', [], updateEmployee);
 
 // --- menu ---
 const {
-  itemBarcode, itemBarcodes, itemDisplayName, price_, talabatPrice_, staffPrice_,
+  itemBarcode, itemBarcodes, itemDisplayName, price_, staffPrice_,
   parseOptions, parseSizes, itemSizes, saveItemPhoto, itemPhoto,
 } = require('./backend/menu/products')({ db, getSettings, messageText, roundMoney, q4 });
 
-const { menuData, platformPrices, addCategory, editCategory, deleteCategory, duplicateItem } = createCatalog({
-  db, tx, broadcast, getSettings, messageText, menuQuery, useCost, cleanStations, itemSizes,
+const { menuData, addCategory, editCategory, deleteCategory, duplicateItem } = createCatalog({
+  db, tx, broadcast, getSettings, messageText, menuQuery, useCost, itemSizes,
 });
 
-route('GET', '/api/menu', ALL, ({ query, user }) =>
-  menuData(query.all === '1' && user.role === 'admin', query.all === '1' && can(user, 'menu'), cafe));
+route('GET', '/api/menu', true, ({ query, user }) =>
+  ({ ...menuData(query.all === '1' && user.role === 'admin'), ...(getSettings().offers_on === '1' ? { offers: offers.live() } : {}) }));
 
 // how much of one recipe line a size uses (size null = the item has no sizes: the recipe as written)
 const sizeQty = (r, size) => q4(size?.recipe?.[r.ingredient_id] != null ? size.recipe[r.ingredient_id] : r.qty * (size?.factor || 1));
@@ -1097,43 +959,19 @@ const {
   recipeBook, recipeSheet, listIngredients, ingredientCategories, ingredientLedger,
   ing, activeIng, usedInRecipes,
 } = require('./backend/menu/recipe-queries')({
-  db, messageText, platformPrices, itemSizes, sizeQty, planAllows, roundMoney, q4, isTracked, isStocked, useCost,
+  db, messageText, itemSizes, sizeQty, planAllows, roundMoney, q4, isTracked, isStocked, useCost,
 });
 
 route('GET', '/api/recipe-book', ['cashier'], recipeBook);
 route('POST', '/api/categories', [], addCategory);
 route('PUT', '/api/categories/:id', [], editCategory);
 route('DELETE', '/api/categories/:id', [], deleteCategory);
-function savePlatformPrices(id, body) {
-  const prices = { ...body.delivery_prices };
-  if (body.talabat_price !== undefined && prices[1] === undefined) prices[1] = body.talabat_price;
-  for (const [key, value] of Object.entries(prices)) {
-    if (Number(key) === 1 && body.talabat_price != null) db.prepare("INSERT OR IGNORE INTO delivery_platforms(id,name) VALUES (1,'Talabat')").run();
-    if (Number(key) === 1 && value == null && !db.prepare('SELECT 1 FROM delivery_platforms WHERE id=1').get()) continue;
-    const p = getPlatform(key);
-    if (value == null || value === '') db.prepare('DELETE FROM delivery_prices WHERE item_id = ? AND platform_id = ?').run(id, p.id);
-    else {
-      if (!Number.isFinite(Number(value))) throw new HttpError(400, messageText('Enter a valid platform price'));
-      db.prepare('INSERT INTO delivery_prices VALUES (?,?,?) ON CONFLICT(item_id, platform_id) DO UPDATE SET price = excluded.price').run(id, p.id, price_(value));
-    }
-    if (p.id === 1) db.prepare('UPDATE items SET talabat_price = ? WHERE id = ?').run(talabatPrice_(value, null), id);
-  }
-}
 const sizeUses = (rows, size) => rows.map(r => ({ ...r, qty: sizeQty(r, size) })).filter(r => r.qty > 0);
 route('PUT', '/api/items/:id/recipe', [], ctx => setProductRecipe(ctx));
 route('PUT', '/api/items/:id/ready', [], ctx => setReadyStock(ctx));
-// 🛒 an item's barcode (a supermarket's packets, scanned at the till): letters, digits and dashes; several items may share a code
+// 🛒 an item's barcode (cans and snacks scanned at the till): letters, digits and dashes; several items may share a code
 addCol('items', 'barcode', "TEXT NOT NULL DEFAULT ''");
 addCol('items', 'more_barcodes', "TEXT NOT NULL DEFAULT '[]'"); // the same product under other barcodes (a new packet design, another supplier): one price, one stock
-// Preserve scanning for hybrid shops and older shops that already assigned codes.
-tx(() => {
-  db.exec(`INSERT OR IGNORE INTO settings(key,value) SELECT 'barcode_sales',
-    CASE WHEN EXISTS(SELECT 1 FROM settings WHERE key='business_type' AND value='market')
-      OR EXISTS(SELECT 1 FROM items WHERE barcode<>'') THEN '1' ELSE '0' END
-    WHERE NOT EXISTS(SELECT 1 FROM settings WHERE key='barcode_sales');
-    UPDATE settings SET value=CASE value WHEN 'market' THEN 'cafe' ELSE 'restaurant' END
-      WHERE key='business_type' AND value IN ('market','both');`);
-});
 addCol('items', 'staff_price', 'REAL'); // what the staff pay for it; NULL = the same as customers. An item sold in sizes has none.
 addCol('orders', 'staff_sale', 'INTEGER NOT NULL DEFAULT 0'); // 1 = something on it was sold at a staff price (kept by recalc)
 addCol('order_items', 'staff', 'INTEGER NOT NULL DEFAULT 0'); // 1 = added to the sale while Staff sale was on: this line is at the staff price
@@ -1155,34 +993,6 @@ function staffAlert(id, user, had = []) {
 const requireTabs = () => { if (getSettings().tabs_on !== '1') throw new HttpError(400, messageText('Tabs are switched off (Settings → Sales)')); };
 const STAFF_TAB = 'A tab has its own staff discount — take the staff-price items off to put this on a tab';
 const hasStaffLines = items => Array.isArray(items) && items.some(l => l?.staff);
-db.exec(`CREATE TABLE IF NOT EXISTS market_events(
- id INTEGER PRIMARY KEY, at TEXT DEFAULT (datetime('now')), user_id INTEGER, action TEXT, detail TEXT);
- CREATE INDEX IF NOT EXISTS idx_market_events_time ON market_events(at);`);
-function marketEvent(user, action, detail) {
-  db.prepare('INSERT INTO market_events(user_id,action,detail) VALUES (?,?,?)').run(user.id,action,str(detail,300));
-}
-route('POST','/api/market-event',['cashier'],({user,body})=>{
-  if (!['remove','clear','hold','resume'].includes(body.action)) throw new HttpError(400,'Invalid action');
-  marketEvent(user,body.action,body.detail); return {ok:true};
-});
-route('PUT','/api/items/:id/market-rule',[],({params,body,user})=>{
-  const it=db.prepare('SELECT * FROM items WHERE id=?').get(Number(params.id));
-  if (!it || it.by_weight || itemSizes(it).length) throw new HttpError(400,messageText('Choose a single-unit product.'));
-  const r={min:+body.min||0, wholesale:+body.wholesale||0,kind:str(body.kind),group:+body.group||0,value:+body.value||0,from:str(body.from),until:str(body.until)};
-  const count=n=>Number.isInteger(n)&&n>=1&&n<=99;
-  if (r.from) checkExpiry(r.from);
-  if (r.until) checkExpiry(r.until);
-  if ((r.min && (!count(r.min)||!(r.wholesale>0 && r.wholesale<=it.price))) ||
-    !['','free','bundle','percent'].includes(r.kind) || (r.from && r.until && r.from>r.until) ||
-    (['free','bundle'].includes(r.kind) && !count(r.group)) ||
-    (r.kind==='bundle' && !(r.value>0 && r.value<=it.price*r.group)) ||
-    (r.kind==='percent' && !(r.value>0 && r.value<=100))) throw new HttpError(400,messageText('Check the prices, quantities and dates.'));
-  tx(()=>{
-    db.prepare('UPDATE items SET market_rule=? WHERE id=?').run(r.min||r.kind?JSON.stringify(r):'',it.id);
-    marketEvent(user,'pricing',it.name+' · '+JSON.stringify(r));
-  });
-  broadcast('menu');return {ok:true};
-});
 const {
   expiringLots, trackingOverview, purchaseHistory, wasteItems, countHistory,
   movementHistory, stockTrace, driftRows, stockDifferences, inventoryDashboard,
@@ -1191,7 +1001,6 @@ const {
   range: query => range(query), // report helpers are initialized later
 });
 route('GET', '/api/inventory/expiry', [], expiringLots);
-route('GET', '/api/reports/market', [], ctx => marketReport(ctx));
 route('GET', '/api/items/:id/photo', [], itemPhoto);
 route('POST', '/api/items', [], ({ body, user }) => {
   const id = tx(()=>createProduct(body,user));
@@ -1204,14 +1013,13 @@ function createProduct(body,user) {
   if (packet) {
     const valid = v => ['string', 'number'].includes(typeof v) && String(v).trim() !== '' && Number.isFinite(+v) && +v >= 0 && +v <= 1e9;
     if (!valid(body.unit_cost)) throw new HttpError(400, messageText('Enter the unit cost. Use 0 for free stock.'));
-    if (!valid(body.opening_qty) || (!body.by_weight && !Number.isInteger(+body.opening_qty))) throw new HttpError(400, messageText('Enter the opening stock quantity.'));
+    if (!valid(body.opening_qty) || (!Number.isInteger(+body.opening_qty))) throw new HttpError(400, messageText('Enter the opening stock quantity.'));
   }
   {
-    const byWeight = body.by_weight ? 1 : 0, sizes = byWeight ? [] : parseSizes(body.sizes, [], !!packet); // with sizes, the item's price is its first size's price; ⚖️ a weight item has no sizes (its price is per kg)
-    const id = Number(db.prepare('INSERT INTO items(category_id, name, description, price, options, active, talabat_price, sizes, by_weight) VALUES (?,?,?,?,?,?,?,?,?)')
-      .run(body.category_id ? Number(body.category_id) : null, name, str(body.description, 300), sizes.length ? sizes[0].price : price_(body.price), JSON.stringify(parseOptions(body.options)), body.active === false ? 0 : 1, talabatPrice_(body.talabat_price, null), JSON.stringify(sizes), byWeight).lastInsertRowid);
+    const sizes = parseSizes(body.sizes, [], !!packet); // with sizes, the item's price is its first size's price
+    const id = Number(db.prepare('INSERT INTO items(category_id, name, description, price, options, active, sizes) VALUES (?,?,?,?,?,?,?)')
+      .run(body.category_id ? Number(body.category_id) : null, name, str(body.description, 300), sizes.length ? sizes[0].price : price_(body.price), JSON.stringify(parseOptions(body.options)), body.active === false ? 0 : 1, JSON.stringify(sizes)).lastInsertRowid);
     saveItemPhoto(id, body.photo);
-    if (planAllows('pro')) savePlatformPrices(id, body);
     if (body.staff_price !== undefined && !sizes.length) db.prepare('UPDATE items SET staff_price = ? WHERE id = ?').run(staffPrice_(body.staff_price), id);
     if (barcode) db.prepare('UPDATE items SET barcode = ?, more_barcodes = ? WHERE id = ?').run(barcode, more, id);
     if (packet) {
@@ -1248,7 +1056,7 @@ function importMenuSheet(rows, apply) {
     (rows[r] || []).forEach((h, i) => { const k = Object.keys(IMPORT_COLS).find(k => c[k] === undefined && IMPORT_COLS[k](norm(h))); if (k) c[k] = i; });
     if (c.dish !== undefined && (c.price !== undefined || c.ingredient !== undefined)) { head = r; col = c; }
   }
-  if (head < 0) throw new HttpError(400, messageText('The first row must name the columns: Dish, Category, Price, Ingredient, Amount, Unit — download the recipe sheet to see how'));
+  if (head < 0) throw new HttpError(400, messageText('The first row must name the columns: Item, Category, Price, Ingredient, Amount, Unit — download the recipe sheet to see how'));
   const cell = (row, k) => col[k] === undefined ? '' : String(row[col[k]] ?? '').trim();
   const withRecipes = planAllows('pro'), errors = [], warnings = [], dishes = new Map();
   let cur = null, skipped = 0;
@@ -1266,7 +1074,7 @@ function importMenuSheet(rows, apply) {
     const ingName = cell(row, 'ingredient').slice(0, 60);
     if (!ingName) continue;
     if (!withRecipes) { skipped++; continue; }
-    if (!cur) { errors.push({ row: n, msg: messageText`${ingName} has no dish — put the dish name on this row or on a row above it` }); continue; }
+    if (!cur) { errors.push({ row: n, msg: messageText`${ingName} has no item — put the item name on this row or on a row above it` }); continue; }
     const qty = sheetNum(cell(row, 'qty'));
     if (!(qty > 0)) { errors.push({ row: n, msg: messageText`Say how much ${ingName} goes into ${cur.name}` }); continue; }
     const u = norm(cell(row, 'unit')).replace(/\.$/, ''), unit = u ? IMPORT_UNITS.find(([re]) => re.test(u)) : null;
@@ -1275,7 +1083,7 @@ function importMenuSheet(rows, apply) {
     if (price !== null && !(price >= 0 && price <= 1e7)) { errors.push({ row: n, msg: messageText`The price of ${ingName} is not a number` }); continue; }
     cur.lines.push({ name: ingName, qty, kind: unit?.[1] || null, factor: unit?.[2] || 1, price, row: n });
   }
-  if (skipped) warnings.push(messageText('Recipes are in the Pro bundle — only the dishes, categories and prices were read'));
+  if (skipped) warnings.push(messageText('Recipes are in the Pro bundle — only the items, categories and prices were read'));
   // ingredients: the ones in Inventory (by name), else new ones made from the sheet (their unit from the first row that says it)
   const known = new Map(db.prepare('SELECT * FROM ingredients').all().map(g => [g.name.toLowerCase(), g])), fresh = new Map(), costFix = new Map();
   for (const d of dishes.values()) for (const l of d.lines) {
@@ -1308,7 +1116,7 @@ function importMenuSheet(rows, apply) {
     (it ? plan.dishes_updated : plan.dishes_new).push(d.name);
     if (d.recipe) plan.recipes++;
   }
-  if (!dishes.size) errors.push({ row: head + 2, msg: messageText('No dishes found under the column names') });
+  if (!dishes.size) errors.push({ row: head + 2, msg: messageText('No items found under the column names') });
   const result = { ...plan, errors: errors.sort((a, b) => a.row - b.row).slice(0, 60), error_count: errors.length, warnings: [...new Set(warnings)].slice(0, 30), applied: false };
   if (!apply || errors.length) return result;
   tx(() => {
@@ -1375,34 +1183,18 @@ route('PUT', '/api/items/:id', [], ({ params, body, user }) => {
     saveItemPhoto(id, body.photo);
     db.prepare('UPDATE items SET barcode = ?, more_barcodes = ? WHERE id = ?').run(barcode, more, id);
 
-    const byWeight = body.by_weight === undefined ? it.by_weight : (body.by_weight ? 1 : 0);
-    let sizes = byWeight ? [] : body.sizes === undefined ? itemSizes(it) : parseSizes(body.sizes, itemSizes(it), !!barcode && it.inventory_mode === 'simple'); // undefined = keep the sizes as they are; ⚖️ none by weight
+    let sizes = body.sizes === undefined ? itemSizes(it) : parseSizes(body.sizes, itemSizes(it), !!barcode && it.inventory_mode === 'simple'); // undefined = keep the sizes as they are
     // only a new price sent (the Telegram bot's price change): every size moves by the same amount, so the steps between sizes stay
     if (body.sizes === undefined && sizes.length && body.price !== undefined) { const step = price_(body.price) - sizes[0].price; sizes = sizes.map(z => ({ ...z, price: Math.max(0, roundMoney(z.price + step)) })); }
-    if (it.market_rule && (sizes.length || byWeight)) db.prepare("UPDATE items SET market_rule='' WHERE id=?").run(id);
-    const nextPrice=sizes.length?sizes[0].price:price_(body.price??it.price);
-    if ((nextPrice!==it.price || JSON.stringify(sizes)!==it.sizes) && getSettings().business_type==='supermarket')
-      marketEvent(user,'price',it.name+' · '+it.price+' → '+nextPrice+' '+sizes.map(s=>s.name+' '+s.price).join(', '));
-    db.prepare('UPDATE items SET category_id = ?, name = ?, description = ?, price = ?, options = ?, active = ?, talabat_price = ?, sizes = ? WHERE id = ?').run(
+    db.prepare('UPDATE items SET category_id = ?, name = ?, description = ?, price = ?, options = ?, active = ?, sizes = ? WHERE id = ?').run(
       body.category_id === undefined ? it.category_id : (body.category_id ? Number(body.category_id) : null),
       name, str(body.description ?? it.description, 300), sizes.length ? sizes[0].price : price_(body.price ?? it.price),
       body.options === undefined ? it.options : JSON.stringify(parseOptions(body.options)),
-      body.active === undefined ? it.active : (body.active ? 1 : 0), talabatPrice_(body.talabat_price, it.talabat_price), JSON.stringify(sizes), id);
+      body.active === undefined ? it.active : (body.active ? 1 : 0), JSON.stringify(sizes), id);
     const staff = sizes.length ? null : body.staff_price === undefined ? it.staff_price : staffPrice_(body.staff_price);
     if (staff !== it.staff_price) {
       db.prepare('UPDATE items SET staff_price = ? WHERE id = ?').run(staff, id);
-      if (getSettings().business_type==='supermarket') marketEvent(user,'price',it.name+' · Staff · '+(it.staff_price??'—')+' → '+(staff??'—'));
     }
-    if (byWeight !== it.by_weight) {
-      db.prepare('UPDATE items SET by_weight = ? WHERE id = ?').run(byWeight, id);
-      // a ready-made item switched to (or from) selling by weight: its own stock counts grams, and 1 kg sold takes 1000 g (else one piece per sale)
-      const g = it.inventory_mode === 'simple' && db.prepare('SELECT id FROM ingredients WHERE product_id = ?').get(id);
-      if (g) {
-        db.prepare('UPDATE recipes SET qty = ? WHERE item_id = ? AND ingredient_id = ?').run(byWeight ? 1000 : 1, id, g.id);
-        if (!db.prepare('SELECT 1 FROM inventory_log WHERE ingredient_id = ?').get(g.id)) db.prepare('UPDATE ingredients SET unit = ?, purchase_unit = ?, purchase_size = ? WHERE id = ?').run(byWeight ? 'g' : 'pcs', byWeight ? 'kg' : 'Piece', byWeight ? 1000 : 1, g.id);
-      }
-    }
-    if (planAllows('pro')) savePlatformPrices(id, body);
     if (body.recipe !== undefined && planAllows('pro')) saveRecipe(id, body.recipe); // recipes (stock) are in Pro: a Starter edit keeps the recipe as it was
     db.prepare('UPDATE ingredients SET name = ? WHERE product_id = ?').run(name, id);
   });
@@ -1434,7 +1226,7 @@ route('PUT', '/api/inventory/tracking', [], ctx => updateTracking(ctx));
 route('POST', '/api/ingredients/:id/produce', [], ctx => produceBatch(ctx));
 
 route('POST', '/api/purchases', [], ctx => receivePurchase(ctx));
-// Where the money for a delivery or an expense came from: 'cash' (the safe / the owner's pocket), 'bank' (transfer, card, wallet) or 'drawer' — cash
+// Where the money for a purchase or an expense came from: 'cash' (the safe / the owner's pocket), 'bank' (transfer, card, wallet) or 'drawer' — cash
 // taken out of the till's drawer during the open shift ("paid from the counter"). A 'drawer' payment is also a Cash OUT on that shift, linked to the
 // expense, so the shift's expected cash goes down by it and the cashier is not short when the drawer is counted. (Your money counts it once: as
 // cash leaving the drawer, not again as a cash expense.)
@@ -1445,7 +1237,7 @@ if (!db.prepare("SELECT 1 FROM pragma_table_info('shift_moves') WHERE name='is_r
   db.exec("UPDATE shift_moves SET is_refund=1 WHERE amount<0 AND expense_id IS NULL AND reason GLOB 'Refund of order #[0-9]*'");
 });
 route('POST', '/api/purchases/:id/from-drawer', [], ctx => movePurchaseToDrawer(ctx));
-// what is owed to suppliers (deliveries received on account and not paid yet), grouped by supplier
+// what is owed to suppliers (purchases received on account and not paid yet), grouped by supplier
 route('GET', '/api/payables', [], () => supplierBalances());
 route('POST', '/api/payables/pay', [], ctx => paySuppliers(ctx));
 route('GET', '/api/purchases', [], purchaseHistory);
@@ -1470,7 +1262,7 @@ route('POST', '/api/inventory/reconcile', [], ctx => reconcileInventory(ctx));
 route('GET', '/api/inventory/dashboard', [], inventoryDashboard);
 
 // --- 🍽 tables ---
-// Table service (Settings → Sales → Tables): each round a table orders is its own order (its own number and barista ticket), sent unpaid with
+// Table service (Settings → Sales → Tables): each round a table orders is its own order (its own number and buffet ticket), sent unpaid with
 // table_id set. The table's bill is every unpaid order on it; paying the table pays them all (or the ones ticked) in one go, into the paying
 // cashier's shift. A table that has had orders is never deleted (its name stays on old sales), only taken off the list.
 addCol('cafe_tables', 'active', 'INTEGER NOT NULL DEFAULT 1');
@@ -1481,7 +1273,6 @@ const OWED = `(o.total - COALESCE((SELECT SUM(p.amount) FROM order_payments p WH
 const { orderFull, orderSummary, listOrders, kitchenOrders, getOrder, setOrderStatus } = require('./backend/orders/queries')({
   db, roundMoney, zatcaInvoice, logError, creditNoteOf, can, able, inDays, currentShift, selectedMethod, messageText, HttpError, broadcast,
   staffTaken: (where, args) => staffTaken(where, args),
-  cafe: { details: id => cafe.details(id) },
   phone: { trackUrl: order => phone?.trackUrl(order), trackQr: url => phone.trackQr(url) },
 });
 const { waitersOn, listTables, tableDetails } = require('./backend/table-queries')({
@@ -1493,45 +1284,44 @@ const { createTable, createTables, updateTable, removeTable, sameTableName } = r
   db, tx, broadcast, messageText, OPEN_TABLE,
 });
 
-route('GET', '/api/tables', ALL, listTables);
+route('GET', '/api/tables', true, listTables);
 route('GET', '/api/tables/:id', ['cashier', 'waiter'], ctx => ({ ...tableDetails(ctx), room: lounge.roomOf(Number(ctx.params.id)) }));
 route('POST', '/api/tables', [], createTable);
 route('POST', '/api/tables/bulk', [], createTables);
 route('PUT', '/api/tables/:id', [], updateTable);
 route('DELETE', '/api/tables/:id', [], removeTable);
 route('POST', '/api/tables/:id/move', ['cashier', 'waiter'], ctx => moveTableOrders(ctx));
-route('POST', '/api/orders/:id/fire', ['cashier', 'waiter'], ctx => sendCourse(ctx));
 route('POST', '/api/orders/:id/split', ['cashier'], ctx => splitOrder(ctx));
 // the table pays: its open orders (all, or the ones ticked) in one payment. Each order is paid like any other, so shifts, reports and stock follow by themselves.
 route('POST', '/api/tables/:id/pay', ['cashier'], ctx => payTable(ctx));
 // --- customers ---
-const customerForSale = require('./backend/customers')({ db, route, messageText, getSettings, can });
+const customerForSale = require('./backend/customers')({ db, route, messageText, getSettings, can, able, planAllows });
 
 // --- orders ---
 function selectedMethod(query) {
   if (!query.method) return '';
-  if (!['shift','cash','talabat_cash','talabat_online','talabat','payroll',...FEE_METHODS,...paymentMethods().map(m=>m.id)].includes(query.method))
+  if (!['shift','cash','payroll',...FEE_METHODS,...paymentMethods().map(m=>m.id)].includes(query.method))
     throw new HttpError(400, messageText('Choose a payment method'));
   return query.method;
 }
 route('GET', '/api/orders/summary', ['cashier', 'waiter'], orderSummary);
 route('GET', '/api/orders', ['cashier', 'waiter'], listOrders);
-route('GET', '/api/kitchen', ALL, kitchenOrders);
+route('GET', '/api/kitchen', true, kitchenOrders);
 route('GET', '/api/orders/:id', ['cashier'], getOrder);
 const {startRemotePrinting, queueOrderSlips, queueNewOrder, queueChangeSlips, printEditedOrder, kitchenNotice} =
   require('./order-printing')({
-    db, addCol, route, tx, orderFull, getSettings, viaCafePrinter, broadcast, HttpError, messageText, logError,
+    db, addCol, route, tx, orderFull, getSettings, viaTillPrinter, broadcast, HttpError, messageText, logError, needBoard,
     printSlip: (document, options) => global.kurPrintOrderSlip(document, options),
   });
 
 module.exports = { bindRecoveryAccount, boundToAccount, resetVerifiedOwner, startRemotePrinting };
 
 route('POST', '/api/orders', ['cashier', 'waiter'], ctx => placeOrder(ctx));
-/* ☕ Made orders are locked. The barista taps ☕ Start on the 🔔 Orders board (orders.prep leaves 'waiting'); from then on the drinks exist, so:
+/* ☕ Made orders are locked. The buffet taps ☕ Start on the 🔔 Orders board (orders.prep leaves 'waiting'); from then on the drinks exist, so:
    adding to the order is still fine, but taking anything off it (or cancelling it) needs the owner or a manager allowed to refund — their own
    password when a cashier asks — and what was taken off is waste (it was made), not stock coming back. A waiter edits only their own orders, and only
-   while they are still waiting. A café that doesn't use the board never starts an order, so nothing changes for it. */
-const orderStarted = o => !!o && !!o.prep && o.prep !== 'waiting' && o.prep !== 'held'; // ⏸ a held course has not gone to the kitchen yet
+   while they are still waiting. A lounge that doesn't use the board never starts an order, so nothing changes for it. */
+const orderStarted = o => !!o && !!o.prep && o.prep !== 'waiting';
 const PLAYTIME = ['The playtime on a bill can’t be changed here. Give a discount, or continue the clock from the room.', 'وقت اللعب اللي في الفاتورة مبيتعدلش من هنا. اعمل خصم، أو كمّل الوقت من الأوضة.'];
 const notPlaytime = id => { if (lounge.isPlaytime(id)) throw new HttpError(400, lounge.say(...PLAYTIME)); };
 function editableOrder(id) {
@@ -1545,10 +1335,10 @@ route('PATCH', '/api/orders/:id', ['cashier'], ctx => updateOrder(ctx));
 addCol('orders', 'edit_log', "TEXT NOT NULL DEFAULT ''");
 route('PUT', '/api/orders/:id/items', ['cashier', 'waiter'], ctx => { notPlaytime(ctx.params.id); return replaceItems(ctx); });
 route('POST', '/api/orders/:id/status', ['cashier'], setOrderStatus);
-// paying an order made earlier (an online order, paid when it is handed over): its barista ticket printed when it was made, so only the receipt now
+// paying an order made earlier (an online order, paid when it is handed over): its buffet ticket printed when it was made, so only the receipt now
 route('POST', '/api/orders/:id/pay', ['cashier'], ctx => collectOrder(ctx));
-const { collectOrder, payOrder, paidSoFar, owedOn, notBelowPaid, payParts, finishParts } = require('./backend/payments/collection')({
-  db, tx, messageText, getSettings, roundMoney, getPlatform, validMethods, requireOwnShift, editableOrder, orderFull,
+const { collectOrder, payOrder, paidSoFar, owedOn, notBelowPaid, payParts } = require('./backend/payments/collection')({
+  db, tx, messageText, getSettings, roundMoney, validMethods, requireOwnShift, editableOrder, orderFull,
   queueOrderSlips, broadcast,
 });
 // Return (refund) at the till: someone allowed to refund does it straight away; a cashier asks the owner or an allowed manager standing there to type
@@ -1592,10 +1382,9 @@ route('GET', '/api/shifts/:id', [], ({ params, user }) => ownShift(Number(params
 const accountRow = id => { const a = db.prepare('SELECT * FROM accounts WHERE id = ?').get(Number(id)); if (!a) throw new HttpError(404, messageText('Tab not found')); return a; };
 const OPEN_TAB = `o.account_id IS NOT NULL AND o.payment_status = 'unpaid' AND o.status != 'cancelled'`;
 const {
-  accountBalances, accountHistory, expenseHistory, supplierBalances, platformHistory,
-  talabatAccount, moneyOffset, moneyFlows, moneyPosition,
+  accountBalances, accountHistory, expenseHistory, supplierBalances, moneyOffset, moneyFlows, moneyPosition,
 } = require('./backend/reports/balances')({
-  db, roundMoney, inDays, OWED, OPEN_TAB, accountRow, getPlatform, periodStart,
+  db, roundMoney, inDays, OWED, OPEN_TAB, accountRow,
 });
 route('GET', '/api/accounts', ['cashier'], accountBalances);
 route('GET', '/api/accounts/:id', ['cashier'], accountHistory);
@@ -1624,56 +1413,9 @@ route('GET', '/api/expenses', [], expenseHistory);
 route('POST', '/api/expenses', [], ctx => recordExpense(ctx));
 route('DELETE', '/api/expenses/:id', [], ctx => removeExpense(ctx));
 
-// Delivery platforms collect card payments and deduct their commission on all orders.
-function savePlatform(id, body) {
-  if (id !== null && (!Number.isInteger(id) || id <= 0)) throw new HttpError(400, messageText('Choose a delivery platform'));
-  const name = str(body.name, 50);
-  if (!name) throw new HttpError(400, messageText('Enter the platform name'));
-  if (db.prepare('SELECT 1 FROM delivery_platforms WHERE name = ? AND id != ?').get(name, id || 0)) throw new HttpError(409, messageText('A platform with that name already exists'));
-  const percent = v => {
-    const n = Number(v);
-    if (!Number.isFinite(n) || n < 0 || n > 100) throw new HttpError(400, messageText('Enter a percentage from 0 to 100'));
-    return round2(n);
-  };
-  const offers = {};
-  for (const [item, value] of Object.entries(body.offer_items || {})) {
-    if (!db.prepare('SELECT 1 FROM items WHERE id = ?').get(Number(item))) continue;
-    offers[item] = value == null || value === '' ? null : percent(value);
-  }
-  const schedule = body.payout_schedule ?? (id ? getPlatform(id).payout_schedule : 'monthly');
-  if (!['daily', 'weekly', 'monthly'].includes(schedule)) throw new HttpError(400, messageText('Choose a valid payout schedule'));
-  const fields = [name, body.active === false ? 0 : 1, percent(body.commission ?? 0), percent(body.discount ?? 0),
-    body.offer_on ? 1 : 0, Object.keys(offers).length ? JSON.stringify(offers) : null, schedule];
-  if (!id && name.toLowerCase() === 'talabat' && !db.prepare('SELECT 1 FROM delivery_platforms WHERE id=1').get()) {
-    id = 1;
-    db.prepare('INSERT INTO delivery_platforms(id,name,active,commission,discount,offer_on,offer_items,payout_schedule) VALUES (1,?,?,?,?,?,?,?)').run(...fields);
-  } else if (id) {
-    getPlatform(id);
-    db.prepare('UPDATE delivery_platforms SET name=?, active=?, commission=?, discount=?, offer_on=?, offer_items=?, payout_schedule=? WHERE id=?').run(...fields, id);
-  } else id = Number(db.prepare('INSERT INTO delivery_platforms(name,active,commission,discount,offer_on,offer_items,payout_schedule) VALUES (?,?,?,?,?,?,?)').run(...fields).lastInsertRowid);
-  broadcast('settings'); return getPlatform(id);
-}
-route('POST', '/api/talabat/platforms', [], ({ body }) => savePlatform(null, body));
-route('PUT', '/api/talabat/platforms/:id', [], ({ params, body }) => savePlatform(Number(params.id), body));
-
-// Weeks run Monday through Sunday in the café's local calendar. Store the rule on each
-// order and payout so a new provider contract never moves earlier sales between periods.
-const payoutSchedules = ['daily', 'weekly', 'monthly'];
-function periodStart(day, schedule) {
-  if (!isDate(day)) throw new HttpError(400, messageText('Choose a valid payout period'));
-  const d = new Date(day + 'T12:00:00Z');
-  if (!Number.isFinite(d.getTime()) || d.toISOString().slice(0, 10) !== day) throw new HttpError(400, messageText('Choose a valid payout period'));
-  if (schedule === 'monthly') return day.slice(0, 7) + '-01';
-  if (schedule === 'weekly') d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7);
-  return d.toISOString().slice(0, 10);
-}
-route('GET', '/api/talabat', [], platformHistory);
-route('POST', '/api/talabat/payouts', [], ctx => recordPayout(ctx));
-route('DELETE', '/api/talabat/payouts/:id', [], ctx => removePayout(ctx));
-
 // --- Your money: how much CASH and how much BANK / online money there is, worked out from everything recorded in crft Play ---
-// Cash   = cash sales (+ Talabat cash) + cash put in the drawer − cash taken out − expenses paid in cash + Talabat payments received in cash ± counted shortages/overs.
-// Bank   = card + online sales + Talabat payments received by transfer − expenses paid by bank.
+// Cash   = cash sales + cash put in the drawer − cash taken out − expenses paid in cash ± counted shortages/overs.
+// Bank   = card + online sales − expenses paid by bank.
 // crft Play can't know what you had before you started using it, so the owner can "correct" either figure with what they really counted; the difference is kept as a fixed adjustment.
 db.exec(`CREATE TABLE IF NOT EXISTS money_checks (id INTEGER PRIMARY KEY, created_at TEXT NOT NULL DEFAULT (datetime('now')), kind TEXT NOT NULL, counted REAL NOT NULL, computed REAL NOT NULL, user_id INTEGER)`);
 route('GET', '/api/money', [], () => moneyPosition());
@@ -1684,7 +1426,7 @@ const { range, addDays, dayDiff, staffTaken, activityFor } = require('./backend/
   db, inDays, currencyDigits, roundMoney,
 });
 
-route('GET', '/api/reports/overview', [], ({ query, user }) => reportOverview(...range(query),user));
+route('GET', '/api/reports/overview', [], ({ query }) => reportOverview(...range(query)));
 route('GET', '/api/reports/payments', [], ctx => paymentSummary(ctx));
 route('GET', '/api/reports/lines', [], ctx => salesLines(ctx));
 route('GET', '/api/reports/export', [], ctx => salesExport(ctx));
@@ -1698,14 +1440,14 @@ function a4Page(body) {
   return { name, html: html.replace('<head>', `<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">`) };
 }
 route('POST', '/api/pdf', [], async ({ body }) => {
-  if (!global.kurPdf) throw new HttpError(400, messageText('Only the crft Play app on the café computer can make PDFs'));
+  if (!global.kurPdf) throw new HttpError(400, messageText('Only the crft Play app on the lounge computer can make PDFs'));
   const page = a4Page(body);
   return { raw: { type: 'application/pdf', data: await global.kurPdf(page.html), filename: page.name } };
 });
 route('POST', '/api/reports/telegram', [], async ({ body }) => {
   const cfg = waConfig();
   if (!waReady(cfg)) throw new HttpError(400, messageText('Telegram is not set up — add the bot in Settings → Telegram'));
-  if (!global.kurPdf) throw new HttpError(400, messageText('Only the crft Play app on the café computer can make PDFs'));
+  if (!global.kurPdf) throw new HttpError(400, messageText('Only the crft Play app on the lounge computer can make PDFs'));
   await tgSendDoc(cfg, { ...a4Page(body), caption: str(body.caption, 900) });
   return { ok: true };
 });
@@ -1728,16 +1470,16 @@ function userFromToken(token) {
 function asSessionUser(u) {
   if (u.role === 'owner') return { ...u, role: 'admin', owner: true, title: 'owner' };
   const cr = customRole(u.custom_role_id); // 👑 a role the owner made: its name and its own ticks
-  if (u.role === 'admin') return { ...u, owner: false, perms: permsOf(u), title: cr ? cr.name : 'manager' };
-  return { ...u, owner: false, perms: permsOf(u), title: cr ? cr.name : u.role === 'staff' ? 'employee' : u.role }; // 'waiter' keeps its own role: it passes no ['cashier'] check, only the few routes that name it
+  if (u.role === 'admin') return { ...u, owner: false, perms: permsOf(u), title: cr ? roleTitle(cr.name) : 'manager' };
+  return { ...u, owner: false, perms: permsOf(u), title: cr ? roleTitle(cr.name) : u.role === 'staff' ? 'employee' : u.role }; // 'waiter' keeps its own role: it passes no ['cashier'] check, only the few routes that name it
 }
 
 // Only pages that reached crft Play as "localhost" / 127.0.0.1 are answered. A web page open in a browser on this PC could otherwise point its own
 // domain name at 127.0.0.1 ("DNS rebinding") and talk to crft Play — read the staff list, try passwords.
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 // Remote access (Settings → "Let other computers open crft Play", or KUR_LAN=1) — e.g. an owner opening crft Play from home through Tailscale. crft Play then also
-// listens on the network, but only answers addresses that can't come straight from the internet: this PC, the café Wi-Fi (private ranges) and
-// Tailscale (100.64.0.0/10 and fd7a:115c:a1e0::/48 — the private link between the café PC and the owner's laptop). The address typed must be a
+// listens on the network, but only answers addresses that can't come straight from the internet: this PC, the lounge Wi-Fi (private ranges) and
+// Tailscale (100.64.0.0/10 and fd7a:115c:a1e0::/48 — the private link between the lounge PC and the owner's laptop). The address typed must be a
 // plain IP, this PC's name or a Tailscale name (*.ts.net), so a web page's own domain name can never be pointed at crft Play. Read when crft Play starts.
 const REMOTE = process.env.KUR_LAN === '1' || db.prepare(`SELECT value FROM settings WHERE key = 'remote_access'`).get()?.value === '1';
 const isLoopback = ip => /^(::1|127\.|::ffff:127\.)/.test(String(ip || ''));
@@ -1758,7 +1500,7 @@ const server = http.createServer(async (req, res) => {
   try {
     if (!allowedRequest(req)) return send(res, 403, 'Forbidden', { 'Content-Type': 'text/plain' });
     const url = new URL(req.url, 'http://localhost');
-    // a customer's phone page from crft.live/m/<café>/… : remote-link.js marks it (x-crft-guest) and sends nothing else this way
+    // a customer's phone page from crft.live/m/<lounge>/… : remote-link.js marks it (x-crft-guest) and sends nothing else this way
     if (url.pathname === '/guest' || url.pathname.startsWith('/guest/')) {
       if (!req.headers['x-crft-guest'] || !isLoopback(req.socket.remoteAddress) || !phone) return send(res, 404, 'Not found', { 'Content-Type': 'text/plain' });
       return await phone.guestHandler(req, res, url.pathname.slice(6) || '/', url.searchParams);
@@ -1777,7 +1519,7 @@ const HOST = REMOTE ? '0.0.0.0' : '127.0.0.1'; // this computer only, unless rem
 server.on('error', e => logError('http server error', e));
 server.listen(PORT, HOST, () => {
   console.log('\n  🎮  crft Play is running\n');
-  console.log(`  On this computer:  http://localhost:${PORT}${REMOTE ? '   (remote access on: café Wi-Fi and Tailscale can open it too)' : ''}\n`);
+  console.log(`  On this computer:  http://localhost:${PORT}${REMOTE ? '   (remote access on: lounge Wi-Fi and Tailscale can open it too)' : ''}\n`);
 });
 // Settings → remote access: is it on, and which addresses can another computer type to reach this one (Tailscale's 100.x first)
 route('GET', '/api/remote-info', [], ({ user, req }) => {
@@ -1793,35 +1535,33 @@ route('GET', '/api/remote-info', [], ({ user, req }) => {
 });
 
 // 📱 the phone pages — QR order tracking, the Orders board, the phone menu and phone orders — live in phone.js
-const reporting = require('./cafe-reports')({db, inDays, roundMoney, offerMap, q4, addCol});
+const reporting = require('./backend/reports/breakdown')({db, inDays, roundMoney, q4});
 const { resolveItemLines } = require('./backend/orders/item-lines')({
-  db, messageText, itemSizes, sizeUses, realUses, getSettings, isStocked, q4, weightLabel,
-  cafe: { packageLine: (...args) => cafe.packageLine(...args) },
+  db, messageText, itemSizes, sizeUses, realUses, getSettings, isStocked, q4,
 });
 require('./staff-drinks')({ db, addCol, route, tx, can, needAbility, HttpError, messageText, itemSizes,
   resolveItemLines, moveStock, requireOwnShift, addDays, broadcast, getSettings, nextOrderNumber, orderFull, queueOrderSlips,
   notify: (drink, left, number) => waNotify('important', `☕ مشروبات مجانية للموظفين #${String(number).padStart(3, '0')}\n${drink.employee} · ${drink.qty} × ${drink.drink}\nالمتبقي ${left} · التكلفة ${arMoney(drink.cost)}\nسجّلها ${drink.cashier} · وردية #${drink.shift_id} · ${waWhen()}`) });
-const cafe = require('./cafe-service')({db, reporting, addCol, route, tx, can, getSettings, HttpError, messageText, str,
-  roundMoney, q4, isStocked, currentShift, requireOwnShift, orderFull, payOrder, payParts, moveStock,
-  inDays, broadcast, queueOrderSlips, OPEN_TABLE, planAllows});
+const offers = require('./backend/menu/offers')({ db, addCol, route, can, getSettings, HttpError, messageText, str, roundMoney, broadcast });
+const playtime = require('./backend/reports/playtime')({ db, inDays, roundMoney }); // 🎮 the rooms in the reports
 // Construct report readers after their providers. Route callbacks above resolve them on request.
-const { saleCosts, reportTotals, reportOverview, marketReport } = require('./backend/reports/profit')({
-  db, roundMoney, currencyDigits, FEE_METHODS, inDays, OPEN_TAB, OWED, STOCKED_SQL, itemSizes,
-  range, addDays, dayDiff, staffTaken, activityFor, moneyPosition, moneyFlows, expenseBook, reporting, cafe,
+const { saleCosts, reportTotals, reportOverview } = require('./backend/reports/profit')({
+  db, roundMoney, currencyDigits, FEE_METHODS, inDays, OPEN_TAB, OWED,
+  addDays, dayDiff, staffTaken, activityFor, moneyPosition, moneyFlows, expenseBook, reporting, playtime,
 });
 require('./backend/reports/dashboard')({
-  db, route, ownerOnly, can, range, activityFor, reportTotals, reporting, addDays, dayDiff, getSettings,
+  db, route, ownerOnly, can, range, activityFor, reportTotals, reporting, playtime, addDays, dayDiff, getSettings,
   STOCKED_SQL, itemSizes, sizeUses, realUses, roundMoney, HttpError, messageText,
 });
 const { paymentSummary, salesLines, salesExport, cashierSales } = require('./backend/reports/sales')({
   db, inDays, range, reporting, reportOverview, roundMoney, selectedMethod, messageText, FEE_METHODS, paymentNames, getSettings,
 });
-phone = require('./phone.js')({ currencyDigits, db, route, getSettings, HttpError, str, roundMoney, addCol, broadcast, orderFull, currentShift, logError, menuQuery, cafe, booking: () => bookings.guestPages });
+phone = require('./phone.js')({ currencyDigits, db, route, getSettings, HttpError, str, roundMoney, addCol, broadcast, orderFull, currentShift, logError, menuQuery, needBoard, boardOn, offers, booking: () => bookings.guestPages });
 
 /* ---------- 🌐 the online menu: crft.live/m/<name> ----------
    The same menu as the 📋 phone menu (phone.publicMenu: what's on the menu, today's prices, sold out), but on the internet, so customers
-   open it on mobile data — no café Wi-Fi, no fixed address, no port. online-menu.js sends it to crft.live when it changes (checked every
-   2 minutes) and takes it down when switched off. Ordering from the phone stays on the café Wi-Fi (phone.js): orders must reach this PC. */
+   open it on mobile data — no lounge Wi-Fi, no fixed address, no port. online-menu.js sends it to crft.live when it changes (checked every
+   2 minutes) and takes it down when switched off. Ordering from the phone stays on the lounge Wi-Fi (phone.js): orders must reach this PC. */
 const { qrDataUri } = require('./qr.js');
 onlineMenu = require('./online-menu.js')({
   app: 'play',
@@ -1835,7 +1575,7 @@ onlineMenu = require('./online-menu.js')({
   menu: () => {
     const m = phone.publicMenu();
     return {
-      name: m.cafe, currency: cafeCurrency, lang: getSettings().language, logo: getSettings().receipt_logo,
+      name: m.cafe, currency: shopCurrency, lang: getSettings().language, logo: getSettings().receipt_logo,
       sections: [...bookings.guestPages.sections(db), ...m.categories.map(c => ({ title: c.name, items: m.items.filter(i => i.category_id === c.id)
         .map(i => ({ name: i.name, description: i.description, photo: i.photo, price: i.price, soldOut: i.sold_out, options: [...(i.sizes || []).slice(1).map(z => ({ name: z.name, price: roundMoney(z.price - i.price) })), ...i.options.map(o => ({ name: o.name, price: o.price }))] })) }))],
     };
@@ -1847,7 +1587,7 @@ route('POST', '/api/online-menu/publish', [], async () => { await onlineMenu.syn
 route('GET', '/api/online-menu/check', [], ({ query }) => onlineMenu.available(query.slug));
 
 /* ---------- 🔗 open from home with a link: remote.crft.live ----------
-   The owner opens remote.crft.live in any browser, signs in with this café's crft account and then with his own crft Play
+   The owner opens remote.crft.live in any browser, signs in with this lounge's crft account and then with his own crft Play
    account, and uses this till live. remote-link.js keeps one connection open from this PC to crft.live (it dials out:
    nothing here listens on the internet) and passes each request to this server as 127.0.0.1. The installed Max till connects automatically. */
 function websiteOwnerEnabled() {
@@ -1865,13 +1605,13 @@ const remoteLink = require('./remote-link.js')({
 });
 route('GET', '/api/remote-link', [], () => remoteLink.status());
 
-// Attendance times are UTC. Schedule windows use café local time.
+// Attendance times are UTC. Schedule windows use lounge local time.
 db.exec(`CREATE TABLE IF NOT EXISTS attendance (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, clock_in TEXT NOT NULL, clock_out TEXT, note TEXT NOT NULL DEFAULT '',
   edited_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')));
 CREATE INDEX IF NOT EXISTS idx_attendance_user ON attendance(user_id, clock_in);`);
 const MAX_ATT_HOURS = 16; // a clock-out forgotten for days counts at most this much (and is flagged) until someone fixes it
 const attMinutes = a => { const raw = Math.max(0, ((a.clock_out ? utcMs(a.clock_out) : Date.now()) - utcMs(a.clock_in)) / 60000); return { minutes: Math.round(Math.min(raw, MAX_ATT_HOURS * 60)), capped: raw > MAX_ATT_HOURS * 60 }; };
-// One daily window per employee, in the café PC's local time. Save the rule
+// One daily window per employee, in the lounge PC's local time. Save the rule
 // with each arrival so changes to tomorrow's schedule never reprice yesterday.
 db.exec(`CREATE TABLE IF NOT EXISTS clock_rules (
   user_id INTEGER PRIMARY KEY, opens TEXT NOT NULL, due TEXT NOT NULL, ends TEXT NOT NULL,
@@ -1940,14 +1680,14 @@ function attendanceDetails(a) {
 }
 // Clock and record management use the existing shared time and payroll calculations above.
 const {
-  clockIn, todayMinutes, fmtMin, clockScreen, recordClock, attendanceReport,
+  clockIn, todayMinutes, clockScreen, recordClock, attendanceReport,
   addAttendance, editAttendance, endAttendance, deleteAttendance,
 } = require('./backend/operations/attendance')({
   db, messageText, broadcast, can, canSetClock, utcMs: value => utcMs(value), clockTiming, attMinutes, attendanceDetails,
   failures, recordPasswordFailure, pinMatches, waNotify, waWhen: () => waWhen(),
 });
-route('GET', '/api/clock', ALL, clockScreen);
-route('POST', '/api/clock', ALL, recordClock);
+route('GET', '/api/clock', true, clockScreen);
+route('POST', '/api/clock', true, recordClock);
 route('GET', '/api/attendance', [], attendanceReport);
 route('POST', '/api/attendance', [], addAttendance);
 route('PUT', '/api/attendance/:id', [], editAttendance);
@@ -1977,7 +1717,7 @@ const { staffTab, tabDrinks, tabGroup, tabRules, saveTabRules, autoTabDeduct, pr
   db, tx, OPEN_TAB, OWED, roundMoney, num, getSettings, managerDiscount, HttpError, messageText, round2, broadcast,
   recalc, currencyDigits,
 });
-// drinks already on a cashier's / barista's tab (from before this rule, or a staff member whose role changed) are taken off their pay at start-up
+// drinks already on a staff member's tab (from before this rule, or a staff member whose role changed) are taken off their pay at start-up
 try { tx(() => { for (const r of db.prepare(`SELECT o.id FROM orders o WHERE o.payroll_item_id IS NULL AND ${OPEN_TAB}`).all()) autoTabDeduct(r.id, null); }); }
 catch (e) { logError('autoTabDeduct at start-up', e); }
 const MAX_SHIFT_HOURS = 16; // a shift left open for days must not pay for days: it counts at most this many hours (and is flagged)
@@ -1996,7 +1736,7 @@ route('POST', '/api/payroll/reopen', [], ctx => reopenPayroll(ctx));
 // Historical detail reports also need the attendance helpers and payroll labels defined above.
 const { openDrawer, showShiftProfit, shiftSummary, ownShift } = require('./backend/payments/drawer')({
   db, messageText, roundMoney, round2, q4, utcMs, can, able, currentShift, requireOwnShift, shiftLabelText, shiftLabelAr,
-  saleCosts, reporting, cafe,
+  saleCosts, reporting,
 });
 const { historicalShifts, lastClosedShift, reportDetails } = require('./backend/reports/history')({
   db, range, inDays, currencyDigits, shiftSummary, showShiftProfit, shiftLabelText,
@@ -2010,12 +1750,12 @@ const { copyDir, copyLast, makeBackup, setBackupFolder, copyNow, getBackupInfo, 
 });
 
 /* ---------- Telegram alerts to the owners ----------
-   Sent by the café's Telegram bot to the owner's chat or the owners' group (Settings → Telegram). The names below still say "wa" (from when
+   Sent by the lounge's Telegram bot to the owner's chat or the owners' group (Settings → Telegram). The names below still say "wa" (from when
    these were WhatsApp alerts) — waNotify, waConfig, /api/whatsapp — but everything goes through Telegram now.
    Messages go out in the background; a failure is logged and never slows or breaks a sale. */
 // The owners' messages are in Arabic (names of staff, items and suppliers stay as they were typed). Digits stay 0-9 so amounts read at a glance.
 const waWhen = (d = new Date()) => d.toLocaleString('ar-u-nu-latn', { weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true });
-const arabicCurrency = () => currencyRules.arabicLabel(cafeCurrency);
+const arabicCurrency = () => currencyRules.arabicLabel(shopCurrency);
 const arMoney = n => roundMoney(n).toFixed(currencyDigits()) + ' ' + arabicCurrency();
 const AR_WASTE = { spillage: 'انسكاب', expired: 'منتهي الصلاحية', damaged: 'تالف', preparation: 'هدر تحضير', other: 'أخرى', return: 'مرتجع' };
 const AR_REMAKE = { wrong_order: 'طلب خطأ', spilled: 'انسكب / وقع', unhappy: 'العميل غير راضٍ', other: 'أخرى' };
@@ -2040,27 +1780,27 @@ function tgSendDoc(...a) { return tgCall('tgSendDoc', a); }
 function pdfShift(...a) { if (!telegram) throw new Error('Telegram is still starting'); return telegram.pdfShift(...a); }
 const { placeOrder } = require('./backend/orders/placement')({
   customerForSale,
-  db, tx, messageText, getSettings, roundMoney, getPlatform, offerMap, nextOrderNumber, orderServiceRate,
-  waitersOn, currentShift, requireOwnShift, requireTabs, planAllows, restaurantPlan, requireRestaurantPlan,
-  hasStaffLines, STAFF_TAB, checkDiscount, needAbility, can, cafe, addItems, recalc, enforceDiscountCap,
+  db, tx, messageText, getSettings, roundMoney, nextOrderNumber, orderServiceRate,
+  waitersOn, currentShift, requireOwnShift, requireTabs,
+  hasStaffLines, STAFF_TAB, checkDiscount, needAbility, can, offers, addItems, recalc, enforceDiscountCap,
   autoTabDeduct, stockWarnings, orderFull, payOrder, queueNewOrder, broadcast, staffAlert, waNotify, arMoney, waWhen,
 });
-const { moveTableOrders, sendCourse, splitOrder, fireHeld } = require('./backend/orders/table-service')({
-  db, tx, messageText, orderFull, queueOrderSlips, broadcast, waitersOn, paidSoFar, nextOrderNumber,
-  cafe, q4, moveStock, roundMoney, recalc,
+const { moveTableOrders, splitOrder } = require('./backend/orders/table-service')({
+  db, tx, messageText, orderFull, broadcast, paidSoFar, nextOrderNumber,
+  q4, moveStock, roundMoney, recalc,
 });
 const { billRev, payTable } = require('./backend/payments/table-bills')({
-  db, tx, messageText, roundMoney, OPEN_TABLE, requireTabs, fireHeld, validMethods, payParts, payOrder, owedOn,
+  db, tx, messageText, roundMoney, OPEN_TABLE, requireTabs, validMethods, payParts, payOrder, owedOn,
   orderFull, broadcast, autoTabDeduct, STAFF_TAB, waNotify, arMoney, waWhen,
 });
 const { approvers, checkApprover, returnSome } = require('./backend/payments/refunds')({
   db, messageText, roundMoney, managerPerms, failures, pinMatches, recordPasswordFailure, logLogin, deferAudit,
-  isTaxInvoice, requireOwnShift, can, returnLine, recalc, getPlatform, reporting,
+  isTaxInvoice, requireOwnShift, can, returnLine, recalc, reporting,
 });
 const { viewCurrentShift, openShift, addMovement, editMovement, deleteMovement, closeShift, renameShift } = require('./backend/payments/shifts')({
   db, tx, messageText, roundMoney, utcMs, getSettings, currentShift, blindShift, shiftSummary, showShiftProfit, ownShift,
   newShiftLabel, restartsNumbers, shiftList, shiftLabelAr, ORDERS_BEFORE, OPEN_TABLE, validMethods, paymentNames,
-  expenseBook, cafe, broadcast, waNotify, waConfig, waReady, tgSendDoc, pdfShift, logError, arMoney, waWhen,
+  expenseBook, broadcast, waNotify, waConfig, waReady, tgSendDoc, pdfShift, logError, arMoney, waWhen,
 });
 const { settleTab } = require('./backend/payments/tabs')({
   db, tx, messageText, roundMoney, accountRow, OPEN_TAB, validMethods, paymentNames, payParts, payOrder, owedOn,
@@ -2068,23 +1808,23 @@ const { settleTab } = require('./backend/payments/tabs')({
 });
 const { ingredientUse, wasteTakenOff, remakeOrder } = require('./backend/inventory/order-waste')({
   db, tx, q4, moveStock, currentShift, orderFull, HttpError, messageText, REMAKE_REASONS, str, itemSizes,
-  sizeUses, cafe, realUses, AR_REMAKE, stockWarnings, getSettings, queueChangeSlips, broadcast, waNotify, waWhen,
+  sizeUses, realUses, AR_REMAKE, stockWarnings, getSettings, queueChangeSlips, broadcast, waNotify, waWhen,
 });
 const { appendItems, updateOrder, replaceItems } = require('./backend/orders/editing')({
   db, tx, messageText, orderFull, broadcast, editableOrder, hasStaffLines, needAbility, STAFF_TAB, staffLines,
   addItems, recalc, priceOpenTab, printEditedOrder, staffAlert, checkDiscount, getSettings, orderServiceRate,
-  enforceDiscountCap, can, notBelowPaid, cafe, waitersOn, orderStarted, checkApprover, ingredientUse,
+  enforceDiscountCap, can, notBelowPaid, waitersOn, orderStarted, checkApprover, ingredientUse,
   isTaxInvoice, requireOwnShift, autoTabLine, validMethods, restoreStock, wasteTakenOff, repriceTabOrder,
-  roundMoney, getPlatform, paymentNames, reporting, marketEvent, stockWarnings, waNotify, arMoney, waWhen,
+  roundMoney, paymentNames, reporting, stockWarnings, waNotify, arMoney, waWhen,
 });
 const { cancelOrder } = require('./backend/orders/cancellation')({
-  db, tx, messageText, orderFull, broadcast, cafe, paidSoFar, currentShift, kitchenNotice, returnSome,
-  queueChangeSlips, getSettings, marketEvent, waNotify, arMoney, waWhen, orderStarted, can, checkApprover,
+  db, tx, messageText, orderFull, broadcast, paidSoFar, currentShift, kitchenNotice, returnSome,
+  queueChangeSlips, getSettings, waNotify, arMoney, waWhen, orderStarted, can, checkApprover,
   validMethods, roundMoney, returnLine, wasteReturned, restoreStock, isTaxInvoice, issueCreditNote, reporting,
 });
 // ---------- 🎮 the lounge: rooms with a clock, packages, reservations ----------
 lounge = require('./backend/lounge/rooms')({
-  db, tx, route, addCol, broadcast, getSettings, roundMoney, OPEN_TABLE, OWED, inDays,
+  db, tx, route, addCol, broadcast, getSettings, roundMoney, OPEN_TABLE, OWED,
   recalc, nextOrderNumber, enforceDiscountCap, needAbility, can, requireOwnShift, customerForSale, orderFull,
   removeTable, sameTableName, waNotify, arMoney, waWhen, planAllows,
 });
@@ -2095,9 +1835,9 @@ const { createIngredientCategory, editIngredientCategory, deleteIngredientCatego
   db, str, HttpError, messageText, broadcast, tx, num, round2, moveStock, waNotify, arQ, waWhen, ing,
   usedInRecipes, q4, activeIng, stockMode, realUses, applyAverageCost, stockWarnings,
 });
-const { payMethod, drawerOut, purchaseNames, movePurchaseToDrawer, paySuppliers, recordExpense, removeExpense, recordPayout, removePayout, reconcileBalances } = require('./backend/finance/settlements')({
+const { payMethod, drawerOut, purchaseNames, movePurchaseToDrawer, paySuppliers, recordExpense, removeExpense, reconcileBalances } = require('./backend/finance/settlements')({
   db, tx, currentShift, HttpError, messageText, roundMoney, str, num, waNotify, arMoney, waWhen, broadcast,
-  expenseBook, AR_EXPENSE, getPlatform, talabatAccount, isDate, payoutSchedules, periodStart, moneyFlows,
+  expenseBook, AR_EXPENSE, moneyFlows,
   moneyOffset, moneyPosition,
 });
 const { receivePurchase, recordWaste, adjustInventory, countInventory, correctOpeningStock, reconcileInventory, recordPurchase } = require('./backend/inventory/stock')({
@@ -2109,11 +1849,11 @@ const { saveRecipe, setProductRecipe, setReadyStock, saveReadyStock } = require(
   db, tx, num, HttpError, messageText, itemSizes, q4, sizeQty, broadcast, recordPurchase, moveStock,
 });
 const { monthlyPayroll, payrollDetail, settleStaffTab, payrollProfile, savePayrollProfile, addPayrollItem, removePayrollItem, payMonth, reopenPayroll } = require('./backend/payroll/monthly')({
-  db, tx, attendanceDetails, utcMs, MAX_SHIFT_HOURS, roundMoney, round2, cafe, PAY_ADD, PAY_DED, HttpError,
+  db, tx, attendanceDetails, utcMs, MAX_SHIFT_HOURS, roundMoney, round2, PAY_ADD, PAY_DED, HttpError,
   messageText, tabOwed, staffTab, tabRules, tabGroup, tabDrinks, paidSoFar, arMoney, waNotify, waWhen, broadcast,
   num, str,
 });
-telegram = require('./telegram.js')({ playing: () => lounge.playing(), expenseBook, reporting, arabicCurrency, currencyDigits, db, route, routes, getSettings, HttpError, str, roundMoney, q4, logError, currentShift, ing, shiftSummary, reportTotals, todayMinutes, fmtMin, inDays, utcMs, REMAKE_REASONS, waConfig, waReady, arMoney, waWhen, arQ, AR_UNIT, AR_WASTE, AR_REMAKE, AR_EXPENSE, AR_METHOD });
+telegram = require('./telegram.js')({ playing: () => lounge.playing(), playtime, expenseBook, reporting, arabicCurrency, currencyDigits, db, route, routes, getSettings, HttpError, str, roundMoney, q4, logError, currentShift, ing, shiftSummary, reportTotals, todayMinutes, inDays, utcMs, REMAKE_REASONS, waConfig, waReady, arMoney, waWhen, arQ, AR_UNIT, AR_WASTE, AR_REMAKE, AR_EXPENSE, AR_METHOD });
 for (const [name, args] of telegramWaiting.splice(0)) { try { telegram[name](...args); } catch (e) { logError('telegram (queued)', e); } }
 route('PUT', '/api/backup/copy', [], setBackupFolder);
 route('POST', '/api/backup/copy', [], copyNow);

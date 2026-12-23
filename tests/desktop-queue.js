@@ -24,7 +24,7 @@ test('restart marks interrupted output uncertain, emits queued jobs once and pre
       "INSERT INTO order_print_jobs(order_id,copy,title,html,paper,status) VALUES(1,?,?,'<p>Tea</p>','80',?)"
     );
     insert.run('customer', 'previous', 'sending');
-    insert.run('ticket', 'barista-1', 'queued');
+    insert.run('ticket', 'buffet-1', 'queued');
     insert.run('customer', 'receipt-1', 'queued');
   } finally {
     db.close();
@@ -40,7 +40,7 @@ test('restart marks interrupted output uncertain, emits queued jobs once and pre
   assert.deepEqual(
     jobs.map((j) => [j.title, j.opts.printer]),
     [
-      ['barista-1', 'Kitchen'],
+      ['buffet-1', 'Kitchen'],
       ['receipt-1', 'Front'],
     ]
   );

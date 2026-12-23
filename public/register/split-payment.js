@@ -13,7 +13,6 @@ function paymentName(id) {
   return id === 'other' ? state.settings.transfer_label || tr('Bank transfer') : tr(id);
 }
 const acceptsCard = () => state.settings.payment_methods.some((m) => m.active && m.id === 'card');
-const acceptsTransfer = () => state.settings.payment_methods.some((m) => m.active && m.id !== 'card');
 const paymentChoices = (escaped = true) => [
   ['cash', tr('💵 Cash')],
   ...state.settings.payment_methods

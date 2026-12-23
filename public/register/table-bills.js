@@ -102,25 +102,14 @@ function splitOrderModal(t, o) {
   });
 }
 async function tablePayModal(t, orders, total, parent) {
-  let method = 'cash',
-    heldChoice = null;
-  const held = orders.filter((o) => o.prep === 'held'); // ⏸ courses not sent yet: the cashier decides what happens to them
-  const paying = () => (heldChoice === 'leave' ? orders.filter((o) => o.prep !== 'held') : orders);
-  const due = () => roundMoney(paying().reduce((a, o) => a + (o.owed ?? o.total), 0)); // ✂ part of a bill already paid: only the rest
+  let method = 'cash';
+  const due = () => roundMoney(orders.reduce((a, o) => a + (o.owed ?? o.total), 0)); // ✂ part of a bill already paid: only the rest
   const accounts = (await api('/api/accounts').catch(() => [])).filter((a) => a.active);
   const m = modal({
     title: ui`Pay — ${esc(t.name)}`,
     returnTo: () => $(`[data-table="${t.id}"]`),
     body: ui`
     <div class="row spread" style="margin-bottom:14px"><span class="muted">Amount due</span><b style="font-size:32px;color:var(--maroon)" id="tp-due">${money(total)}</b></div>
-    ${
-      held.length
-        ? ui`<fieldset class="existing" style="border:2px solid var(--info);margin:0 0 12px"><legend style="font-weight:700;padding:0 4px">⏸ On hold — not sent to the barista yet</legend>
-      <div class="muted" style="font-size:13px;margin-bottom:6px">${held.map((o) => `${orderNo(o.number)} · ${esc(o.items.map((i) => i.qty + '× ' + i.name).join(', '))} · ${money(o.total)}`).join('<br>')}</div>
-      <label class="check" style="margin-bottom:4px"><input type="radio" name="tp-held" value="send"> 🔥 Send to the barista now, and pay for it</label>
-      <label class="check"><input type="radio" name="tp-held" value="leave"> Leave it on the table — pay the rest now</label></fieldset>`
-        : ''
-    }
     <div class="row wrap" style="gap:8px;margin:-6px 0 12px"><button class="btn" type="button" id="tp-split" title="Part cash, part card · split equally · each pays for what they had">✂ Split the bill</button>${orders.some((o) => o.paid_so_far) ? ui`<span class="muted">Already paid: ${money(roundMoney(orders.reduce((a, o) => a + (o.paid_so_far || 0), 0)))}</span>` : ''}</div>
     <div class="field"><label>Payment method</label><div class="chips" id="tp-m">${[...paymentChoices(), ...(tabsOn() ? [['tab', tr('🧾 Pay later')]] : [])].map(([k, l]) => `<div class="chip ${k === method ? 'on' : ''}" data-m="${k}">${l}</div>`).join('')}</div></div>
     <div id="tp-tab" class="field hidden"><label for="tp-name">Who pays later?</label><input id="tp-name" name="tabname" list="tp-names" maxlength="60" autocomplete="off" placeholder="Type a name, or pick someone who already has a tab">
@@ -136,9 +125,8 @@ async function tablePayModal(t, orders, total, parent) {
     const ok = $('#tp-ok', m.el),
       tab = method === 'tab';
     ok.textContent = tab ? tr('🧾 Put on tab') : tr('Confirm payment');
-    ok.disabled = (tab && !nameBox.value.trim()) || (held.length && !heldChoice) || !paying().length;
+    ok.disabled = (tab && !nameBox.value.trim());
     $('#tp-due', m.el).textContent = money(due());
-    $('#tp-split', m.el).disabled = (held.length && !heldChoice) || !paying().length;
     const a = known();
     $('#tp-who', m.el).textContent =
       !tab || !nameBox.value.trim()
@@ -153,14 +141,7 @@ async function tablePayModal(t, orders, total, parent) {
   };
   upd();
   if (!matchMedia('(pointer:coarse)').matches)
-    (held.length ? $('[name=tp-held]', m.el) : $('#tp-ok', m.el)).focus();
-  $$('[name=tp-held]', m.el).forEach(
-    (r) =>
-      (r.onchange = () => {
-        heldChoice = r.value;
-        upd();
-      })
-  );
+    $('#tp-ok', m.el).focus();
   $('#tp-m', m.el).onclick = (e) => {
     const c = e.target.closest('.chip');
     if (!c) return;
@@ -174,8 +155,7 @@ async function tablePayModal(t, orders, total, parent) {
   nameBox.oninput = upd;
   // ✂ split: each part is paid across the bill's orders, oldest first; the table stays open until the last part
   $('#tp-split', m.el).onclick = () => {
-    const list = paying(),
-      sent = heldChoice === 'send' ? held.map((o) => o.id) : [];
+    const list = orders;
     let ids = list.map((o) => o.id),
       first = true,
       last = null;
@@ -192,7 +172,6 @@ async function tablePayModal(t, orders, total, parent) {
           ...(first
             ? {
                 seen: Object.fromEntries(list.map((o) => [o.id, { rev: o.rev, total: o.total }])),
-                ...(sent.length ? { held: 'send' } : {}),
               }
             : {}),
         };
@@ -206,9 +185,6 @@ async function tablePayModal(t, orders, total, parent) {
           tableModal(t.id, e.message);
           throw e;
         }
-        if (first && sent.length && state.settings.auto_print === '1' && window.kurDesktop)
-          for (const o of r.orders.filter((x) => sent.includes(x.id)))
-            printSale(o, 'ticket').catch((e) => toast(e.message, 'err'));
         first = false;
         last = r;
         ids = r.orders.filter((o) => o.payment_status === 'unpaid').map((o) => o.id); // the orders still open on this bill
@@ -229,7 +205,7 @@ async function tablePayModal(t, orders, total, parent) {
           else if (state.settings.auto_print === '1' && window.kurDesktop)
             printTableBill(t, orders, { method: 'mixed', total }).catch((e) => toast(e.message, 'err'));
         } else if (last)
-          toast(ui`${t.name}: ${money(last.owed)} still to pay — it stays on the table`, 'err', 7000);
+          toast(ui`${t.name}: ${money(last.owed)} still to pay — it stays on the bill`, 'err', 7000);
         await views.tables.refresh();
       },
     });
@@ -238,13 +214,11 @@ async function tablePayModal(t, orders, total, parent) {
     if (e.key === 'Enter') $('#tp-ok', m.el).click();
   };
   $('#tp-ok', m.el).onclick = safe(async () => {
-    const list = paying(),
-      sent = heldChoice === 'send' ? held.map((o) => o.id) : [];
+    const list = orders;
     // the bill as it was shown: if another device changes any of these orders before this reaches the till, nothing is charged
     const base = {
       order_ids: list.map((o) => o.id),
       seen: Object.fromEntries(list.map((o) => [o.id, { rev: o.rev, total: o.total }])),
-      ...(sent.length ? { held: 'send' } : {}),
     };
     let r;
     try {
@@ -265,10 +239,6 @@ async function tablePayModal(t, orders, total, parent) {
     }
     m.close();
     parent.close();
-    // a course sent from here prints its ticket now (the café PC prints for itself; tablets and phones go through the café printer queue on the server)
-    if (sent.length && state.settings.auto_print === '1' && window.kurDesktop)
-      for (const o of r.orders.filter((x) => sent.includes(x.id)))
-        printSale(o, 'ticket').catch((e) => toast(e.message, 'err'));
     if (method === 'tab') {
       toast(
         r.payroll
@@ -285,7 +255,7 @@ async function tablePayModal(t, orders, total, parent) {
     const summary = {
       title: tr('Payment complete'),
       body: ui`<div style="text-align:center"><div style="font-size:44px">✅</div><h2>${money(r.total)}</h2>
-        <p class="muted">${esc(t.name)} · ${esc(method === 'other' ? transferLabel() : paymentName(method))}${r.left ? ui` · ${r.left} order${r.left > 1 ? 's' : ''} still open on this table` : ''}${r.sent ? ui` · 🔥 ${r.sent} sent to the barista` : ''}</p></div>`,
+        <p class="muted">${esc(t.name)} · ${esc(method === 'other' ? transferLabel() : paymentName(method))}${r.left ? ui` · ${r.left} order${r.left > 1 ? 's' : ''} still open on this table` : ''}${r.sent ? ui` · 🔥 ${r.sent} sent to the buffet` : ''}</p></div>`,
       returnTo: () => $(`[data-table="${t.id}"]`),
     };
     const print = () => printTableBill(t, r.orders, { method, total: r.total });
@@ -327,8 +297,8 @@ async function printTableBill(t, orders, paid = null) {
   const rates = [...new Set(orders.filter((o) => o.service).map((o) => Number(o.service_rate)))];
   const row = (l, v) => `<div class="r"><span>${l}</span><span>${v}</span></div>`;
   const inner = ui`<div class="c">${slipLogo()}<b style="font-size:16px">${esc(s.cafe_name)}</b><br>${paid ? '' : ui('BILL')}</div><hr>
-    <div class="r" style="font-size:16px"><b>🍽 ${esc(t.name)}</b><span>${new Date().toLocaleString(document.documentElement.lang, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span></div>
-    <div>${tr('Dine in')} · ${orders.map((o) => orderNo(o.number)).join(' · ')}</div><hr>
+    <div class="r" style="font-size:16px"><b>🎮 ${esc(t.name)}</b><span>${new Date().toLocaleString(document.documentElement.lang, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span></div>
+    <div>${orders.map((o) => orderNo(o.number)).join(' · ')}</div><hr>
     ${[...lines.values()].map((l) => `<div class="r"><span>${l.qty} × ${esc(l.name)}</span><span>${money(l.unit * l.qty)}</span></div>${l.opts ? `<div>&nbsp;&nbsp;+ ${esc(l.opts)}</div>` : ''}`).join('')}<hr>
     ${row(tr('Subtotal'), money(sub))}${disc ? row(tr('Discount'), '-' + money(disc)) : ''}${service ? row(rates.length === 1 ? ui`Service (${rates[0]}%)` : tr('Service'), money(service)) : ''}${tax ? row(tr('Tax'), money(tax)) : ''}
     <div class="r" style="font-size:16px"><b>TOTAL</b><b>${money(total)}</b></div>
@@ -357,7 +327,7 @@ async function printTableBill(t, orders, paid = null) {
         : ''
     }
     ${!paid && add('paid_so_far') ? `<hr>${row(tr('Already paid'), '-' + money(add('paid_so_far')))}<div class="r" style="font-size:16px"><b>${esc(tr('LEFT TO PAY'))}</b><b>${money(add('owed'))}</b></div>` : ''}
-    ${paid && s.receipt_footer ? `<hr><div class="c">${esc(s.receipt_footer).replace(/\n/g, '<br>')}</div>` : ''}${paid ? CafeSlips.slipPicture(s) : ''}`;
+    ${paid && s.receipt_footer ? `<hr><div class="c">${esc(s.receipt_footer).replace(/\n/g, '<br>')}</div>` : ''}${paid ? OrderSlips.slipPicture(s) : ''}`;
   if (window.kurDesktop) {
     const res = await window.kurDesktop.print([{ title: 'table-' + t.name, html: printDoc(inner, paper) }], {
       printer: s.printer,

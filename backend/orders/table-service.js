@@ -8,12 +8,9 @@ module.exports = function tableService({
   tx,
   messageText,
   orderFull,
-  queueOrderSlips,
   broadcast,
-  waitersOn,
   paidSoFar,
   nextOrderNumber,
-  cafe,
   q4,
   moveStock,
   roundMoney,
@@ -37,32 +34,6 @@ module.exports = function tableService({
     return { moved };
   }
 
-  // 🔥 a held course (⏸ Hold when it was sent) goes to the kitchen now: its ticket prints and it joins the 🔔 Orders board as a new order
-  // the change from held to waiting is one conditional UPDATE, so a double tap or a retry sends it (and prints its tickets) once only
-  function fireHeld(req, id) {
-    if (
-      !db
-        .prepare(
-          "UPDATE orders SET prep = 'waiting', prep_at = datetime('now') WHERE id = ? AND prep = 'held' AND status != 'cancelled'"
-        )
-        .run(id).changes
-    )
-      throw new HttpError(400, messageText('This order is not on hold — it has already gone to the barista'));
-    return queueOrderSlips(req, orderFull(id), 'ticket');
-  }
-  function sendCourse({ params, user, req }) {
-    const id = Number(params.id);
-    const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
-    if (!o) throw new HttpError(404, messageText('Order not found'));
-    if (user.role === 'waiter' && (!waitersOn() || !o.table_id))
-      throw new HttpError(403, messageText('A waiter can only send orders that are on a table'));
-    const out = tx(() => fireHeld(req, id));
-    broadcast('prep');
-    broadcast('orders');
-    broadcast('tables');
-    return out;
-  }
-
   // ✂ split an unpaid order by item (every plan): the lines picked (all of a line, or some of its quantity) move to a new order — on the same table, if it
   // has one — so one guest can pay for what they had. Nothing is made again and nothing is printed: the stock used moves with the lines.
   class SplitPreview {
@@ -79,17 +50,12 @@ module.exports = function tableService({
       out = tx(() => {
         const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
         if (!o) throw new HttpError(404, messageText('Order not found'));
-        if (
-          o.payment_status !== 'unpaid' ||
-          o.account_id ||
-          o.status === 'cancelled' ||
-          o.channel === 'talabat'
-        )
+        if (o.payment_status !== 'unpaid' || o.account_id || o.status === 'cancelled')
           throw new HttpError(400, messageText('Only an unpaid order can be split'));
-        if (o.type === 'delivery' || o.promo_saving)
+        if (o.promo_saving)
           throw new HttpError(
             400,
-            messageText('Split this bill by amount to keep the offer or delivery fee.')
+            messageText('Split this bill by amount to keep the offer.')
           );
         if (paidSoFar(o.id) > 0)
           throw new HttpError(
@@ -132,7 +98,6 @@ module.exports = function tableService({
                 'discount_value',
                 'discount',
                 'edit_log',
-                'guests',
                 'split_from',
               ].includes(c)
           );
@@ -143,7 +108,6 @@ module.exports = function tableService({
             )
             .run(number, crypto.randomBytes(8).toString('hex'), id, id).lastInsertRowid
         );
-        cafe.copyCommission(id, nid);
         const ref = `Split from order #${String(o.number).padStart(3, '0')} to #${String(number).padStart(3, '0')}`;
         const lineCols = db
           .prepare('PRAGMA table_info(order_items)')
@@ -178,7 +142,7 @@ module.exports = function tableService({
           if (dry) continue;
           for (const r of db
             .prepare(
-              `SELECT ingredient_id, untracked, MAX(category) category, SUM(change) c, COALESCE(SUM(change * unit_cost) / NULLIF(SUM(change), 0), 0) uc FROM inventory_log WHERE order_item_id = ? AND id > ? AND category<>'packing_once' AND reason IN ('sale', 'sale_reversal') GROUP BY ingredient_id, untracked, category`
+              `SELECT ingredient_id, untracked, MAX(category) category, SUM(change) c, COALESCE(SUM(change * unit_cost) / NULLIF(SUM(change), 0), 0) uc FROM inventory_log WHERE order_item_id = ? AND id > ? AND reason IN ('sale', 'sale_reversal') GROUP BY ingredient_id, untracked, category`
             )
             .all(lid, since)) {
             const part = q4((r.c * q) / line.qty);
@@ -281,5 +245,5 @@ module.exports = function tableService({
     return out;
   }
 
-  return { moveTableOrders, sendCourse, splitOrder, fireHeld };
+  return { moveTableOrders, splitOrder };
 };

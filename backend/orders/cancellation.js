@@ -8,14 +8,12 @@ module.exports = function cancellation({
   messageText,
   orderFull,
   broadcast,
-  cafe,
   paidSoFar,
   currentShift,
   kitchenNotice,
   returnSome,
   queueChangeSlips,
   getSettings,
-  marketEvent,
   waNotify,
   arMoney,
   waWhen,
@@ -53,8 +51,6 @@ module.exports = function cancellation({
         if (o.status === 'cancelled') throw new HttpError(400, messageText('Already cancelled'));
         if (o.source === 'staff_drink')
           throw new HttpError(409, messageText('This order can no longer be edited'));
-        if (o.type === 'delivery' && o.payment_status === 'unpaid' && cafe.details(id)?.stage === 'delivered')
-          throw new HttpError(409, messageText('Collect the payment in Sales first.'));
         if (o.payment_status === 'unpaid' && paidSoFar(id) > 0)
           throw new HttpError(
             400,
@@ -121,12 +117,6 @@ module.exports = function cancellation({
               getSettings(),
               print_jobs
             );
-            if (getSettings().business_type === 'supermarket')
-              marketEvent(
-                user,
-                'refund',
-                '#' + o.number + ' · ' + some.names + ' · ' + some.amount + (note ? ' · ' + note : '')
-              );
             waNotify(
               'important',
               `↩️ مرتجع جزء من طلب #${o.number}\n${some.names}\nتم رد ${arMoney(some.amount)}\n${note ? 'السبب: ' + note + '\n' : ''}بواسطة ${user.name}${some.approvedBy ? ` · بموافقة ${some.approvedBy}` : ''} · ${waWhen()}`
@@ -187,7 +177,7 @@ module.exports = function cancellation({
           }
           for (const p of db
             .prepare(
-              `SELECT shift_id, SUM(amount + tip) s FROM order_payments WHERE order_id = ? AND method IN ('cash', 'talabat_cash') GROUP BY shift_id`
+              `SELECT shift_id, SUM(amount + tip) s FROM order_payments WHERE order_id = ? AND method = 'cash' GROUP BY shift_id`
             )
             .all(id))
             if (cs && p.shift_id !== cs.id && p.s > 0)
@@ -209,7 +199,7 @@ module.exports = function cancellation({
           for (const oi of db.prepare('SELECT * FROM order_items WHERE order_id = ?').all(id))
             if (shelf.has(oi.id)) returnLine(o, oi, oi.qty, true, user.id, currentShift()?.id ?? null, note);
         if ((o.payment_status === 'paid' && !mistake) || started)
-          wasteReturned(id, user.id, currentShift()?.id ?? null, note); // made (returned, or cancelled after the barista started it): waste
+          wasteReturned(id, user.id, currentShift()?.id ?? null, note); // made (returned, or cancelled after the buffet started it): waste
         else restoreStock(id, user.id, 'cancelled');
         if (isTaxInvoice(o)) issueCreditNote(o, note, user.id); // 🧾 the tax invoice stays as it was; this credit note reverses it
         // a mistake becomes 'voided': not paid, not refunded — left out of sales, refunds, the drawer and every report
@@ -230,12 +220,6 @@ module.exports = function cancellation({
           0,
           note
         );
-        if (getSettings().business_type === 'supermarket')
-          marketEvent(
-            user,
-            wasPaid && !mistake ? 'refund' : 'void',
-            '#' + o.number + ' · ' + o.total + ' · ' + note
-          );
         const names = db
           .prepare('SELECT qty, name FROM order_items WHERE order_id = ?')
           .all(id)

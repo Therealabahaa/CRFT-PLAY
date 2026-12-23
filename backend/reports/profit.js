@@ -9,9 +9,6 @@ module.exports = function profitReports({
   inDays,
   OPEN_TAB,
   OWED,
-  STOCKED_SQL,
-  itemSizes,
-  range,
   addDays,
   dayDiff,
   staffTaken,
@@ -20,7 +17,7 @@ module.exports = function profitReports({
   moneyFlows,
   expenseBook,
   reporting,
-  cafe,
+  playtime,
 }) {
   // A split order belongs to the shift that completed it. Use stock movements at sale time,
   // including edit reversals, so later recipe and purchase price changes cannot rewrite profit.
@@ -38,7 +35,6 @@ module.exports = function profitReports({
     FROM orders o CROSS JOIN order_items oi ON oi.order_id = o.id
     WHERE ${where} AND oi.qty > 0 AND oi.item_id IS NOT NULL AND NOT EXISTS ( -- playtime has no item: it uses no stock
       SELECT 1 FROM inventory_log l WHERE l.order_item_id = oi.id AND l.order_id = o.id AND l.reason = 'sale'
-      AND l.category NOT IN ('packing_unit','packing_once')
       AND l.id>(SELECT COALESCE(MAX(id),0) FROM inventory_log x WHERE x.order_id=o.id AND x.order_item_id IS NULL AND x.reason='sale_reversal')
     )`
       )
@@ -47,15 +43,15 @@ module.exports = function profitReports({
   }
 
   // ---- Reports ----------------------------------------------------------------------------------------------------------
-  // Everything a café owner acts on, for a period, plus the previous period of the same length for comparison.
+  // Everything the owner acts on, for a period, plus the previous period of the same length for comparison.
   //   Net sales − Cost of goods sold = Gross profit;  Gross profit − Waste − Fees − Operating expenses − Manual cash out = Net profit.
   // Cost of goods sold = the ingredient cost AT THE TIME of each sale (taken from the stock ledger). Stock deliveries are not an operating
-  // expense (they become cost when the stock is sold), so buying coffee is never counted twice.
+  // expense (they become cost when the stock is sold), so buying drinks is never counted twice.
   function reportTotals(from, to, ex = expenseBook.period(from, to)) {
     const P = `o.payment_status = 'paid' AND ${inDays('o.paid_at')}`;
     const s = db
       .prepare(
-        `SELECT COUNT(*) orders, COALESCE(SUM(o.paid_total - o.tax), 0) sales, COALESCE(SUM(o.commission), 0) commission, ${FEE_METHODS.map((m) => `COALESCE(SUM(o.${m}_fee), 0) ${m}_fees`).join(', ')} FROM orders o WHERE ${P}`
+        `SELECT COUNT(*) orders, COALESCE(SUM(o.paid_total - o.tax), 0) sales, ${FEE_METHODS.map((m) => `COALESCE(SUM(o.${m}_fee), 0) ${m}_fees`).join(', ')} FROM orders o WHERE ${P}`
       )
       .get(from, to);
     // CROSS JOIN = start from the period's orders (index on paid_at), then their stock rows; left to itself SQLite starts from every sale row ever recorded
@@ -101,8 +97,7 @@ module.exports = function profitReports({
       .get(from, to);
     const x = db
       .prepare(
-        `SELECT COALESCE(SUM(o.subtotal), 0) gross, COALESCE(SUM(o.discount + o.loyalty_discount), 0) disc, COALESCE(SUM(o.tip), 0) tips, COALESCE(SUM(o.service), 0) service,
-    COALESCE(SUM(o.guests), 0) guests, COALESCE(SUM(CASE WHEN o.table_id IS NOT NULL THEN o.paid_total - o.tax END), 0) table_sales FROM orders o WHERE ${P}`
+        `SELECT COALESCE(SUM(o.subtotal), 0) gross, COALESCE(SUM(o.discount + o.loyalty_discount), 0) disc, COALESCE(SUM(o.tip), 0) tips, COALESCE(SUM(o.service), 0) service FROM orders o WHERE ${P}`
       )
       .get(from, to);
     const itemsSold = db
@@ -111,14 +106,11 @@ module.exports = function profitReports({
       )
       .get(from, to).n;
     const labour = ex.labour;
-    const variance = cafe.variance(inDays('created_at'), from, to),
-      driver_costs = cafe.driverCosts(from, to);
     const sales = roundMoney(s.sales),
-      cost = roundMoney(cogs - variance),
+      cost = roundMoney(cogs),
       gross = roundMoney(sales - cost),
       wasteV = roundMoney(waste),
-      op = roundMoney(ex.op),
-      comm = roundMoney(s.commission);
+      op = roundMoney(ex.op);
     const fees = Object.fromEntries(FEE_METHODS.map((m) => [m + '_fees', roundMoney(s[m + '_fees'])]));
     for (const row of db
       .prepare(
@@ -138,7 +130,7 @@ module.exports = function profitReports({
     }
     const paymentFees = roundMoney(Object.values(fees).reduce((a, v) => a + v, 0)),
       totalExpenses = roundMoney(op + cashOut),
-      net = roundMoney(gross - wasteV - comm - paymentFees - totalExpenses - driver_costs - drinkCost);
+      net = roundMoney(gross - wasteV - paymentFees - totalExpenses - drinkCost);
     const pctOf = (v) => (sales > 0 ? Math.round((v / sales) * 1000) / 10 : 0);
     const staffSold = db
       .prepare(
@@ -147,8 +139,6 @@ module.exports = function profitReports({
       .get(from, to);
     return {
       ...reporting.totalFields(P, [from, to]),
-      variance,
-      driver_costs,
       staff_orders: staffSold.n,
       staff_sales: roundMoney(staffSold.v),
       orders: s.orders + drinks.orders,
@@ -158,7 +148,6 @@ module.exports = function profitReports({
       cogs: cost,
       gross,
       waste: wasteV,
-      commission: comm,
       ...fees,
       payment_fees: paymentFees,
       op_expenses: op,
@@ -191,8 +180,6 @@ module.exports = function profitReports({
       discount_pct: x.gross > 0 ? Math.round((x.disc / x.gross) * 1000) / 10 : 0,
       tips: roundMoney(x.tips),
       service: roundMoney(x.service),
-      guests: x.guests,
-      per_guest: x.guests ? roundMoney(x.table_sales / x.guests) : 0,
       labour: roundMoney(labour),
       food_cost_pct: pctOf(cost),
       labour_pct: pctOf(labour),
@@ -201,36 +188,37 @@ module.exports = function profitReports({
     };
   }
 
-  function reportOverview(from, to, user, analysis = reporting.paid(from, to, { stock: true })) {
+  function reportOverview(from, to, analysis = reporting.paid(from, to, { stock: true })) {
     const activity = activityFor(from, to);
     const spending = expenseBook.period(from, to);
     const days = Math.max(1, dayDiff(from, to) + 1),
       pTo = addDays(from, -1),
       pFrom = addDays(pTo, -(days - 1));
     const P = `o.payment_status = 'paid' AND ${inDays('o.paid_at')}`;
-    const { products, categories, offers, offer_items, modes, packing, totals } = analysis;
+    const { products, categories, offers, offer_items, modes, totals } = analysis;
     const prior = reporting.paid(pFrom, pTo, { previous: true });
     const before = new Map(prior.products.map((p) => [p.name, p]));
     for (const p of products) {
       p.prev_qty = before.get(p.name)?.qty || 0;
       p.prev_sales = before.get(p.name)?.sales || 0;
     }
-    const money = moneyPosition(); // all-time figures (includes what Talabat owes): worked out once per report
+    const play = playtime.report(from, to); // the rooms: time, income, how full, who played
+    const money = moneyPosition(); // all-time figures: worked out once per report
     return {
-      ...cafe.report(from, to, user),
       ...reporting.activity(from, to),
       stock_report: analysis.stock_report,
       offers,
       offer_items,
       modes,
-      packing,
       from,
       to,
       days,
       prev_from: pFrom,
       prev_to: pTo,
-      current: { ...reportTotals(from, to, spending), ...totals },
+      current: { ...reportTotals(from, to, spending), ...totals, playtime: play.revenue, drinks: play.drinks },
       previous: reportTotals(pFrom, pTo),
+      play,
+      previous_play: playtime.totals(pFrom, pTo),
       payables: db
         .prepare(
           'SELECT COALESCE(SUM(total_cost), 0) AS owed, COUNT(DISTINCT supplier) AS suppliers, COUNT(*) AS bills FROM purchases WHERE paid = 0'
@@ -242,15 +230,6 @@ module.exports = function profitReports({
           `SELECT ROUND(COALESCE(SUM(${OWED}), 0), ${currencyDigits()}) AS outstanding, COUNT(DISTINCT o.account_id) AS people, COUNT(*) AS orders FROM orders o WHERE ${OPEN_TAB}`
         )
         .get(),
-      talabat: db
-        .prepare(
-          `SELECT COUNT(*) orders, ROUND(COALESCE(SUM(o.paid_total - o.tax), 0), ${currencyDigits()}) sales,
-      ROUND(COALESCE(SUM(CASE WHEN o.payment_method IN ('talabat_cash', 'talabat_online') THEN 0 ELSE o.paid_total END), 0), ${currencyDigits()}) card_sales,
-      ROUND(COALESCE(SUM(CASE WHEN o.payment_method IN ('talabat_cash', 'talabat_online') THEN o.paid_total ELSE 0 END), 0), ${currencyDigits()}) cash_sales,
-      ROUND(COALESCE(SUM(o.commission), 0), ${currencyDigits()}) commission FROM orders o WHERE ${P} AND o.channel = 'talabat'`
-        )
-        .get(from, to),
-      talabat_owed: money.talabat_owed, // everything Talabat still has to pay us, over all time
       drawer_opens: db
         .prepare(`SELECT COUNT(*) n FROM drawer_opens WHERE ${inDays('created_at')}`)
         .get(from, to).n,
@@ -293,7 +272,7 @@ module.exports = function profitReports({
         return db
           .prepare(
             `SELECT o.cashier_id id, COALESCE(u.name, 'No cashier recorded') name, COUNT(*) orders, ROUND(SUM(o.paid_total - o.tax), ${currencyDigits()}) sales, ROUND(SUM(o.discount + o.loyalty_discount), ${currencyDigits()}) discounts, ROUND(SUM(o.subtotal), ${currencyDigits()}) before_discounts,
-        ROUND(SUM(CASE WHEN o.channel!='talabat' THEN o.discount-o.promo_saving-o.market_saving ELSE 0 END),${currencyDigits()}) manual
+        ROUND(SUM(o.discount-o.promo_saving),${currencyDigits()}) manual
         FROM orders o LEFT JOIN users u ON u.id = o.cashier_id WHERE ${P} GROUP BY o.cashier_id ORDER BY sales DESC`
           )
           .all(from, to)
@@ -310,10 +289,9 @@ module.exports = function profitReports({
       // who took the orders (rang them up — a waiter on a tablet, or the cashier at the till), whoever took the money
       takers: activity.orderTakers(P),
       byWeekday: activity.byWeekday(),
-      heat: activity.heat(),
       mix: db
         .prepare(
-          `SELECT CASE WHEN o.channel = 'talabat' THEN 'talabat' ELSE o.type END k, COUNT(*) orders, ROUND(SUM(o.service), ${currencyDigits()}) service, ROUND(SUM(o.paid_total - o.tax), ${currencyDigits()}) sales FROM orders o WHERE ${P} GROUP BY k ORDER BY sales DESC`
+          `SELECT o.type k, COUNT(*) orders, ROUND(SUM(o.service), ${currencyDigits()}) service, ROUND(SUM(o.paid_total - o.tax), ${currencyDigits()}) sales FROM orders o WHERE ${P} GROUP BY k ORDER BY sales DESC`
         )
         .all(from, to),
       wasteBy: db
@@ -341,66 +319,5 @@ module.exports = function profitReports({
     };
   }
 
-  const marketReport = ({ query }) => {
-    const [from, to] = range(query);
-    const stock = db
-      .prepare(
-        `SELECT i.name,g.stock,g.unit,g.min_stock,g.cost,i.price, i.by_weight, i.sizes, x.last_sale
-    FROM ingredients g JOIN items i ON i.id=g.product_id LEFT JOIN
-    (SELECT l.item_id,MAX(date(o.paid_at,'localtime')) last_sale FROM order_items l JOIN orders o ON o.id=l.order_id WHERE o.payment_status='paid' GROUP BY l.item_id) x ON x.item_id=i.id
-    WHERE i.active=1 AND g.active=1 AND i.inventory_mode='simple' AND ${STOCKED_SQL()} ORDER BY g.stock`
-      )
-      .all();
-    let value = 0,
-      retail = 0;
-    for (const g of stock) {
-      const qty = Math.max(0, g.stock);
-      value += qty * g.cost;
-      retail += (qty * g.price) / (g.by_weight ? 1000 : itemSizes(g)[0]?.factor || 1);
-      delete g.sizes;
-    }
-    const profit = db
-      .prepare(
-        `WITH used AS (SELECT order_item_id,SUM(-change*unit_cost) cost FROM inventory_log WHERE reason IN ('sale','sale_reversal') GROUP BY order_item_id)
-    SELECT l.item_id,l.name, ROUND(SUM(l.qty*l.unit_price*(o.subtotal-o.discount-o.loyalty_discount)/NULLIF(o.subtotal,0)-u.cost),${currencyDigits()}) margin
-    FROM orders o JOIN order_items l ON l.order_id=o.id JOIN used u ON u.order_item_id=l.id
-    WHERE o.payment_status='paid' AND o.subtotal>0 AND ${inDays('o.paid_at')} GROUP BY l.item_id,l.name ORDER BY margin DESC LIMIT 20`
-      )
-      .all(from, to);
-    const suppliers = db
-      .prepare(
-        'SELECT supplier,SUM(total_cost) owed FROM purchases WHERE paid=0 GROUP BY supplier ORDER BY owed DESC'
-      )
-      .all();
-    const lots = db
-      .prepare(
-        `SELECT g.name,b.expires,b.remaining,g.unit FROM stock_lots b JOIN ingredients g ON g.id=b.ingredient_id
-    WHERE b.remaining>0 AND g.active=1 AND b.expires<=date('now','localtime','+7 days') ORDER BY b.expires`
-      )
-      .all();
-    const review = db
-      .prepare(
-        `SELECT u.name,e.action,COUNT(*) n FROM market_events e LEFT JOIN users u ON u.id=e.user_id
-    WHERE ${inDays('e.at')} AND e.action IN ('void','refund','clear','remove') GROUP BY e.user_id,e.action HAVING COUNT(*)>=3 ORDER BY n DESC`
-      )
-      .all(from, to);
-    const events = db
-      .prepare(
-        `SELECT datetime(e.at,'localtime') stamp,u.name,e.action,e.detail FROM market_events e LEFT JOIN users u ON e.user_id=u.id WHERE ${inDays('e.at')} ORDER BY e.id DESC LIMIT 250`
-      )
-      .all(from, to);
-    return {
-      stock,
-      value: roundMoney(value),
-      potential: roundMoney(retail - value),
-      profit,
-      suppliers,
-      events,
-      lots,
-      review,
-      cutoff: addDays(new Date().toLocaleDateString('sv'), -30),
-    };
-  };
-
-  return { saleCosts, reportTotals, reportOverview, marketReport };
+  return { saleCosts, reportTotals, reportOverview };
 };

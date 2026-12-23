@@ -1,10 +1,10 @@
 'use strict';
 
 // Online menu setup and QR export.
-/* 🌐 The online menu: crft.live/m/<name> — one QR for everything customers do on their phone, on their own mobile data (no café Wi-Fi):
+/* 🌐 The online menu: crft.live/m/<name> — one QR for everything customers do on their phone, on their own mobile data (no lounge Wi-Fi):
    the menu, ordering from it (Pay at the counter: it waits under 📱), and the receipt's tracking QR (crft.live/m/<name>/t/<code>).
    crft.live shows the live menu and takes orders through this PC's connection to it (remote-link.js → phone.js); while this PC is offline
-   it shows the menu it was last sent (online-menu.js), without ordering, and tracking pages say the café is offline. */
+   it shows the menu it was last sent (online-menu.js), without ordering, and tracking pages say the lounge is offline. */
 async function onlineCard(card) {
   const [o, t, line] = await Promise.all([
     api('/api/online-menu'),
@@ -22,10 +22,10 @@ async function onlineCard(card) {
   const live = o.on && o.slug && o.published,
     needsLine = t.orders_on || t.on;
   card.innerHTML = ui`<h3 style="margin-bottom:6px">🌐 Online menu, phone orders &amp; order tracking — crft.live/m/…</h3>
-    <p class="muted" style="font-size:13px;margin:0 0 10px">One QR for your tables and counter. Customers open it on their own mobile data — <b>no café Wi-Fi needed</b> — and see your menu with today’s prices and sold-out items. They can order from it, and the QR on their receipt shows their order: <b>received → being made → ready</b>. It needs internet on this PC: without it, the menu still shows, but ordering and tracking pause.</p>
+    <p class="muted" style="font-size:13px;margin:0 0 10px">One QR for your tables and counter. Customers open it on their own mobile data — <b>no lounge Wi-Fi needed</b> — and see your menu with today’s prices and sold-out items. They can order from it, and the QR on their receipt shows their order: <b>received → being made → ready</b>. It needs internet on this PC: without it, the menu still shows, but ordering and tracking pause.</p>
     <label class="check" style="margin-bottom:10px"><input type="checkbox" id="om-on" ${o.on ? 'checked' : ''}> <b>Put my menu online</b></label>
     <div class="field"><label>Address</label>
-      <div class="row" style="gap:6px;align-items:center;flex-wrap:wrap" dir="ltr"><span class="muted">crft.live/m/</span><input id="om-slug" value="${esc(suggest)}" maxlength="40" placeholder="my-cafe" style="max-width:220px" autocomplete="off" spellcheck="false"><button class="btn small" id="om-save" type="button">Save</button></div>
+      <div class="row" style="gap:6px;align-items:center;flex-wrap:wrap" dir="ltr"><span class="muted">crft.live/m/</span><input id="om-slug" value="${esc(suggest)}" maxlength="40" placeholder="my-lounge" style="max-width:220px" autocomplete="off" spellcheck="false"><button class="btn small" id="om-save" type="button">Save</button></div>
       <small class="muted" id="om-hint">English letters, numbers and dashes. Pick it once: it's what your printed QR opens.</small></div>
     ${
       o.on && o.slug
@@ -40,7 +40,7 @@ async function onlineCard(card) {
     ${
       live
         ? ui`<hr style="margin:16px 0 12px;border:0;border-top:1px solid var(--line)">
-      <label class="check" style="margin-bottom:8px"><input type="checkbox" id="mn-ord" ${t.orders_on ? 'checked' : ''}> <span><b>🛒 Let customers order from the menu</b> <span class="muted">— they send the order, then pay at the counter. Each one waits for you under the <b>📱</b> button; nothing is made until you charge it. Only while a shift is open.</span></span></label>
+      <label class="check" style="margin-bottom:8px"><input type="checkbox" id="mn-ord" ${t.orders_on ? 'checked' : ''}> <span><b>🛒 Let customers order from the menu</b> ${isLounge() ? `<span class="muted">${say('— from their phone they choose their room, pick what they want and send it. It waits for you under the <b>📱</b> button; accept it and it goes on the room’s bill. Whoever is not in a room pays at the counter. Only while a shift is open.', '— العميل يختار أوضته من موبايله ويطلب ويبعت. الطلب بيستناك عند زرار <b>📱</b>، ولما تقبله يتضاف على حساب الأوضة. اللي مش في أوضة يدفع عند الكاشير. بيشتغل والوردية مفتوحة بس.')}</span>` : ui`<span class="muted">— they send the order, then pay at the counter. Each one waits for you under the <b>📱</b> button; nothing is made until you charge it. Only while a shift is open.</span>`}</span></label>
       ${t.orders_on && !t.shift_open ? ui('<div class="existing" style="border:1px solid var(--warn);margin-bottom:10px">No shift is open, so the menu says ordering isn’t available right now. It opens by itself when a shift starts.</div>') : ''}
       <label class="check" style="margin-bottom:8px"><input type="checkbox" id="tr-on" ${t.on ? 'checked' : ''}> <span><b>📱 Print a tracking QR on customer receipts</b> <span class="muted">— the customer follows their order on their phone, and it buzzes when it’s ready. You move orders along on the <b>🔔 Orders board</b>.</span></span></label>
       ${

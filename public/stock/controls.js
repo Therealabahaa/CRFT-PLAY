@@ -3,7 +3,7 @@
 // Shared units, movement labels, stock cache, category controls and quantity inputs.
 const inventoryComboList = (inp) => inp.parentElement.querySelector('.combo-list');
 
-/* crft Play Café — Inventory.
+/* crft Play — Inventory.
    Tabs: Stock · Recipes (with what each product costs) · Bills to pay · History (deliveries, waste, counts, stock check) · Reports (stock check, product costs). The everyday jobs (receive a delivery, record waste, count the shelf, fix an amount)
    are buttons on the Stock screen. Behind the scenes every change is still a recorded movement, so nothing is ever "just changed". */
 
@@ -54,18 +54,6 @@ const UNIT_KINDS = [
   ['g', '⚖️', 'Weight', 'grams / kg'],
   ['ml', '🥛', 'Liquid', 'ml / litres'],
   ['pcs', '🔢', 'Pieces', 'cups, cans, bags…'],
-];
-const BUY_UNITS = [
-  tr('Bag'),
-  tr('Box'),
-  tr('Carton'),
-  tr('Bottle'),
-  tr('Can'),
-  tr('Pack'),
-  tr('Tray'),
-  tr('Sack'),
-  tr('Jar'),
-  tr('Piece'),
 ];
 // what a stock movement refers to, saved by the server in English ("Order #007 · Latte", "Purchase #4 · supplier", "Stock count #1"…):
 // shown in the app's language; the names after the number (items, suppliers) are kept as typed
@@ -151,7 +139,7 @@ async function loadIngs() {
 const catName = (g) => inv.cats.find((c) => c.id === g.category_id)?.name || '';
 const countOrder = (a, b) =>
   (catName(a) || '￿').localeCompare(catName(b) || '￿') || a.name.localeCompare(b.name); // by category, then name — the printed count sheet and Count stock use the same order
-/* categories: the café's own groups for stock items. Pick one in the item form (or make a new one on the spot); filter the Stock list by it. */
+/* categories: the lounge's own groups for stock items. Pick one in the item form (or make a new one on the spot); filter the Stock list by it. */
 const catOptions = (sel) =>
   ui`<option value="">No category</option>${inv.cats.map((c) => `<option value="${c.id}" ${String(c.id) === String(sel) ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}${isAdmin() ? ui('<option value="__new">＋ New category…</option>') : ''}`;
 const catSelect = (sel) =>

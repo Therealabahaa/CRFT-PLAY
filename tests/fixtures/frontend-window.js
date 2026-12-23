@@ -127,7 +127,7 @@ async function exercise() {
     'options',
     "addToCart({id:999,name:'Blend',price:40,sizes:[],options:[{name:'Mint',price:2}]})"
   );
-  await dialog('weight', "addToCart({id:1000,name:'Beans',price:200,by_weight:true,sizes:[],options:[]})");
+
   await run("posReset();drawCart();document.querySelector('[data-kind=delivery]').click()");
   await wait("!!document.querySelector('#delivery-methods')");
   await capture('delivery');

@@ -39,7 +39,7 @@ function payItemModal(uid, kinds, first, title, again, refreshList) {
       .map(([k, l]) => `<option value="${k}" ${k === first ? 'selected' : ''}>${esc(l)}</option>`)
       .join('')}</select></div>
     <div class="field"><label>Amount (${currency()})</label><input name="amount" type="number" min="0" step="${moneyStep()}" inputmode="decimal"></div>
-    <div class="field"><label>Note <small class="muted">(optional — shows on the payslip)</small></label><input name="label" maxlength="80" placeholder="e.g. Best barista of the month"></div>`,
+    <div class="field"><label>Note <small class="muted">(optional — shows on the payslip)</small></label><input name="label" maxlength="80" placeholder="e.g. Best buffet of the month"></div>`,
     footer: ui(
       '<button class="btn" data-close>Cancel</button><button class="btn primary" id="pi-save">Add</button>'
     ),

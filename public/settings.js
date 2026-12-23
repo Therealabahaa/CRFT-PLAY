@@ -14,46 +14,26 @@ views.settings = {
     const s = (state.settings = (await api('/api/me')).settings),
       desktop = !!window.kurDesktop;
     const activePart = el.dataset.settingsPart;
-    el.innerHTML = ui`<div id="cafe-preferences"></div>
+    el.innerHTML = ui`<div id="settings-home"></div>
 
       <div class="set-page" data-spage="general" hidden><div class="set-grid">
       <div class="card"><h3 style="margin-bottom:10px">🏪 Business</h3>
-        <div class="field"><label>Café name</label><input name="cafe_name" maxlength="60" value="${esc(s.cafe_name ?? '')}"></div>
+        <div class="field"><label>Lounge name</label><input name="cafe_name" maxlength="60" value="${esc(s.cafe_name ?? '')}"></div>
         <div class="field"><label for="cafe-language">Language / اللغة</label><select id="cafe-language" name="language"><option value="en" lang="en" ${s.language === 'en' ? 'selected' : ''}>English</option><option value="ar" lang="ar" ${s.language === 'ar' ? 'selected' : ''}>العربية</option></select></div>
-        <div class="field"><label for="sales-currency">Café currency</label><select id="sales-currency" name="currency" ${s.currency_locked ? 'disabled' : ''}>${currencyOptions()}</select>
+        <div class="field"><label for="sales-currency">Lounge currency</label><select id="sales-currency" name="currency" ${s.currency_locked ? 'disabled' : ''}>${currencyOptions()}</select>
         <small class="muted">${s.currency_locked ? tr('Your prices and financial records use ') + currency() + '.' : tr('Choose before adding prices or financial records.')}</small></div></div>
       <div class="card" id="startup-card" hidden></div>
-      <div class="card set-col2" id="shop-card">${shopTypeCard(s)}</div>
+      <div class="card set-col2" id="shop-card">${barcodeCard(s)}</div>
       </div></div>
 
       ${roomSetup.page()}
       <div class="set-page" data-spage="sales" hidden><div class="set-grid">
-      <div class="card" id="svc-card"><h3 style="margin-bottom:10px">🍽 Service</h3>
-        <div class="field" style="margin-bottom:6px"><label>How are customers served?</label>
-          <label class="check" style="margin-bottom:4px"><input type="radio" name="service" value="self" ${s.tables_on === '1' ? '' : 'checked'}> <span><b>Self service</b> — customers order and pay at the counter</span></label>
-          <label class="check"><input type="radio" name="service" value="tables" ${s.tables_on === '1' ? 'checked' : ''}> <span><b>We serve customers at their tables</b></span></label></div>
-        <div id="svc-tables" ${s.tables_on === '1' ? '' : 'hidden'}>
-          <p style="margin:0 0 8px">Choose a table for dine-in. Without a table, the order is takeaway and paid immediately.</p>
-          <p class="muted" style="font-size:13px;margin:0 0 10px">An order is sent to a table and goes to the barista straight away; the table pays when it asks for the bill, from the <b>🍽 Tables</b> screen (print the bill, pay all or part, put it on a tab, move to another table).</p>
-          <label class="check" style="margin-bottom:6px"><input type="checkbox" name="waiters_on" ${s.waiters_on === '1' ? 'checked' : ''}> <span><b>Waiters take the orders on tablets</b></span></label>
-          <p class="muted" style="font-size:13px;margin:0 0 10px">Give each waiter (or each tablet) an account in <b>Staff</b> with the role <b>Waiter</b>. On the tablet they sign in, choose the table and send the order — that is all they can do: the barista ticket prints, the cashier sees it on the Tables screen and takes the payment. Every order shows who took it, in Sales, on the ticket, in the shift report and in Reports.</p>
-          <div id="waiter-count"></div>
-          <button class="btn" id="tables-setup">⚙️ Set up tables</button></div>
-          <div class="field" id="svc-counter" style="margin-top:12px" ${s.tables_on === '1' ? 'hidden' : ''}><label for="counter-type">Counter orders</label>
-            <select id="counter-type" name="counter_type">${[
-              ['ask', 'Ask every time'],
-              ['takeaway', 'Default to Takeaway'],
-              ['dine_in', 'Default to Dine in'],
-            ]
-              .map(
-                ([key, label]) =>
-                  `<option value="${key}" ${s.counter_type === key ? 'selected' : ''}>${tr(label)}</option>`
-              )
-              .join('')}</select>
-            <small class="muted">Cashiers can change the order type before payment. Waiter and table orders are always dine-in.</small></div>
-          <div class="field" style="max-width:300px;margin-top:6px"><label for="service-rate">Dine-in service charge</label><div class="row"><input id="service-rate" name="service_charge" type="number" min="0" max="30" step="0.5" value="${esc(s.service_charge ?? '0')}"><span>%</span></div>
-            <small class="muted">Applies to dine-in orders at the counter and at tables. Takeaway and delivery have no service charge. Existing orders keep their original rate.</small></div>
-</div>
+      <div class="card" id="svc-card"><h3 style="margin-bottom:10px">🥤 ${say('Drinks & snacks', 'المشروبات والسناكس')}</h3>
+        <label class="check" style="margin-bottom:6px"><input type="checkbox" name="board_on" ${s.board_on === '1' ? 'checked' : ''}> <span>${say('Separate buffet screen', 'شاشة منفصلة للبوفيه')}</span></label>
+        <p class="muted" style="font-size:13px;margin:0 0 12px">${say('Turn it on if someone else makes the drinks. They see each order on their own screen, mark it ready, and a drinks ticket prints. It adds the Orders board to the menu and the Buffet role to Staff.', 'شغّلها لو حد تاني بيعمل المشروبات. هيشوف كل طلب على شاشته ويعلّم إنه جاهز، وبيتطبع إيصال تحضير. بتظهر شاشة الطلبات في القائمة ودور البوفيه في الموظفين.')}</p>
+        <div class="field" style="max-width:300px;margin:0"><label for="service-rate">${say('Service charge on room orders', 'رسوم خدمة على طلبات الأوض')}</label><div class="row"><input id="service-rate" name="service_charge" type="number" min="0" max="30" step="0.5" value="${esc(s.service_charge ?? '0')}"><span>%</span></div>
+          <small class="muted">${say('Added to drinks and snacks ordered to a room, never to playtime or quick sales.', 'بتتضاف على المشروبات والسناكس اللي بتتطلب للأوضة، مش على وقت اللعب ولا البيع السريع.')}</small></div>
+      </div>
       ${
         planOk('pro')
           ? ui`<div class="card" id="customer-settings">
@@ -104,39 +84,8 @@ views.settings = {
       <div class="card" id="inventory-settings"><h3 style="margin-bottom:10px">📦 Inventory</h3>
         <label class="check" style="margin-bottom:6px"><input type="checkbox" name="block_when_out" ${s.block_when_out === '1' ? 'checked' : ''}> Refuse sales when product or ingredient stock runs out</label>
         <p class="muted" style="font-size:13px;margin:0">When off, sales can take stock below zero. Barcode products still need stock tracking.</p></div>
-      <div class="card set-col2"><h3 style="margin-bottom:10px">⚖️ Selling by weight</h3>
-        <label class="check" style="margin-bottom:6px"><input type="checkbox" name="weight_sales" ${s.weight_sales === '1' ? 'checked' : ''}> <span>Sell some items by weight (coffee beans, nuts…)</span></label>
-        <p class="muted" style="font-size:13px;margin:0">Then in Menu, open the item and tick “Sold by weight”. Its price is for 1 kg; the cashier types the grams.</p></div>
       </div></div>
       ${planOk('pro') ? '<div class="set-page" data-spage="expenses" hidden><div class="set-grid"><section class="card" id="expense-settings"></section></div></div>' : ''}
-
-      ${
-        !isSupermarket() || (planOk('pro') && hasPerm('talabat'))
-          ? ui`<div class="set-page" data-spage="delivery" hidden><div class="set-grid">
-      ${
-        isSupermarket()
-          ? ''
-          : `<section class="card" id="delivery-settings"></section>
-        <section class="card" id="delivery-areas"></section>
-        <section class="card"><div class="row spread wrap"><h3>${tr('Payment methods')}</h3>
-        <button class="btn small" type="button" data-setting-link="tax">${tr('Manage payment methods')}</button></div>
-        <p class="muted" id="delivery-payments"></p></section>`
-      }
-      ${
-        planOk('pro') && hasPerm('talabat')
-          ? ui`<div class="card"><h3>Delivery platforms</h3>
-        ${platforms()
-          .map(
-            (p) =>
-              ui`<div class="row spread"><span>${esc(p.name)} · ${p.active ? p.commission + tr('% commission') : tr('Inactive')}</span><button class="btn small" data-edit-platform="${p.id}">Edit</button></div>`
-          )
-          .join('')}
-        <button class="btn" id="add-platform">Add platform</button></div>`
-          : ''
-      }
-      </div></div>`
-          : ''
-      }
 
       <div class="set-page" data-spage="tax" hidden><div class="set-grid" id="tax-card">
       <div class="card"><div class="pm-editor"></div></div>
@@ -163,7 +112,7 @@ views.settings = {
         <div class="field"><label>Logo on receipts</label>
           <div class="row wrap" style="align-items:center;gap:12px">
             <img id="logo-prev" alt="Receipt logo" style="max-width:220px;max-height:110px;padding:8px;background:#fff;border-radius:6px" ${s.receipt_logo ? `src="${s.receipt_logo}"` : 'hidden'}>
-            <span id="logo-none" class="muted" ${s.receipt_logo ? 'hidden' : ''}>No logo — slips start with the café name.</span>
+            <span id="logo-none" class="muted" ${s.receipt_logo ? 'hidden' : ''}>No logo — slips start with the lounge name.</span>
             <label class="btn small">Choose picture…<input type="file" id="logo-file" accept="image/*" hidden></label>
             <button class="btn small" id="logo-rm" ${s.receipt_logo ? '' : 'hidden'}>Remove</button>
           </div>
@@ -178,7 +127,6 @@ views.settings = {
           <input name="receipt_bottom_qr" maxlength="400" dir="ltr" style="margin-top:8px" placeholder="…or paste a link to make a QR code, e.g. your Instagram or Google reviews" value="${esc(s.receipt_bottom_qr || '')}">
           <small class="muted">Choose a picture (a QR code you already have works too), or paste a link and the QR code is made for you. Printed under the message at the bottom of every customer receipt.</small></div>
         <div class="field"><label>Message with the picture</label><input name="receipt_bottom_text" maxlength="100" placeholder="e.g. Scan to follow us on Instagram" value="${esc(s.receipt_bottom_text || '')}"><small class="muted">Printed just above the picture. Leave empty for none.</small></div></div>
-      <div class="card" id="stations-card"></div>
       <div class="card set-col2"><h3 style="margin-bottom:10px">🖨 Receipt printer</h3>
         <div id="receipt-preferences">
           <label class="check"><input type="checkbox" name="auto_print" ${s.auto_print === '1' ? 'checked' : ''}> Print automatically after every sale</label>
@@ -191,8 +139,8 @@ views.settings = {
         <p class="muted" style="font-size:13px;margin:0 0 12px">The drawer must be plugged into the receipt printer chosen below. The <b>🗄 Open drawer</b> button in the POS opens it without a sale (and is recorded).</p>
         <div class="grid2"><div class="field"><label>Printer</label><select name="printer"><option value="">Loading printers…</option></select></div>
           <div class="field"><label>Paper roll width</label><select name="paper"><option value="80" ${s.paper !== '58' ? 'selected' : ''}>80 mm (standard)</option><option value="58" ${s.paper === '58' ? 'selected' : ''}>58 mm (small)</option></select></div></div>
-          <div class="field"><label>Barista ticket printer</label><select name="ticket_printer"><option value="">Same as the receipt printer</option></select>
-            <small class="muted">Choose a second printer (e.g. at the bar) to print barista tickets there; customer receipts stay on the printer above.</small></div>
+          <div class="field"><label>${say('Drinks ticket printer', 'طابعة إيصال التحضير')}</label><select name="ticket_printer"><option value="">${say('No separate printer', 'مفيش طابعة منفصلة')}</option></select>
+            <small class="muted">Choose a second printer (e.g. at the buffet) to print the drinks tickets there; customer receipts stay on the printer above.</small></div>
           <div class="field"><label>How to print</label><select name="print_mode"><option value="direct" ${s.print_mode !== 'driver' ? 'selected' : ''}>Straight to the receipt printer (recommended)</option><option value="driver" ${s.print_mode === 'driver' ? 'selected' : ''}>Through the Windows printer driver</option></select>
             <small class="muted">If slips come out as Chinese letters or strange symbols, use "Straight to the receipt printer". Use the Windows driver only for a printer that is not a receipt printer.</small></div>
           <button class="btn" id="test-print">Print a test (receipt + ticket)</button>`
@@ -233,92 +181,21 @@ views.settings = {
       }`;
     // Keep all existing controls mounted so their save handlers and permission checks stay in place.
     const save = saveSettingsPatch;
-    cafeUI.settings(el, save);
+    offersUI.settings($('#svc-card', el), save);
     ExpenseUI.settings(el);
-    cafeSettingsHome(el, activePart);
+    settingsHome(el, activePart);
     roomSetup.bindPage(el, save);
-    if (state.settings.business_type === 'lounge') {
-      $('[name=service]', el).closest('.field').hidden = true; // a lounge always has its rooms
-      $('#tables-setup', el).hidden = true; // Settings → Rooms & time
-    }
-    if (isSupermarket()) {
-      const card = $('#shop-card', el);
-      card.insertAdjacentHTML(
-        'beforeend',
-        mkInput(
-          mt('Scale prefix (optional, two digits)', 'بادئة الميزان (اختياري، رقمين)'),
-          'scale_prefix',
-          'text',
-          s.scale_prefix || '',
-          'maxlength="2" inputmode="numeric"'
-        ) +
-          '<small class="muted">' +
-          mt(
-            'EAN-13 · prefix + 5 product digits + 5 grams digits + check digit',
-            'EAN-13 · البادئة + ٥ أرقام للمنتج + ٥ للوزن بالجرام + رقم التحقق'
-          ) +
-          '</small>'
-      );
-      $('[name=scale_prefix]', card).onchange = safe(async (e) => {
-        try {
-          await save({ scale_prefix: e.target.value });
-          toast(tr('Saved'));
-        } finally {
-          e.target.value = state.settings.scale_prefix || '';
-        }
-      });
-    }
-    // a supermarket always sells at the till; with a café corner it can serve tables too
-    const marketService = () => {
-      if (!isSupermarket()) return;
-      const on = state.settings.tables_on === '1';
-      $('#svc-counter', el).hidden = true;
-      $('#service-rate', el).closest('.field').hidden = !on;
-      const ticket = el.querySelector('[name=ticket_printer]')?.closest('.field');
-      if (ticket) ticket.hidden = !on;
-    };
-    $$('[name=service]', el).forEach(
-      (r) =>
-        (r.onchange = safe(async (e) => {
-          const on = e.target.value === 'tables';
-          try {
-            await save(on ? { tables_on: '1' } : { tables_on: '0', waiters_on: '0' });
-          } finally {
-            $$('[name=service]', el).forEach((x) => {
-              x.checked = (x.value === 'tables') === (state.settings.tables_on === '1');
-            });
-          }
-          drawNav();
-          $('#svc-counter', el).hidden = on;
-          marketService();
-          $('#svc-tables', el).hidden = !on;
-          el.querySelector('[name=waiters_on]').checked = state.settings.waiters_on === '1';
-          waiterCount($('#waiter-count', el));
-          toast(
-            on
-              ? tr('Table service is on — set up your tables, then choose one in the POS')
-              : tr('Self service — every order is paid at the counter')
-          );
-          if (on && !(await api('/api/tables')).length) tablesSetupModal();
-        }))
-    );
-    el.querySelector('[name=waiters_on]').onchange = safe(async (e) => {
-      await save({ waiters_on: e.target.checked ? '1' : '0' });
-      waiterCount($('#waiter-count', el));
-      toast(
-        e.target.checked
-          ? tr('Waiters can sign in on their tablets now')
-          : tr('Waiters can no longer sign in')
-      );
-    });
-    waiterCount($('#waiter-count', el));
-    $('#tables-setup', el).onclick = () => tablesSetupModal();
-    $('#counter-type', el).onchange = safe(async (e) => {
+    el.querySelector('[name=board_on]').onchange = safe(async (e) => {
       try {
-        await save({ counter_type: e.target.value });
-        toast(tr('Saved'));
+        await save({ board_on: e.target.checked ? '1' : '0' });
+        toast(
+          settingOn('board_on')
+            ? say('The buffet has its own screen now', 'البوفيه بقى له شاشة')
+            : say('No separate buffet screen', 'مفيش شاشة منفصلة للبوفيه')
+        );
       } finally {
-        e.target.value = state.settings.counter_type;
+        e.target.checked = settingOn('board_on');
+        drawNav();
       }
     });
     el.querySelector('[name=service_charge]').onchange = safe(async (e) => {
@@ -326,7 +203,10 @@ views.settings = {
       e.target.value = state.settings.service_charge;
       toast(
         Number(state.settings.service_charge)
-          ? ui`A ${state.settings.service_charge}% service charge is added to dine-in orders`
+          ? say(
+              `A ${state.settings.service_charge}% service charge is added to room orders`,
+              `هتتضاف رسوم خدمة ${state.settings.service_charge}% على طلبات الأوض`
+            )
           : tr('No service charge')
       );
     });
@@ -338,18 +218,6 @@ views.settings = {
         e.target.value = state.settings.work_display;
       }
     });
-    $$('[name=business_type]', el).forEach(
-      (r) =>
-        (r.onchange = safe(async (e) => {
-          try {
-            await save({ business_type: e.target.value });
-            drawNav();
-            toast(tr('Saved'));
-          } finally {
-            await views.settings.render(el);
-          }
-        }))
-    );
     $$('[name=barcode_sales]', el).forEach(
       (box) =>
         (box.onchange = safe(async () => {
@@ -361,10 +229,6 @@ views.settings = {
           }
         }))
     );
-    if (isSupermarket()) {
-      marketService();
-      $('#stations-card', el).hidden = true;
-    } else stationsCard($('#stations-card', el));
     el.querySelector('[name=block_when_out]').onchange = safe(async (e) => {
       await save({ block_when_out: e.target.checked ? '1' : '0' });
       toast(
@@ -403,7 +267,7 @@ views.settings = {
     el.querySelector('[name=cafe_name]').onchange = safe(async (e) => {
       await save({ cafe_name: e.target.value });
       e.target.value = state.settings.cafe_name;
-      toast(tr('Café name saved'));
+      toast(tr('Lounge name saved'));
     });
     const showLogo = (src) => {
       const p = $('#logo-prev', el);
@@ -509,14 +373,6 @@ views.settings = {
       } finally {
         e.target.checked = state.settings.staff_drinks_on === '1';
       }
-    });
-    el.querySelector('[name=weight_sales]').onchange = safe(async (e) => {
-      await save({ weight_sales: e.target.checked ? '1' : '0' });
-      toast(
-        e.target.checked
-          ? tr('Now tick “Sold by weight” on the items in Menu')
-          : tr('Items are sold by the piece')
-      );
     });
     paymentEditor($('.pm-editor', el), save);
     $$('[name=shift_naming]', el).forEach(
@@ -635,7 +491,7 @@ views.settings = {
     taxVal('zatca_on').onchange = safe(async (e) => {
       const on = e.target.checked;
       try {
-        // the invoice needs a VAT %: a café that had none gets Saudi Arabia's 15%, included in the prices
+        // the invoice needs a VAT %: a lounge that had none gets Saudi Arabia's 15%, included in the prices
         const patch = on
           ? {
               zatca_on: '1',
@@ -670,19 +526,6 @@ views.settings = {
       await save({ max_discount: String(n) });
       toast(ui`Cashiers can give discounts up to ${n}%`);
     });
-    const editPlatform = async (id) => {
-      await platformModal(
-        platforms().find((p) => p.id === id),
-        async () => {
-          state.settings = (await api('/api/me')).settings;
-          await this.render(el);
-        }
-      );
-    };
-    if ($('#add-platform', el)) $('#add-platform', el).onclick = safe(() => editPlatform(null));
-    $$('[data-edit-platform]', el).forEach(
-      (b) => (b.onclick = safe(() => editPlatform(Number(b.dataset.editPlatform))))
-    );
     const threshold = $('#waste-alert-min', el);
     if (threshold)
       threshold.onchange = safe(async () => {
@@ -846,8 +689,8 @@ views.settings = {
       await save({ ticket_printer: e.target.value });
       toast(
         e.target.value
-          ? tr('Barista tickets will print on their own printer')
-          : tr('Barista tickets will print with the receipts')
+          ? say('Drinks tickets print on their own printer', 'إيصالات التحضير هتتطبع على طابعتها')
+          : say('No separate drinks printer', 'مفيش طابعة منفصلة للتحضير')
       );
     });
     safe(async () => {
@@ -859,7 +702,7 @@ views.settings = {
         ${list.map((p) => `<option value="${esc(p.name)}" ${cur === p.name ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}`;
       const tk = state.settings.ticket_printer || ''; // a chosen printer that is no longer installed still shows, so it is clear why tickets do not print
       el.querySelector('[name=ticket_printer]').innerHTML =
-        ui('<option value="">Same as the receipt printer</option>') +
+        `<option value="">${say('None', 'من غير')}</option>` +
         (tk && !list.some((p) => p.name === tk)
           ? `<option value="${esc(tk)}" selected>${esc(tk)} ${tr('(not found)')}</option>`
           : '') +
@@ -875,8 +718,8 @@ views.settings = {
       await printSale({
         number: 7,
         items: [
-          { qty: 2, name: 'Latte', unit_price: 85, options: [{ name: 'Extra shot' }], note: tr('extra hot') },
-          { qty: 1, name: 'Butter Croissant', unit_price: 55, options: [], note: '' },
+          { qty: 2, name: 'Pepsi', unit_price: 85, options: [], note: tr('extra cold') },
+          { qty: 1, name: 'Chips', unit_price: 55, options: [], note: '' },
         ],
         subtotal: 225,
         discount: 0,

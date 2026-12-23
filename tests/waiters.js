@@ -150,7 +150,7 @@ test('waiters, table on a tab, who took the order, cashier sees the open shift o
   await sami('POST', '/api/orders', { items: [{ item_id: latte.id, qty: 1 }], table_id: t1.id, client_ref: 'w-9' }, 403);
 });
 
-test('☕ an order the barista has started is locked: taking off or cancelling needs approval and is waste; a waiter can’t change an order once it is sent', async t => {
+test('☕ an order the buffet has started is locked: taking off or cancelling needs approval and is waste; a waiter can’t change an order once it is sent', async t => {
   const { owner, login } = await cafe(t);
   await owner('PUT', '/api/settings', { language: 'en', tables_on: '1', waiters_on: '1' });
   const milk = await owner('POST', '/api/ingredients', { name: 'Milk', unit: 'ml', stock: 2000, cost: 0.05 });
@@ -166,19 +166,19 @@ test('☕ an order the barista has started is locked: taking off or cancelling n
   const waste = async orderId => (await owner('GET', `/api/inventory/movements?type=waste&ingredient_id=${milk.id}`)).filter(l => l.order_id === orderId).reduce((a, l) => a - l.change, 0);
   const lattes = n => [{ item_id: latte.id, qty: n }];
 
-  // ---- once a waiter sends an order it has gone to the barista: only the cashier changes it ----
+  // ---- once a waiter sends an order it has gone to the buffet: only the cashier changes it ----
   const w = await sami('POST', '/api/orders', { items: lattes(2), table_id: t1.id, client_ref: 's-1' });
   assert.equal(w.prep, 'waiting'); assert.equal(await stock(), 1600);
   await rami('PUT', `/api/orders/${w.id}/items`, { items: lattes(1) }, 403); // not Rami's
-  assert.match((await sami('PUT', `/api/orders/${w.id}/items`, { items: lattes(1) }, 400)).error, /gone to the barista/);
+  assert.match((await sami('PUT', `/api/orders/${w.id}/items`, { items: lattes(1) }, 400)).error, /gone to the buffet/);
   const ch = await dana('PUT', `/api/orders/${w.id}/items`, { items: [...lattes(1), { item_id: cake.id, qty: 1 }] });
   assert.equal(ch.total, 80, 'one latte + cake');
   assert.equal(await stock(), 1800, 'not made yet: the latte taken off goes back to the stock'); assert.equal(await waste(w.id), 0);
 
-  // ---- the barista starts it: now it is locked ----
+  // ---- the buffet starts it: now it is locked ----
   await dana('POST', `/api/orders/${w.id}/prep`, { prep: 'preparing' });
   const locked = await sami('PUT', `/api/orders/${w.id}/items`, { items: lattes(2) }, 400);
-  assert.match(locked.error, /gone to the barista/);
+  assert.match(locked.error, /gone to the buffet/);
   // adding is free for the cashier
   await dana('PUT', `/api/orders/${w.id}/items`, { items: [...lattes(2), { item_id: cake.id, qty: 1 }] });
   assert.equal(await stock(), 1600);

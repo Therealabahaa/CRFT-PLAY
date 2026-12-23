@@ -25,7 +25,6 @@ module.exports = function shifts({
   validMethods,
   paymentNames,
   expenseBook,
-  cafe,
   broadcast,
   waNotify,
   waConfig,
@@ -157,11 +156,10 @@ module.exports = function shifts({
   function closeShift({ params, body, user }) {
     const s = ownShift(Number(params.id), user);
     if (s.closed_at) throw new HttpError(400, messageText('Shift is already closed'));
-    cafe.requireCounts();
-    // online orders are paid when they are handed over: one still unpaid is money not collected yet
+    // online orders are paid when they are handed over: one still unpaid is money not collected yet (one sent to a room is on that room's bill, below)
     const unpaid = db
       .prepare(
-        `SELECT number FROM orders WHERE online = 1 AND payment_status = 'unpaid' AND status != 'cancelled' AND created_at >= datetime('now', '-2 days') ORDER BY id`
+        `SELECT number FROM orders WHERE online = 1 AND table_id IS NULL AND payment_status = 'unpaid' AND status != 'cancelled' AND created_at >= datetime('now', '-2 days') ORDER BY id`
       )
       .all();
     if (unpaid.length)
@@ -195,7 +193,6 @@ module.exports = function shifts({
       const expected = new Map(s.totals.transfers.map((m) => [m.id, m.amount]));
       const allowed = new Set([
         ...validMethods().filter((k) => !['cash', 'card'].includes(k)),
-        'talabat_online',
         ...expected.keys(),
       ]);
       if (
@@ -328,7 +325,7 @@ module.exports = function shifts({
         : `${label}: المتوقع ${arMoney(exp)}، المعدود ${arMoney(got)} — ${d === 0 ? 'مظبوط ✓' : (d < 0 ? 'عجز ' : 'زيادة ') + arMoney(Math.abs(d))}`;
     waNotify(
       'important',
-      `${bad ? '⚠️' : '✅'} انتهت ${s.label ? shiftLabelAr(s.label) : 'الوردية'} #${s.id} — ${s.label ? 'فتحها ' : ''}${sum.user_name}\nالبداية: ${waWhen(new Date(utcMs(s.opened_at)))}\nالنهاية: ${waWhen()}\nالمبيعات: ${arMoney(sum.totals.revenue)} (${sum.totals.orders} طلب)${paymentNote}\nتكلفة البضاعة: ${arMoney(sum.totals.cogs)} · إجمالي الربح: ${arMoney(sum.totals.gross)}${sum.totals.missing_costs ? ' (تكلفة بعض الأصناف غير مسجلة)' : ''}\n${line('الكاش', expCash, cash, diff)}\n${line('الفيزا', expCard, card, cdiff)}\n${counts.length ? counts.map((m) => line(paymentNames()[m.id] || (m.id === 'talabat_online' ? 'تحويل توصيل' : m.id), m.expected, m.counted, m.difference)).join('\n') : line('التحويلات والمحافظ', expOther, other, xdiff)}${tables.length ? `\n🍽 طاولات اتنقلت للوردية الجاية: ${tables.map((t) => `${t.name} (${arMoney(t.total)})`).join('، ')}` : ''}`
+      `${bad ? '⚠️' : '✅'} انتهت ${s.label ? shiftLabelAr(s.label) : 'الوردية'} #${s.id} — ${s.label ? 'فتحها ' : ''}${sum.user_name}\nالبداية: ${waWhen(new Date(utcMs(s.opened_at)))}\nالنهاية: ${waWhen()}\nالمبيعات: ${arMoney(sum.totals.revenue)} (${sum.totals.orders} طلب)${paymentNote}\nتكلفة البضاعة: ${arMoney(sum.totals.cogs)} · إجمالي الربح: ${arMoney(sum.totals.gross)}${sum.totals.missing_costs ? ' (تكلفة بعض الأصناف غير مسجلة)' : ''}\n${line('الكاش', expCash, cash, diff)}\n${line('الفيزا', expCard, card, cdiff)}\n${counts.length ? counts.map((m) => line(paymentNames()[m.id] || (m.id === 'talabat_online' ? 'تحويل توصيل' : m.id), m.expected, m.counted, m.difference)).join('\n') : line('التحويلات والمحافظ', expOther, other, xdiff)}${tables.length ? `\n🎮 حسابات مفتوحة اتنقلت للوردية الجاية: ${tables.map((t) => `${t.name} (${arMoney(t.total)})`).join('، ')}` : ''}`
     );
     {
       // on Telegram the full shift report follows as a PDF (everything sold, cash moves, waste), a few seconds after the message above
@@ -340,7 +337,7 @@ module.exports = function shifts({
         );
     }
     if (!showShiftProfit(user))
-      for (const key of ['sales', 'cogs', 'gross', 'missing_costs', 'variance', 'breakdown'])
+      for (const key of ['sales', 'cogs', 'gross', 'missing_costs', 'breakdown'])
         delete sum.totals[key];
     return { shift: blindShift(sum, user) };
   }

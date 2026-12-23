@@ -11,7 +11,7 @@ const KINDS = ['PS5', 'PS4', 'xbox', 'pc', 'vr', 'billiards', 'pingpong', 'foosb
 const TIME_SETTINGS = { play_round_to: 1000, play_min_minutes: 600, play_grace_minutes: 60 };
 
 module.exports = function rooms({
-  db, tx, route, addCol, broadcast, getSettings, roundMoney, OPEN_TABLE, OWED, inDays,
+  db, tx, route, addCol, broadcast, getSettings, roundMoney, OPEN_TABLE, OWED,
   recalc, nextOrderNumber, enforceDiscountCap, needAbility, can, requireOwnShift, customerForSale, orderFull,
   removeTable, sameTableName, waNotify, arMoney, waWhen, planAllows,
 }) {
@@ -30,7 +30,10 @@ module.exports = function rooms({
     CREATE INDEX IF NOT EXISTS play_ended ON play_sessions(ended_at); CREATE INDEX IF NOT EXISTS play_order ON play_sessions(order_id) WHERE order_id IS NOT NULL;
     CREATE TABLE IF NOT EXISTS play_segments (id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL REFERENCES play_sessions(id) ON DELETE CASCADE,
       table_id INTEGER NOT NULL, rate REAL NOT NULL, start_at INTEGER NOT NULL, end_at INTEGER);
-    CREATE INDEX IF NOT EXISTS play_seg_session ON play_segments(session_id);`);
+    CREATE INDEX IF NOT EXISTS play_seg_session ON play_segments(session_id);
+    CREATE INDEX IF NOT EXISTS play_customer ON play_sessions(customer_id) WHERE customer_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_customer_phone ON customers(phone);
+    CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders(customer_id) WHERE customer_id IS NOT NULL;`);
 
   const say = (en, ar) => (getSettings().language === 'ar' ? ar : en);
   const refuse = (status, en, ar, extra) => { throw new HttpError(status, say(en, ar), extra); };
@@ -46,7 +49,7 @@ module.exports = function rooms({
   }
   function freeRoom(id) {
     const r = roomRow(id);
-    if (!r.kind) refuse(400, 'This is a plain table: it has no clock', 'دي ترابيزة عادية من غير وقت');
+    if (!r.kind) refuse(400, 'This one has no clock: it is for drinks only', 'دي من غير وقت، للمشروبات بس');
     if (r.status !== 'active') refuse(400, 'This room is under maintenance', 'الأوضة دي في الصيانة');
     if (liveOn(r.id)) refuse(409, 'This room is already playing', 'الأوضة دي شغالة بالفعل');
     return r;
@@ -54,6 +57,8 @@ module.exports = function rooms({
   const openSegment = (sid, r, at) => db.prepare('INSERT INTO play_segments(session_id, table_id, rate, start_at) VALUES (?,?,?,?)').run(sid, r.id, r.rate, at);
   const closeSegment = (sid, at) => db.prepare('UPDATE play_segments SET end_at = MAX(start_at, ?) WHERE session_id = ? AND end_at IS NULL').run(at, sid);
   const priced = (s, at = Date.now()) => { const p = Pricing.compute(s, pricing(), at); return { ...s, minutes: p.minutes, amount: roundMoney(p.amount), overtime: p.overtime }; };
+  // drinks a customer has just asked for from their phone go where the bill goes
+  const phoneFollows = (from, to) => db.prepare("UPDATE phone_orders SET table_id = ?, tbl = (SELECT name FROM cafe_tables WHERE id = ?) WHERE table_id = ? AND status = 'pending'").run(to, to, from);
   const changed = () => { broadcast('tables'); broadcast('orders'); };
   const hm = m => { const n = Math.round(m); return Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0'); };
   const clock = ms => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -75,8 +80,7 @@ module.exports = function rooms({
     for (const s of db.prepare("SELECT * FROM play_sessions WHERE status != 'ended'").all()) live.set(s.table_id, withSegments(s));
     const next = new Map();
     for (const b of db.prepare("SELECT id, table_id, customer_name, phone, start_at, end_at FROM reservations WHERE status = 'booked' AND end_at > ? AND start_at < ? ORDER BY start_at DESC").all(now, now + 3 * 3600000)) next.set(b.table_id, b);
-    const list = db.prepare(`SELECT t.id, t.name, t.seats, t.kind, t.rate, t.status, t.notes, t.sort, COUNT(o.id) open_orders, COALESCE(SUM(${OWED}), 0) total, MIN(o.created_at) since,
-        COALESCE(SUM(o.guests), 0) guests, COALESCE(SUM(o.prep = 'held'), 0) held
+    const list = db.prepare(`SELECT t.id, t.name, t.seats, t.kind, t.rate, t.status, t.notes, t.sort, COUNT(o.id) open_orders, COALESCE(SUM(${OWED}), 0) total, MIN(o.created_at) since
       FROM cafe_tables t LEFT JOIN orders o ON o.table_id = t.id AND ${OPEN_TABLE} WHERE t.active = 1 GROUP BY t.id ORDER BY t.kind = '', t.sort, t.id`).all();
     return {
       now, pricing: pricing(), packages: packages(), kinds: KINDS,
@@ -98,10 +102,10 @@ module.exports = function rooms({
       // the last group's playtime is still to be paid: never mix two groups on one bill without being told
       if (body.same_bill !== true && db.prepare(`SELECT 1 FROM orders o JOIN play_sessions s ON s.order_id = o.id WHERE o.table_id = ? AND ${OPEN_TABLE} LIMIT 1`).get(r.id))
         refuse(409, 'The last group’s time in this room is not paid yet. Take the payment first, or start on the same bill.', 'وقت المجموعة اللي فاتت في الأوضة دي لسه مدفعش. حصّل الحساب الأول، أو ابدأ على نفس الفاتورة.', { unpaid: true });
-      const customer = planAllows('pro') ? customerForSale.byPhone(body.customer_name, body.customer_phone) : null;
+      const customer = planAllows('pro') && body.customer_declined !== true ? customerForSale.forRoom(body.customer_name, body.customer_phone) : null;
       const planned = pkg ? pkg.minutes : Math.min(1440, Math.max(0, parseInt(body.planned_minutes) || 0)) || null;
       const sid = Number(db.prepare(`INSERT INTO play_sessions(table_id, customer_id, customer_name, package_id, package_name, package_minutes, package_price, planned_minutes, players, started_at, opened_by, note)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(r.id, customer ?? null, str(body.customer_name, 60), pkg?.id ?? null, pkg?.name ?? '', pkg?.minutes ?? null, pkg?.price ?? null,
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(r.id, customer?.id ?? null, body.customer_declined === true ? '' : str(body.customer_name || customer?.name, 60), pkg?.id ?? null, pkg?.name ?? '', pkg?.minutes ?? null, pkg?.price ?? null,
         planned, Math.min(99, Math.max(0, parseInt(body.players) || 0)), now, user.id, str(body.note, 200)).lastInsertRowid);
       openSegment(sid, r, now);
       if (body.reservation_id && !db.prepare("UPDATE reservations SET status = 'arrived', session_id = ? WHERE id = ? AND table_id = ? AND status = 'booked'").run(sid, Number(body.reservation_id), r.id).changes)
@@ -124,8 +128,13 @@ module.exports = function rooms({
     tx(() => {
       const s = mustBeLive(params.id);
       const planned = body.planned_minutes === undefined ? s.planned_minutes : Math.min(1440, Math.max(0, parseInt(body.planned_minutes) || 0)) || null;
+      const customer = planAllows('pro') && body.customer_phone !== undefined ? customerForSale.forRoom(body.customer_name, body.customer_phone) : null;
+      if (customer) { // they gave their number after the room was started: the drinks so far are theirs too
+        db.prepare('UPDATE play_sessions SET customer_id = ? WHERE id = ?').run(customer.id, s.id);
+        db.prepare(`UPDATE orders SET customer_id = ? WHERE id IN (SELECT o.id FROM orders o WHERE o.table_id = ? AND o.customer_id IS NULL AND ${OPEN_TABLE} AND o.created_at >= datetime(? / 1000, 'unixepoch'))`).run(customer.id, s.table_id, s.started_at);
+      }
       db.prepare('UPDATE play_sessions SET planned_minutes = ?, players = ?, customer_name = ?, note = ? WHERE id = ?').run(planned,
-        body.players === undefined ? s.players : Math.min(99, Math.max(0, parseInt(body.players) || 0)), body.customer_name === undefined ? s.customer_name : str(body.customer_name, 60), body.note === undefined ? s.note : str(body.note, 200), s.id);
+        body.players === undefined ? s.players : Math.min(99, Math.max(0, parseInt(body.players) || 0)), body.customer_name === undefined ? s.customer_name : str(body.customer_name || customer?.name, 60), body.note === undefined ? s.note : str(body.note, 200), s.id);
     });
     changed(); return roomOf(Number(params.id));
   }
@@ -140,6 +149,7 @@ module.exports = function rooms({
       if (s.status === 'active') { closeSegment(s.id, now); openSegment(s.id, r, now); }
       db.prepare('UPDATE play_sessions SET table_id = ? WHERE id = ?').run(to, s.id);
       db.prepare(`UPDATE orders SET table_id = ? WHERE table_id = ? AND payment_status = 'unpaid' AND status != 'cancelled' AND account_id IS NULL`).run(to, from);
+      phoneFollows(from, to);
     });
     changed(); return roomOf(to);
   }
@@ -186,6 +196,7 @@ module.exports = function rooms({
       roomRow(to);
       endClock(mustBeLive(from), roomRow(from), user);
       db.prepare(`UPDATE orders SET table_id = ? WHERE table_id = ? AND payment_status = 'unpaid' AND status != 'cancelled' AND account_id IS NULL`).run(to, from);
+      phoneFollows(from, to);
     });
     changed(); return { to };
   }
@@ -262,31 +273,6 @@ module.exports = function rooms({
   }
   function deletePackage({ params }) { db.prepare('DELETE FROM play_packages WHERE id = ?').run(Number(params.id)); broadcast('tables'); return { ok: true }; } // a session keeps its package's name, minutes and price
 
-  // ---- reports: how the rooms were used. Money = the playtime orders that were paid, after their discount.
-  function usage(from, to) {
-    const rows = db.prepare(`SELECT s.id, s.table_id, t.name, t.kind, s.started_at, s.ended_at, s.minutes, s.package_name, s.cancelled, o.payment_status,
-        CASE WHEN o.payment_status = 'paid' THEN o.total ELSE 0 END paid, CASE WHEN o.payment_status = 'unpaid' AND o.status != 'cancelled' THEN o.total ELSE 0 END owed
-      FROM play_sessions s JOIN cafe_tables t ON t.id = s.table_id LEFT JOIN orders o ON o.id = s.order_id
-      WHERE s.status = 'ended' AND ${inDays("datetime(s.ended_at / 1000, 'unixepoch')")}`).all(from, to);
-    const group = key => {
-      const m = new Map();
-      for (const r of rows) {
-        if (r.cancelled) continue;
-        const k = key(r), g = m.get(k) || { key: k, name: r.name, kind: r.kind, sessions: 0, minutes: 0, revenue: 0 };
-        g.sessions++; g.minutes += r.minutes; g.revenue = roundMoney(g.revenue + r.paid); m.set(k, g);
-      }
-      return [...m.values()].map(g => ({ ...g, minutes: Math.round(g.minutes), per_hour: g.minutes >= 1 ? roundMoney(g.revenue / (g.minutes / 60)) : 0 })).sort((a, b) => b.revenue - a.revenue || b.minutes - a.minutes);
-    };
-    const played = rows.filter(r => !r.cancelled), hours = Array(24).fill(0);
-    for (const r of played) for (const g of segments(r.id)) for (let t = g.start_at; t < (g.end_at || t); ) { // minutes played in each hour of the day
-      const d = new Date(t), next = Math.min(g.end_at, new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours() + 1).getTime());
-      if (!(next > t)) break;
-      hours[d.getHours()] += (next - t) / 60000; t = next;
-    }
-    const sum = k => played.reduce((a, r) => a + r[k], 0);
-    return { totals: { sessions: played.length, minutes: Math.round(sum('minutes')), revenue: roundMoney(sum('paid')), owed: roundMoney(sum('owed')), cancelled: rows.length - played.length,
-      average: played.length ? Math.round(sum('minutes') / played.length) : 0 }, rooms: group(r => r.table_id), kinds: group(r => r.kind), packages: group(r => r.package_name).filter(g => g.key), hours: hours.map(Math.round) };
-  }
   // what is being played now, for the dashboard, the bot and the end of a shift
   function playing() {
     const list = floor().rooms.filter(r => r.kind);
@@ -309,10 +295,7 @@ module.exports = function rooms({
   route('POST', '/api/rooms', [], saveRoom);
   route('PUT', '/api/rooms/:id', [], saveRoom);
   route('DELETE', '/api/rooms/:id', [], deleteRoom);
-  route('POST', '/api/rooms/:id/start', TILL, start);
-  route('POST', '/api/rooms/:id/pause', TILL, pause);
-  route('POST', '/api/rooms/:id/resume', TILL, resume);
-  route('POST', '/api/rooms/:id/change', TILL, change);
+  for (const [name, run] of Object.entries({ start, pause, resume, change })) route('POST', `/api/rooms/:id/${name}`, TILL, ctx => { needAbility(ctx.user, 'rooms_clock'); return run(ctx); });
   route('POST', '/api/rooms/:id/move', ['cashier'], ctx => { needAbility(ctx.user, 'move_tables'); return move(ctx); });
   route('POST', '/api/rooms/:id/join', ['cashier'], ctx => { needAbility(ctx.user, 'move_tables'); return join(ctx); });
   route('POST', '/api/rooms/:id/stop', ['cashier'], stop);
@@ -322,10 +305,6 @@ module.exports = function rooms({
   route('POST', '/api/play-packages', [], savePackage);
   route('PUT', '/api/play-packages/:id', [], savePackage);
   route('DELETE', '/api/play-packages/:id', [], deletePackage);
-  route('GET', '/api/reports/rooms', [], ({ query }) => {
-    const ok = d => /^\d{4}-\d\d-\d\d$/.test(d || ''), today = new Date().toLocaleDateString('sv');
-    return usage(ok(query.from) ? query.from : today, ok(query.to) ? query.to : today);
-  });
   const isPlaytime = orderId => !!db.prepare('SELECT 1 FROM play_sessions WHERE order_id = ?').get(Number(orderId));
-  return { KINDS, roomOf, floor, playing, usage, packages, saveSettings, isPlaytime, say };
+  return { KINDS, roomOf, floor, playing, packages, saveSettings, isPlaytime, say };
 };

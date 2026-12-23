@@ -13,7 +13,6 @@ module.exports = function orderWaste({
   str,
   itemSizes,
   sizeUses,
-  cafe,
   realUses,
   AR_REMAKE,
   stockWarnings,
@@ -58,7 +57,7 @@ module.exports = function orderWaste({
   }
 
   // Remake: a drink (or several) of an existing order is made again. The customer pays nothing more; the ingredients used again are recorded as waste
-  // linked to that order number and shift, and a barista ticket marked REMAKE is printed. The original sale and its money are not touched.
+  // linked to that order number and shift, and a buffet ticket marked REMAKE is printed. The original sale and its money are not touched.
   function remakeOrder({ params, body, user }) {
     const id = Number(params.id);
     const out = tx(() => {
@@ -88,10 +87,8 @@ module.exports = function orderWaste({
           : null; // the same size as was sold
         const uses =
           it && it.inventory_mode !== 'none'
-            ? sizeUses(recipe.all(oi.item_id), size).map((u) =>
-                oi.grams ? { ...u, qty: (u.qty * oi.grams) / 1000 } : u
-              )
-            : []; // ⚖️ a weight: the recipe is for 1 kg
+            ? sizeUses(recipe.all(oi.item_id), size)
+            : [];
         for (const op of oi.options)
           if (
             op.ingredient_id &&
@@ -99,8 +96,7 @@ module.exports = function orderWaste({
             db.prepare('SELECT 1 FROM ingredients WHERE id = ?').get(op.ingredient_id)
           )
             uses.push({ ingredient_id: op.ingredient_id, qty: op.qty, option: op.name });
-        const packaging = cafe.packageLine(o, { id: oi.item_id }, oi, new Set()).uses.filter((r) => !r.once);
-        for (const r of [...realUses(uses), ...packaging]) {
+        for (const r of realUses(uses)) {
           moveStock({
             ingredient_id: r.ingredient_id,
             change: -r.qty * qty,
@@ -119,11 +115,9 @@ module.exports = function orderWaste({
         ).run(id, oi.name, qty, REMAKE_REASONS[key], note, user.id);
         items.push({
           name: oi.name,
-          to_go: oi.to_go,
           qty,
           options: oi.options,
           note: oi.note,
-          station: oi.station,
           unit_price: 0,
         });
       }
@@ -131,10 +125,6 @@ module.exports = function orderWaste({
         id,
         number: o.number,
         type: o.type,
-        captain_name: o.captain_name,
-        channel: o.channel,
-        channel_ref: o.channel_ref,
-        platform_name: o.platform_name,
         items,
         reason: REMAKE_REASONS[key] + (note ? ' — ' + note : ''),
         reason_ar: AR_REMAKE[key] + (note ? ' — ' + note : ''),

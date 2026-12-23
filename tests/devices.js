@@ -1,5 +1,5 @@
 'use strict';
-// 🔗 Linked devices: a tablet on the café Wi-Fi sees nothing (not even the staff names) until it is linked with a one-time code made on the café PC.
+// 🔗 Linked devices: a tablet on the lounge Wi-Fi sees nothing (not even the staff names) until it is linked with a one-time code made on the lounge PC.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -39,7 +39,7 @@ test('a tablet must be linked before it can open anything', async t => {
     assert.equal(r.device_link, true);
   }
   assert.equal((await fetch(`http://127.0.0.1:${port}/api/events?token=${owner}`, { headers: { 'x-test-remote': '1' } })).status, 403);
-  await call(tablet, 'GET', '/api/public/info'); // the café name, for the link screen
+  await call(tablet, 'GET', '/api/public/info'); // the lounge name, for the link screen
   await call(tablet, 'GET', '/api/devices', undefined, 403);
   await call(tablet, 'POST', '/api/devices/code', undefined, 403);
   await call({ ...tablet, device: 'made-up-key' }, 'GET', '/api/login-info', undefined, 403);
@@ -51,7 +51,7 @@ test('a tablet must be linked before it can open anything', async t => {
   await call(tablet, 'POST', '/api/devices/link', { code, name: '' }, 400);
   const wrong = code === '000000' ? '111111' : '000000';
   await call(tablet, 'POST', '/api/devices/link', { code: wrong, name: 'Tablet 1' }, 400);
-  await call({}, 'POST', '/api/devices/link', { code, name: 'PC' }, 400); // the café PC itself is never linked
+  await call({}, 'POST', '/api/devices/link', { code, name: 'PC' }, 400); // the lounge PC itself is never linked
   const linked = await call(tablet, 'POST', '/api/devices/link', { code, name: 'Tablet 1' });
   assert.equal(linked.name, 'Tablet 1');
   await call(tablet, 'POST', '/api/devices/link', { code, name: 'Tablet 2' }, 400); // one code, one device

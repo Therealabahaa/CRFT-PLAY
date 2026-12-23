@@ -291,12 +291,11 @@ async function recipeModal(item, startMode) {
     lines
       .filter((l) => l.ingredient_id)
       .map((l) => ({ ingredient_id: l.ingredient_id, qty: n ? l.sq[sizes[n].name] : l.qty })); // size n's recipe
-  const kg = item.by_weight ? 1000 : 1; // ⚖️ sold by weight: a ready-made item is bought, costed and warned about by the kg (its stock is kept in grams)
   const ready = {
     stock: '',
     total: '',
-    cost: linked() ? +(linked().cost * kg).toFixed(4) : '',
-    min: linked() ? +(linked().min_stock / kg).toFixed(3) : '',
+    cost: linked() ? +(linked().cost).toFixed(4) : '',
+    min: linked() ? +(linked().min_stock).toFixed(3) : '',
   }; // stock = how many bought, total = what was paid
   const usable = (id) =>
     activeIngs()
@@ -398,13 +397,13 @@ async function recipeModal(item, startMode) {
       body.innerHTML = ui`<p class="muted" style="margin-top:0">You buy it already made and sell it as it is. Its stock and cost belong to this product — it won’t appear as an ingredient anywhere.</p>
         ${
           g
-            ? ui`<div class="existing" style="margin-bottom:12px">In stock now: <b>${fmtQty(g.stock, item.by_weight ? 'g' : 'pcs')}</b> — to add more, use <b>Inventory → Receive delivery</b>.</div>
-            <div class="grid2"><div class="field"><label>${item.by_weight ? tr('What does 1 kg cost you?') : tr('What does one cost you?')}</label><div class="row"><input name="r_cost" type="number" min="0" step="any" inputmode="decimal" class="grow" value="${ready.cost}"><span class="muted">${currency()}</span></div></div>
-              <div class="field"><label>${item.by_weight ? tr('Warn me when fewer kg than') : tr('Warn me when fewer than')}</label><input name="r_min" type="number" min="0" step="any" inputmode="decimal" placeholder="0" value="${ready.min}"></div></div>`
-            : ui`<div class="grid2"><div class="field"><label>${item.by_weight ? tr('How many kg did you buy?') : tr('How many did you buy?')}</label><input name="r_stock" type="number" min="0" step="1" inputmode="numeric" placeholder="e.g. 24" value="${ready.stock}"></div>
+            ? ui`<div class="existing" style="margin-bottom:12px">In stock now: <b>${fmtQty(g.stock, 'pcs')}</b> — to add more, use <b>Inventory → Receive delivery</b>.</div>
+            <div class="grid2"><div class="field"><label>${tr('What does one cost you?')}</label><div class="row"><input name="r_cost" type="number" min="0" step="any" inputmode="decimal" class="grow" value="${ready.cost}"><span class="muted">${currency()}</span></div></div>
+              <div class="field"><label>${tr('Warn me when fewer than')}</label><input name="r_min" type="number" min="0" step="any" inputmode="decimal" placeholder="0" value="${ready.min}"></div></div>`
+            : ui`<div class="grid2"><div class="field"><label>${tr('How many did you buy?')}</label><input name="r_stock" type="number" min="0" step="1" inputmode="numeric" placeholder="e.g. 24" value="${ready.stock}"></div>
               <div class="field"><label>How much did you pay in total?</label><div class="row"><input name="r_total" type="number" min="0" step="any" inputmode="decimal" class="grow" placeholder="e.g. 288" value="${ready.total}"><span class="muted">${currency()}</span></div></div></div>
             <div id="each" style="font-weight:700;margin:-4px 0 12px"></div>
-            <div class="field"><label>${item.by_weight ? tr('Warn me when fewer kg than') : tr('Warn me when fewer than')}</label><input name="r_min" type="number" min="0" step="any" inputmode="decimal" placeholder="0" value="${ready.min}"></div>`
+            <div class="field"><label>${tr('Warn me when fewer than')}</label><input name="r_min" type="number" min="0" step="any" inputmode="decimal" placeholder="0" value="${ready.min}"></div>`
         }
         <div id="rsum" class="existing" style="margin-top:6px"></div>`;
       each();
@@ -412,7 +411,7 @@ async function recipeModal(item, startMode) {
       return;
     }
     const w = sizes.length > 2 ? 80 : 96; // one amount box per size
-    body.innerHTML = ui`<label>${item.by_weight ? tr('What goes into 1 kg? (sold by weight: each sale uses its share)') : sizes.length ? tr('What goes into ONE serving of each size?') : tr('What goes into ONE serving?')}</label>
+    body.innerHTML = ui`<label>${sizes.length ? tr('What goes into ONE serving of each size?') : tr('What goes into ONE serving?')}</label>
       ${sizes.length ? `<div class="row muted" style="margin-bottom:4px;font-size:13px"><span class="grow"></span>${sizes.map((z) => `<b dir="auto" style="width:${w}px;text-align:center">${esc(z.name)}</b>`).join('')}<span style="width:44px"></span><span style="width:34px"></span></div>` : ''}
       ${lines
         .map(

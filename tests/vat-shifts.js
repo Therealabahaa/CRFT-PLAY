@@ -1,5 +1,5 @@
 'use strict';
-// ⚖️ selling by weight (coffee beans by the gram), 🧾 tax included in the prices, 🇸🇦 the Saudi simplified tax invoice (ZATCA QR),
+// 🧾 tax included in the prices, 🇸🇦 the Saudi simplified tax invoice (ZATCA QR),
 // ⏱ named shifts (Morning, Evening, Night…), and 💳 the card machine fee taken off the profit.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -9,7 +9,7 @@ const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 const test = require('node:test');
-const CafeSlips = require('../public/order-slips.js');
+const OrderSlips = require('../public/order-slips.js');
 
 async function cafe(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cafe-wvs-'));
@@ -39,46 +39,11 @@ function tlv(b64) {
   return out;
 }
 
-test('coffee beans sold by the gram: price, receipt name, stock, remake', async t => {
-  const { owner } = await cafe(t);
-  await owner('PUT', '/api/settings', { weight_sales: '1' });
-  const beans = await owner('POST', '/api/ingredients', { name: 'Brazil beans', unit: 'g', cost: 0.4 });
-  const item = await owner('POST', '/api/items', { name: 'Brazil', price: 800, by_weight: true, sizes: [{ name: 'S', price: 1 }, { name: 'L', price: 2 }] });
-  await owner('PUT', `/api/items/${item.id}/recipe`, { mode: 'recipe', lines: [{ ingredient_id: beans.id, qty: 1000 }] }); // what 1 kg uses
-  const menu = await owner('GET', '/api/menu');
-  const it = menu.items.find(i => i.id === item.id);
-  assert.equal(it.by_weight, 1); assert.deepEqual(it.sizes, [], 'a weight item has no sizes');
-  await owner('POST', '/api/shifts/open', {});
-  await owner('POST', '/api/orders', { items: [{ item_id: item.id, qty: 1 }], pay: { method: 'cash' } }, 400); // the grams are needed
-  const o = await owner('POST', '/api/orders', { items: [{ item_id: item.id, qty: 2, grams: 300 }], pay: { method: 'cash' } });
-  assert.equal(o.items[0].name, 'Brazil (300 g)');
-  assert.equal(o.items[0].unit_price, 240); assert.equal(o.items[0].grams, 300);
-  assert.equal(o.total, 480);
-  const g = (await owner('GET', '/api/ingredients')).find(x => x.id === beans.id);
-  assert.equal(g.stock, -600, '2 × 300 g came off the stock');
-  const kg = await owner('POST', '/api/orders', { items: [{ item_id: item.id, qty: 1, grams: 1250 }], pay: { method: 'cash' } });
-  assert.equal(kg.items[0].name, 'Brazil (1.25 kg)'); assert.equal(kg.total, 1000);
-  // remade: the same weight again, as waste
-  await owner('POST', `/api/orders/${o.id}/remake`, { reason: 'other', note: 'spilled', lines: [{ order_item_id: o.items[0].id, qty: 1 }] });
-  assert.equal((await owner('GET', '/api/ingredients')).find(x => x.id === beans.id).stock, -2150);
-});
-
-test('ready-made beans by weight: bought by the kg, stock in grams', async t => {
-  const { owner } = await cafe(t);
-  const item = await owner('POST', '/api/items', { name: 'House blend', price: 600, by_weight: true });
-  await owner('PUT', `/api/items/${item.id}/ready`, { bought: 5, total_paid: 1500, min_stock: 1 }); // 5 kg for 1500 → 0.3 a gram
-  const g = (await owner('GET', '/api/ingredients')).find(x => x.product_id === item.id);
-  assert.equal(g.unit, 'g'); assert.equal(g.stock, 5000); assert.equal(g.min_stock, 1000); assert.equal(Math.round(g.cost * 1e6) / 1e6, 0.3);
-  await owner('POST', '/api/shifts/open', {});
-  await owner('POST', '/api/orders', { items: [{ item_id: item.id, qty: 1, grams: 250 }], pay: { method: 'cash' } });
-  assert.equal((await owner('GET', '/api/ingredients')).find(x => x.product_id === item.id).stock, 4750);
-});
-
 test('prices that include VAT, and the Saudi simplified tax invoice with its ZATCA QR', async t => {
   const { owner } = await cafe(t);
   await owner('PUT', '/api/settings', { zatca_on: '1' }, 400); // no VAT number yet
   await owner('PUT', '/api/settings', { vat_number: '123' }, 400);
-  await owner('PUT', '/api/settings', { cafe_name: 'Bun Café', vat_number: '310122393500003', seller_name: 'مقهى البن', tax_rate: '15', tax_inclusive: '1', zatca_on: '1' });
+  await owner('PUT', '/api/settings', { cafe_name: 'Bun Lounge', vat_number: '310122393500003', seller_name: 'محل البن', tax_rate: '15', tax_inclusive: '1', zatca_on: '1' });
   const tea = await owner('POST', '/api/items', { name: 'Tea', price: 23 });
   await owner('POST', '/api/shifts/open', {});
   const o = await owner('POST', '/api/orders', { items: [{ item_id: tea.id, qty: 5 }], pay: { method: 'cash' } });
@@ -88,13 +53,13 @@ test('prices that include VAT, and the Saudi simplified tax invoice with its ZAT
   assert.ok(o.zatca, 'a paid order is a tax invoice');
   assert.equal(o.zatca.net, 100); assert.equal(o.zatca.invoice_no, 'INV-' + String(o.id).padStart(6, '0'));
   const q = tlv(o.zatca.tlv);
-  assert.equal(q[1], 'مقهى البن'); assert.equal(q[2], '310122393500003');
+  assert.equal(q[1], 'محل البن'); assert.equal(q[2], '310122393500003');
   assert.match(q[3], /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
   assert.equal(q[4], '115.00'); assert.equal(q[5], '15.00');
   assert.match(o.zatca.qr, /^data:image\/svg\+xml;base64,/);
   // the receipt printed from it
   const s = { ...(await owner('GET', '/api/me')).settings };
-  const html = CafeSlips.render(o, 'customer', s).inner;
+  const html = OrderSlips.render(o, 'customer', s).inner;
   for (const must of ['فاتورة ضريبية مبسطة', 'Simplified Tax Invoice', '310122393500003', o.zatca.invoice_no, 'Total excl. VAT', 'Total incl. VAT', 'SAR 115.00'.replace('SAR', s.currency), o.zatca.qr])
     assert.ok(html.includes(must), 'the invoice shows ' + must);
   // reports count sales without the VAT; the setting changing later does not rewrite the order
@@ -106,12 +71,12 @@ test('prices that include VAT, and the Saudi simplified tax invoice with its ZAT
   // tax on top
   const o2 = await owner('POST', '/api/orders', { items: [{ item_id: tea.id, qty: 1 }], pay: { method: 'cash' } });
   assert.equal(o2.tax, 3.45); assert.equal(o2.total, 26.45);
-  assert.ok(!CafeSlips.render(o2, 'customer', s).inner.includes('Simplified Tax Invoice'));
+  assert.ok(!OrderSlips.render(o2, 'customer', s).inner.includes('Simplified Tax Invoice'));
 });
 
 test('phase 1: an issued tax invoice never changes; a return or a cancel issues a credit note with its own QR', async t => {
   const { owner } = await cafe(t);
-  await owner('PUT', '/api/settings', { cafe_name: 'Bun Café', vat_number: '310122393500003', seller_name: 'مقهى البن', tax_rate: '15', tax_inclusive: '1', zatca_on: '1' });
+  await owner('PUT', '/api/settings', { cafe_name: 'Bun Lounge', vat_number: '310122393500003', seller_name: 'محل البن', tax_rate: '15', tax_inclusive: '1', zatca_on: '1' });
   const tea = await owner('POST', '/api/items', { name: 'Tea', price: 23 });
   await owner('POST', '/api/shifts/open', {});
   const o = await owner('POST', '/api/orders', { items: [{ item_id: tea.id, qty: 5 }], pay: { method: 'cash' } });
@@ -125,8 +90,8 @@ test('phase 1: an issued tax invoice never changes; a return or a cancel issues 
   assert.equal(r.credit_note.no, 'CN-000001'); assert.equal(r.credit_note.invoice_no, 'INV-' + String(o.id).padStart(6, '0'));
   assert.equal(r.credit_note.total, 115); assert.equal(r.credit_note.vat, 15); assert.equal(r.credit_note.net, 100); assert.equal(r.credit_note.reason, 'too sweet');
   const q = tlv(r.credit_note.tlv);
-  assert.equal(q[1], 'مقهى البن'); assert.equal(q[2], '310122393500003'); assert.equal(q[4], '115.00'); assert.equal(q[5], '15.00');
-  const s = { ...(await owner('GET', '/api/me')).settings }, html = CafeSlips.render(r, 'customer', s).inner;
+  assert.equal(q[1], 'محل البن'); assert.equal(q[2], '310122393500003'); assert.equal(q[4], '115.00'); assert.equal(q[5], '15.00');
+  const s = { ...(await owner('GET', '/api/me')).settings }, html = OrderSlips.render(r, 'customer', s).inner;
   for (const must of ['إشعار دائن مبسط', 'Simplified Credit Note', 'CN-000001', r.credit_note.invoice_no, 'too sweet', r.credit_note.qr]) assert.ok(html.includes(must), 'the credit note shows ' + must);
   assert.ok(!html.includes('Simplified Tax Invoice'));
   // a cancel of a paid sale made by mistake: a credit note too, numbered on
@@ -140,13 +105,13 @@ test('phase 1: an issued tax invoice never changes; a return or a cancel issues 
   await owner('PUT', `/api/orders/${o4.id}/items`, { items: [{ item_id: tea.id, qty: 3 }] });
 });
 
-test('the e-invoice\'s second QR opens the same invoice on the customer\'s phone (crft.live/m/<café>/t/<code>)', async t => {
+test('the e-invoice\'s second QR opens the same invoice on the customer\'s phone (crft.live/m/<lounge>/t/<code>)', async t => {
   const { owner, port } = await cafe(t);
-  await owner('PUT', '/api/settings', { cafe_name: 'Bun Café', vat_number: '310122393500003', seller_name: 'مقهى البن', tax_rate: '15', tax_inclusive: '1', zatca_on: '1' });
+  await owner('PUT', '/api/settings', { cafe_name: 'Bun Lounge', vat_number: '310122393500003', seller_name: 'محل البن', tax_rate: '15', tax_inclusive: '1', zatca_on: '1' });
   const tea = await owner('POST', '/api/items', { name: 'Tea', price: 23 });
   await owner('POST', '/api/shifts/open', {});
   const before = await owner('POST', '/api/orders', { items: [{ item_id: tea.id, qty: 1 }], pay: { method: 'cash' } });
-  assert.equal(before.track_url, undefined, 'no link while the café has no crft.live address (online menu off)');
+  assert.equal(before.track_url, undefined, 'no link while the lounge has no crft.live address (online menu off)');
   await owner('PUT', '/api/settings', { online_menu: '1', online_slug: 'bun-cafe', qr_tracking: '0' });
   const guest = p => fetch(`http://127.0.0.1:${port}/guest${p}`, { headers: { 'x-crft-guest': '203.0.113.7' } });
   const o = await owner('POST', '/api/orders', { items: [{ item_id: tea.id, qty: 5 }], pay: { method: 'card' } });
@@ -154,32 +119,25 @@ test('the e-invoice\'s second QR opens the same invoice on the customer\'s phone
   assert.ok(code && o.track_qr, 'the invoice carries the link QR, tracking off: ' + o.track_url);
   const j = await (await guest(`/t/${code}.json`)).json();
   assert.equal(j.step, 'invoice', 'tracking is off: the page is the invoice only');
-  assert.equal(j.invoice.no, o.zatca.invoice_no); assert.equal(j.invoice.vat_number, '310122393500003'); assert.equal(j.invoice.seller, 'مقهى البن');
+  assert.equal(j.invoice.no, o.zatca.invoice_no); assert.equal(j.invoice.vat_number, '310122393500003'); assert.equal(j.invoice.seller, 'محل البن');
   assert.equal(j.invoice.total, 115); assert.equal(j.invoice.vat, 15); assert.equal(j.invoice.net, 100); assert.equal(j.invoice.method, 'card');
   assert.deepEqual(j.invoice.lines, [{ qty: 5, name: 'Tea', amount: 115, options: [] }]);
   assert.equal(j.invoice.qr, o.zatca.qr, 'the same tax QR as on paper');
   const page = await (await guest(`/t/${code}`)).text();
   assert.ok(page.includes('فاتورة ضريبية مبسطة') && page.includes('Simplified Tax Invoice') && page.includes('Your invoice'), 'the page in English, the invoice labels in both');
   // the printed receipt: the tax QR (phase 1: always on the paper), then the crft link QR under it
-  const s = { ...(await owner('GET', '/api/me')).settings }, html = CafeSlips.render(o, 'customer', s).inner;
+  const s = { ...(await owner('GET', '/api/me')).settings }, html = OrderSlips.render(o, 'customer', s).inner;
   assert.ok(html.indexOf(o.zatca.qr) < html.indexOf(o.track_qr) && html.includes('امسح لعرض فاتورتك') && html.includes('Scan to view your invoice'));
   assert.ok(!html.includes('track your order'), 'tracking off: the label says invoice only');
   // tracking on too: the same page shows the progress and the invoice
   await owner('PUT', '/api/settings', { qr_tracking: '1' });
   const both = await (await guest(`/t/${code}.json`)).json();
   assert.equal(both.step, 'waiting'); assert.equal(both.invoice.no, o.zatca.invoice_no);
-  assert.ok(CafeSlips.render(o, 'customer', { ...s, qr_tracking: '1' }).inner.includes('Scan to view your invoice &amp; track your order'));
+  assert.ok(OrderSlips.render(o, 'customer', { ...s, qr_tracking: '1' }).inner.includes('Scan to view your invoice &amp; track your order'));
   // an unpaid order (a table's open bill) is no invoice yet: no link while tracking is off
   await owner('PUT', '/api/settings', { qr_tracking: '0' });
   const open = await owner('POST', '/api/orders', { items: [{ item_id: tea.id, qty: 1 }] });
   assert.equal(open.track_url, undefined);
-  await owner('PUT', '/api/settings', { own_delivery_on: '1' });
-  const delivery = { name: 'Test recipient', phone: '01012345678', address: '123 Private Street', fee: 10 };
-  const sent = await owner('POST', '/api/orders', { type: 'delivery', delivery, items: [{ item_id: tea.id, qty: 1 }], pay: { method: 'card' } });
-  const digital = await (await guest('/t/' + sent.track_url.split('/').pop() + '.json')).json();
-  assert.equal(digital.invoice.delivery_fee, 10);
-  assert.equal(digital.invoice.total, 33);
-  assert.doesNotMatch(JSON.stringify(digital), /Private Street|01012345678|Test recipient/);
   // e-invoice off: the link goes, and the page closes
   await owner('PUT', '/api/settings', { zatca_on: '0' });
   assert.equal((await guest(`/t/${code}.json`)).status, 404);
@@ -238,7 +196,7 @@ test('the card machine fee comes off the profit, at the rate of the day it was p
   await owner('PUT', '/api/settings', { card_fee: '10' }); // a new rate never rewrites a payment already taken
   const r = (await owner('GET', '/api/reports/overview')).current;
   assert.equal(r.card_fees, 5);
-  assert.equal(r.net, r.gross - r.waste - r.commission - 5 - r.op_expenses);
+  assert.equal(r.net, r.gross - r.waste - 5 - r.op_expenses);
   // a table bill paid by card later gets the fee of that day
   const card2 = await owner('POST', '/api/orders', { items: [{ item_id: tea.id, qty: 1 }], pay: { method: 'card' } });
   assert.equal(card2.card_fee, 20);

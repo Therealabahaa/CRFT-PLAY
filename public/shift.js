@@ -84,12 +84,11 @@ views.shift = {
           ? ui`<div class="cards"><div class="card kpi"><div class="l">Orders</div><div class="v">${t.orders}</div><small class="muted">Count the drawer when you end the shift</small></div></div>`
           : ui`<div class="cards">
         <div class="card kpi"><div class="l">Sales</div><div class="v">${money(t.revenue)}</div><small class="muted">${ui`${t.orders} orders`}</small></div>
-        ${t.gross !== undefined ? ui`<div class="card kpi"><div class="l">Gross profit</div><div class="v">${money(t.gross)}</div><small class="muted">${tr('Food cost')} · ${money(t.cogs)}${t.missing_costs ? ' · ' + tr('Some item costs are missing. Profit may be overstated.') : ''}</small></div>` : ''}
+        ${t.gross !== undefined ? ui`<div class="card kpi"><div class="l">Gross profit</div><div class="v">${money(t.gross)}</div><small class="muted">${tr('Drinks cost')} · ${money(t.cogs)}${t.missing_costs ? ' · ' + tr('Some item costs are missing. Profit may be overstated.') : ''}</small></div>` : ''}
         ${shift.needs_tenders ? `<div class="card kpi"><div class="l">${tr('To allocate')}</div><div class="v">${money(t.deferred)}</div><small class="muted">${tr('Recorded at shift close')}</small></div>` : ''}
         <div class="card kpi"><div class="l">Cash sales</div><div class="v">${money(t.cash)}</div></div>
         ${acceptsCard() || t.card ? ui`<div class="card kpi"><div class="l">💳 Card</div><div class="v">${money(t.card)}</div></div>` : ''}
         ${(t.transfers || []).map((m) => `<div class="card kpi"><div class="l">${esc(salesMethodName(m.id))}</div><div class="v">${money(m.amount)}</div></div>`).join('')}
-        ${t.talabat ? ui`<div class="card kpi"><div class="l">🛵 Delivery platforms</div><div class="v">${money(t.talabat)}</div><small class="muted">Collected by platforms</small></div>` : ''}
         <div class="card kpi"><div class="l">${shift.needs_tenders ? tr('Cash before allocation') : tr('Cash expected in drawer')}</div><div class="v">${money(shift.expected_now)}</div><small class="muted">${esc([shift.opening_cash ? tr('Opening cash') + ' ' + money(shift.opening_cash) : '', tr('Cash sales') + ' ' + money(t.cash), t.moves ? tr('Cash in / out') + ' ' + signed(t.moves) : ''].filter(Boolean).join(' · '))}</small></div>
         ${shift.drawer_opens ? ui`<div class="card kpi"><div class="l">🗄 Drawer opened, no sale</div><div class="v">${shift.drawer_opens}×</div><small class="muted">recorded for the manager</small></div>` : ''}</div>`
       }
@@ -164,7 +163,7 @@ views.shift = {
       const list = await api(`/api/shifts?from=${shHist.from}&to=${shHist.to}`);
       const showPaymentDiff = list.some((s) => s.payment_difference != null);
       $('#sh-list').innerHTML = list.length
-        ? ui`<table><thead><tr><th>Shift</th><th>${list.some((s) => s.label) ? tr('Name') : tr('Cashier')}</th><th>Started</th><th>Ended</th><th class="right">Orders</th><th class="right">Takings</th>${list[0].totals.gross !== undefined ? ui`<th class="right">Food cost</th><th class="right">Gross profit</th>` : ''}<th class="right">Cash out</th><th class="right">Drawer</th><th class="right">Counted</th><th class="right">Over / short</th>${showPaymentDiff ? `<th class="right">${tr('Payment difference')}</th>` : ''}</tr></thead><tbody>
+        ? ui`<table><thead><tr><th>Shift</th><th>${list.some((s) => s.label) ? tr('Name') : tr('Cashier')}</th><th>Started</th><th>Ended</th><th class="right">Orders</th><th class="right">Takings</th>${list[0].totals.gross !== undefined ? ui`<th class="right">Drinks cost</th><th class="right">Gross profit</th>` : ''}<th class="right">Cash out</th><th class="right">Drawer</th><th class="right">Counted</th><th class="right">Over / short</th>${showPaymentDiff ? `<th class="right">${tr('Payment difference')}</th>` : ''}</tr></thead><tbody>
         ${list
           .map(
             (
@@ -265,7 +264,6 @@ function endModal(shift) {
     ...new Set([
       ...state.settings.payment_methods.filter((m) => m.active && m.id !== 'card').map((m) => m.id),
       ...expected.keys(),
-      ...(shift.blind && acceptsTransfer() ? ['talabat_online'] : []),
     ]),
   ];
   const onlineOn = providers.length > 0;
@@ -276,7 +274,7 @@ function endModal(shift) {
   const m = modal({
     title: tr('End shift'),
     body: ui`
-    ${cafeUI.on('variance_on') && hasPerm('inventory') ? `<button class="btn" id="shift-portions">${cafeUI.stockTitle()}</button>` : ''}
+    
     ${
       deferred
         ? ui`
@@ -290,7 +288,7 @@ function endModal(shift) {
         : ui`${
             shift.blind
               ? ui`<p class="muted" style="margin-top:0">Enter the amounts you counted. The manager compares them with sales.</p>`
-              : ui`<div class="existing" style="margin-bottom:14px">${pl(tr('Cash sales'), money(t.cash))}${cardOn ? pl(tr('Card'), money(t.card)) : ''}${transferRows(t, pl)}${t.talabat ? pl(ui('Delivery <small class="muted">(collected by platform)</small>'), money(t.talabat)) : ''}
+              : ui`<div class="existing" style="margin-bottom:14px">${pl(tr('Cash sales'), money(t.cash))}${cardOn ? pl(tr('Card'), money(t.card)) : ''}${transferRows(t, pl)}
       ${shift.opening_cash ? pl(tr('Opening cash'), money(shift.opening_cash)) : ''}${ins ? pl(tr('Cash in'), money(ins)) : ''}${outs ? pl(tr('Cash out'), '−' + money(outs)) : ''}
       ${pl(tr('Drawer should hold'), money(shift.expected_now), 'total')}${cardOn ? pl(tr('Card machine should show'), money(shift.expected_card_now)) : ''}${onlineOn ? pl(tr('Online payments should be'), money(shift.expected_other_now)) : ''}</div>`
           }
@@ -305,7 +303,6 @@ function endModal(shift) {
       '<button class="btn" data-close>Cancel</button><button class="btn danger" id="close-shift">End shift</button>'
     ),
   });
-  if ($('#shift-portions', m.el)) $('#shift-portions', m.el).onclick = safe(cafeUI.portions);
   const one = (label, exp, v) => {
     if (v === '') return '';
     const n = Number(v);
@@ -344,13 +341,13 @@ function endModal(shift) {
   };
   m.el.addEventListener('input', upd);
   upd();
-  // 🍽 tables still eating: move them to the next shift (they stay open; their money goes to the shift that takes it)
+  // 🎮 tables still eating: move them to the next shift (they stay open; their money goes to the shift that takes it)
   let openTables = [];
   const drawTables = () => {
     const box = $('#open-tables', m.el);
     if (!box) return;
     box.innerHTML = openTables.length
-      ? ui`<div class="existing" style="margin-bottom:12px;border:1px solid var(--warn)"><div style="margin-bottom:6px">🍽 <b>Tables not paid yet:</b> ${openTables.map((x) => `${esc(x.name)} <span class="muted">(${money(x.total)})</span>`).join(' · ')}</div>
+      ? ui`<div class="existing" style="margin-bottom:12px;border:1px solid var(--warn)"><div style="margin-bottom:6px">🎮 <b>Tables not paid yet:</b> ${openTables.map((x) => `${esc(x.name)} <span class="muted">(${money(x.total)})</span>`).join(' · ')}</div>
       <label class="check"><input type="checkbox" id="move-tables" checked> <span><b>Move them to the next shift</b> — they stay open on the Tables screen, and the next shift takes their payment</span></label></div>`
       : '';
   };

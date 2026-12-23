@@ -1,67 +1,60 @@
-.cafe-settings-view{max-width:1120px;min-width:0;color:var(--ink)}
-#cafe-preferences [hidden],.cafe-settings-view .set-page[hidden]{display:none!important}
-#cafe-preferences h2{font-size:26px;font-weight:700;letter-spacing:-.6px;margin:0 0 24px}
-#cafe-preferences .cp-home{display:grid;grid-template-columns:auto minmax(200px,420px);align-items:center;gap:0 16px}
-#cafe-preferences .cp-home h2{margin:0}
-#cafe-preferences .cp-search{display:flex;align-items:center;gap:12px;max-width:460px;background:white;border:1px solid var(--line);border-radius:11px;padding:0 14px;color:var(--muted);margin:0}
-#cafe-preferences .cp-search:focus-within{outline:2px solid var(--focus);outline-offset:1px}
-#cafe-preferences .cp-search input{width:100%;min-width:0;border:0;background:transparent;color:var(--ink);padding:12px 0;outline:0;box-shadow:none;font-size:15px}
-#cafe-preferences #set-tabs{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 22px}
-#cafe-preferences section h3{margin:20px 2px 9px;color:var(--ink);font-size:15px;font-weight:650}
-#cafe-preferences .cp-list{background:white;border:1px solid var(--line);border-radius:15px;overflow:hidden}
-#cafe-preferences button{display:flex;align-items:center;gap:15px;cursor:pointer;text-align:start;border:0;background:transparent;color:var(--ink)}
-#cafe-preferences .cp-list button{min-height:72px;padding:12px 16px;width:100%;border-radius:0}
-#cafe-preferences .cp-list button+button{border-top:1px solid var(--line)}
-#cafe-preferences .cp-list button:hover{background:#f8f6f2}
-#cafe-preferences .cp-list button:focus-visible{outline:2px solid var(--focus);outline-offset:-3px}
-#cafe-preferences .cp-icon{display:grid;place-items:center;width:40px;height:40px;border-radius:11px;background:var(--bg);flex:none}
-#cafe-preferences .cp-list button:hover .cp-icon,#cafe-preferences .cp-list button:focus-visible .cp-icon{color:#983409;background:#ffeadc}
-#cafe-preferences .cp-list span:nth-child(2){flex:1;min-width:0}
-#cafe-preferences b{font-size:16px;font-weight:620}
-#cafe-preferences small{display:block;font-size:13px;line-height:1.45;color:var(--muted);font-weight:400;margin-top:3px}
-#cafe-preferences button>svg{color:var(--muted);flex:none;width:17px}
-#cafe-preferences .cp-back{padding:9px 0;font-size:14px;gap:7px;margin-bottom:14px}
-#cafe-preferences .cp-back:hover{text-decoration:underline}
-[dir=rtl] #cafe-preferences .cp-list button>svg,[dir=ltr] #cafe-preferences .cp-back svg{transform:scaleX(-1)}
-#cafe-preferences .cp-heading h2{display:flex;align-items:center;gap:12px;outline:none;font-size:23px}
-#cafe-preferences .cp-heading h2 svg{width:24px;height:24px}
-.cafe-settings-view .set-grid{column-count:auto;max-width:800px;min-width:0}
-.cafe-settings-view .set-grid>.card{break-before:auto;background:white;border:1px solid var(--line)!important;border-radius:15px;box-shadow:none;padding:22px;overflow-wrap:anywhere}
-.cafe-settings-view .set-grid>.card h3{font-size:16px}
-.cafe-settings-view [data-spage=delivery] .row h3{margin:0}
-.cafe-settings-view [data-spage=delivery] .row.spread{justify-content:space-between}
-.cafe-settings-view [data-spage=delivery] .card>p:last-child{margin-bottom:0}
-.cafe-settings-view #delivery-areas .tbl-wrap{margin:14px 0 4px}
-.cafe-settings-view #delivery-areas td:first-child{min-width:92px}
-.cafe-settings-view #delivery-areas td:last-child .row{justify-content:flex-end;gap:6px}
-.cafe-settings-view #delivery-settings .check{font-size:16px;font-weight:600}
-.cafe-settings-view{scroll-margin-top:20px}
-.cafe-settings-view .set-grid .check{accent-color:var(--accent);cursor:pointer}
-.cafe-settings-view .set-page:not([data-spage=owner]) .check:has(>input[type=checkbox]:only-of-type){gap:14px;padding:12px 0;line-height:1.5}
-.cafe-settings-view .set-page:not([data-spage=owner]) .check:has(>input[type=checkbox])+.check:has(>input[type=checkbox]){border-top:1px solid var(--line)}
-.cafe-settings-view .set-page:not([data-spage=owner]) .check>input[type=checkbox]:only-of-type{
+.settings-view{max-width:1120px;min-width:0;color:var(--ink)}
+#settings-home [hidden],.settings-view .set-page[hidden]{display:none!important}
+#settings-home h2{font-size:26px;font-weight:700;letter-spacing:-.6px;margin:0 0 24px}
+#settings-home .cp-home{display:grid;grid-template-columns:auto minmax(200px,420px);align-items:center;gap:0 16px}
+#settings-home .cp-home h2{margin:0}
+#settings-home .cp-search{display:flex;align-items:center;gap:12px;max-width:460px;background:white;border:1px solid var(--line);border-radius:11px;padding:0 14px;color:var(--muted);margin:0}
+#settings-home .cp-search:focus-within{outline:2px solid var(--focus);outline-offset:1px}
+#settings-home .cp-search input{width:100%;min-width:0;border:0;background:transparent;color:var(--ink);padding:12px 0;outline:0;box-shadow:none;font-size:15px}
+#settings-home #set-tabs{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 22px}
+#settings-home section h3{margin:20px 2px 9px;color:var(--ink);font-size:15px;font-weight:650}
+#settings-home .cp-list{background:white;border:1px solid var(--line);border-radius:15px;overflow:hidden}
+#settings-home button{display:flex;align-items:center;gap:15px;cursor:pointer;text-align:start;border:0;background:transparent;color:var(--ink)}
+#settings-home .cp-list button{min-height:72px;padding:12px 16px;width:100%;border-radius:0}
+#settings-home .cp-list button+button{border-top:1px solid var(--line)}
+#settings-home .cp-list button:hover{background:#f8f6f2}
+#settings-home .cp-list button:focus-visible{outline:2px solid var(--focus);outline-offset:-3px}
+#settings-home .cp-icon{display:grid;place-items:center;width:40px;height:40px;border-radius:11px;background:var(--bg);flex:none}
+#settings-home .cp-list button:hover .cp-icon,#settings-home .cp-list button:focus-visible .cp-icon{color:#983409;background:#ffeadc}
+#settings-home .cp-list span:nth-child(2){flex:1;min-width:0}
+#settings-home b{font-size:16px;font-weight:620}
+#settings-home small{display:block;font-size:13px;line-height:1.45;color:var(--muted);font-weight:400;margin-top:3px}
+#settings-home button>svg{color:var(--muted);flex:none;width:17px}
+#settings-home .cp-back{padding:9px 0;font-size:14px;gap:7px;margin-bottom:14px}
+#settings-home .cp-back:hover{text-decoration:underline}
+[dir=rtl] #settings-home .cp-list button>svg,[dir=ltr] #settings-home .cp-back svg{transform:scaleX(-1)}
+#settings-home .cp-heading h2{display:flex;align-items:center;gap:12px;outline:none;font-size:23px}
+#settings-home .cp-heading h2 svg{width:24px;height:24px}
+.settings-view .set-grid{column-count:auto;max-width:800px;min-width:0}
+.settings-view .set-grid>.card{break-before:auto;background:white;border:1px solid var(--line)!important;border-radius:15px;box-shadow:none;padding:22px;overflow-wrap:anywhere}
+.settings-view .set-grid>.card h3{font-size:16px}
+.settings-view{scroll-margin-top:20px}
+.settings-view .set-grid .check{accent-color:var(--accent);cursor:pointer}
+.settings-view .set-page:not([data-spage=owner]) .check:has(>input[type=checkbox]:only-of-type){gap:14px;padding:12px 0;line-height:1.5}
+.settings-view .set-page:not([data-spage=owner]) .check:has(>input[type=checkbox])+.check:has(>input[type=checkbox]){border-top:1px solid var(--line)}
+.settings-view .set-page:not([data-spage=owner]) .check>input[type=checkbox]:only-of-type{
   appearance:none;flex:none;order:1;margin:0;margin-inline-start:auto;background:var(--muted);border:0;
   inline-size:41px;block-size:24px;padding:3px;border-radius:20px;cursor:pointer;box-sizing:border-box
 }
-.cafe-settings-view .set-grid .check>input[type=checkbox]:only-of-type:disabled{opacity:.55;cursor:default}
-.cafe-settings-view .set-page:not([data-spage=owner]) .check>input[type=checkbox]:only-of-type:before{
+.settings-view .set-grid .check>input[type=checkbox]:only-of-type:disabled{opacity:.55;cursor:default}
+.settings-view .set-page:not([data-spage=owner]) .check>input[type=checkbox]:only-of-type:before{
   content:"";display:block;inline-size:18px;block-size:18px;border-radius:50%;background:white
 }
-.cafe-settings-view .set-page:not([data-spage=owner]) .check>input[type=checkbox]:only-of-type:checked{background:var(--accent)}
-.cafe-settings-view .set-page:not([data-spage=owner]) .check>input[type=checkbox]:only-of-type:checked:before{margin-inline-start:17px;background:var(--ink)}
-.cafe-settings-view .set-grid .check:has(>input[type=checkbox])>span{min-width:0}
-.cafe-settings-view .set-grid .field input:not([type=checkbox],[type=radio]),.cafe-settings-view .set-grid .field select{border-radius:10px}
-.cafe-settings-view .set-grid .row{min-width:0}
+.settings-view .set-page:not([data-spage=owner]) .check>input[type=checkbox]:only-of-type:checked{background:var(--accent)}
+.settings-view .set-page:not([data-spage=owner]) .check>input[type=checkbox]:only-of-type:checked:before{margin-inline-start:17px;background:var(--ink)}
+.settings-view .set-grid .check:has(>input[type=checkbox])>span{min-width:0}
+.settings-view .set-grid .field input:not([type=checkbox],[type=radio]),.settings-view .set-grid .field select{border-radius:10px}
+.settings-view .set-grid .row{min-width:0}
 @media(max-width:650px){
-  #cafe-preferences .cp-home{grid-template-columns:minmax(0,1fr);row-gap:12px}
-  .cafe-settings-view .set-grid .grid2,.cafe-settings-view .set-grid .grid3{grid-template-columns:minmax(0,1fr)}
-  .cafe-settings-view .set-grid .row{flex-wrap:wrap}
-  .cafe-settings-view .set-grid input,.cafe-settings-view .set-grid select{min-width:0;max-width:100%}
+  #settings-home .cp-home{grid-template-columns:minmax(0,1fr);row-gap:12px}
+  .settings-view .set-grid .grid2,.settings-view .set-grid .grid3{grid-template-columns:minmax(0,1fr)}
+  .settings-view .set-grid .row{flex-wrap:wrap}
+  .settings-view .set-grid input,.settings-view .set-grid select{min-width:0;max-width:100%}
 }
-[dir=rtl] #cafe-preferences h2{letter-spacing:normal}
+[dir=rtl] #settings-home h2{letter-spacing:normal}
 @media(max-width:880px){
-  #cafe-preferences #set-tabs{grid-template-columns:minmax(0,1fr);gap:0}
-  #cafe-preferences .cp-list button{min-height:76px;padding:14px;gap:12px}
-  #cafe-preferences .cp-icon{width:36px;height:36px}
-  .cafe-settings-view .set-grid>.card{padding:16px;max-width:100%}
+  #settings-home #set-tabs{grid-template-columns:minmax(0,1fr);gap:0}
+  #settings-home .cp-list button{min-height:76px;padding:14px;gap:12px}
+  #settings-home .cp-icon{width:36px;height:36px}
+  .settings-view .set-grid>.card{padding:16px;max-width:100%}
 }

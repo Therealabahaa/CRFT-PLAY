@@ -2,9 +2,10 @@
 
 // Keep the contact in this checkout only. The server links it when the order is committed.
 const customerInfo = (() => {
-  // The counter and delivery forms both search the café's saved profiles.
-  function suggest({ phone, name, list, declined, onPick, autoFill = false }) {
-    if (isWaiter() || state.settings.ask_customer_info !== '1') return;
+  // The counter and delivery forms both search the lounge's saved profiles.
+  // room: starting or booking a room, where the customer is always looked up (their visits come with them).
+  function suggest({ phone, name, list, declined = { checked: false }, onPick, autoFill = false, room = false }) {
+    if (!room && (isWaiter() || state.settings.ask_customer_info !== '1')) return;
     let timer,
       sequence = 0,
       active = -1,
@@ -26,7 +27,7 @@ const customerInfo = (() => {
       if (declined.checked) return;
       phone.value = customer.phone;
       name.value = customer.name;
-      onPick();
+      onPick(customer);
     }
     function search(input) {
       close();
@@ -36,19 +37,19 @@ const customerInfo = (() => {
       timer = setTimeout(async () => {
         if (!list.isConnected || turn !== sequence) return;
         try {
-          const body = { query };
+          const body = room ? { query, room } : { query };
           if (autoFill && input === phone) body.phone = query;
           const found = await api('/api/pos/customer-match', 'POST', body);
           if (turn !== sequence || !list.isConnected || declined.checked || query !== input.value.trim())
             return;
-          if (found.name) return pick({ name: found.name, phone: query });
+          if (found.name) return pick({ ...found, phone: query });
           if (!found.matches?.length || document.activeElement !== input) return;
           matches = found.matches;
           list.innerHTML = matches
             .map(
               (c, i) => `<div id="${list.id}-${i}" role="option" aria-selected="false">
             <bdi dir="ltr">${esc(c.phone)}</bdi><bdi>${esc(c.name)}</bdi>
-            ${c.purchases > 1 ? `<small>${tr('Paid orders')} · ${c.purchases}</small>` : ''}
+            ${room ? `<small>${loungeUI.visits(c)}</small>` : c.purchases > 1 ? `<small>${tr('Paid orders')} · ${c.purchases}</small>` : ''}
           </div>`
             )
             .join('');
@@ -102,7 +103,7 @@ const customerInfo = (() => {
         e.stopPropagation();
       });
     }
-    declined.addEventListener('change', close);
+    declined.addEventListener?.('change', close);
     if (autoFill && phone.value) search(phone);
     return close;
   }
@@ -183,7 +184,7 @@ const customerInfo = (() => {
   }
 
   function profile(id) {
-    const t = cafeUI.t;
+    const t = say;
     const m = modal({
       title: t('Customer profile', 'ملف العميل'),
       wide: true,
@@ -202,7 +203,6 @@ const customerInfo = (() => {
         customer: c,
         orders,
         favorites,
-        addresses,
         more,
       } = await api(`/api/reports/customers/${id}?offset=${offset}`);
       if (!root.isConnected) return;
@@ -215,18 +215,12 @@ const customerInfo = (() => {
       root.innerHTML = `<div class="row wrap spread profile-person"><div><h2><bdi>${esc(c.name)}</bdi></h2><bdi dir="ltr">${esc(c.phone || '—')}</bdi></div>
         <span>${t('Loyalty points', 'نقاط الولاء')} · <b>${c.points}</b></span></div>
         <div class="profile-stats">
-          ${stat(tr('Paid orders'), String(c.purchases))}
+          ${isLounge() ? stat(t('Visits', 'الزيارات'), String(c.visits)) + stat(t('Hours played', 'ساعات اللعب'), loungeUI.short(c.minutes)) : stat(tr('Paid orders'), String(c.purchases))}
           ${stat(tr('Total spent'), money(c.spent))}
-          ${stat(t('Average order', 'متوسط الطلب'), c.purchases ? money(c.spent / c.purchases) : '—')}
-          ${stat(tr('Last purchase'), c.last_purchase ? date(c.last_purchase) : '—')}
+          ${isLounge() ? '' : stat(t('Average order', 'متوسط الطلب'), c.purchases ? money(c.spent / c.purchases) : '—')}
+          ${isLounge() ? stat(t('Last visit', 'آخر زيارة'), c.last_visit ? date(c.last_visit) : '—') : stat(tr('Last purchase'), c.last_purchase ? date(c.last_purchase) : '—')}
         </div>
         ${fav ? `<section><h3>${t('Favorite items', 'الأصناف المفضلة')}</h3>${fav}</section>` : ''}
-        ${
-          addresses.length
-            ? `<details class="profile-addresses"><summary>${t('Recent delivery addresses', 'آخر عناوين التوصيل')} · ${addresses.length}</summary>
-        ${addresses.map((a) => `<p><bdi>${esc([a.zone, a.address].filter(Boolean).join(' · '))}</bdi></p>`).join('')}</details>`
-            : ''
-        }
         <section><h3 tabindex="-1" id="profile-history">${t('Purchase history', 'سجل المشتريات')}</h3>
         ${
           orders
@@ -267,20 +261,20 @@ const customerInfo = (() => {
     title: tr('Customers'),
     icon: '👥',
     perm: 'reports',
-    hidden: () => state.settings.ask_customer_info !== '1',
+    hidden: () => !isLounge() && state.settings.ask_customer_info !== '1',
     async render(el) {
       el.innerHTML = ui`<div class="page-head"><h2>Customers</h2></div>
         <div class="card" id="customer-report">
           <div class="row wrap spread">
             <input type="search" id="customer-search" aria-label="Search by name or phone" placeholder="Search by name or phone" autocomplete="off">
             <select id="customer-sort" aria-label="Sort customers">
-              <option value="orders">Most paid orders</option>
+              ${isLounge() ? `<option value="visits">${say('Most visits', 'الأكثر زيارة')}</option><option value="hours">${say('Most hours played', 'الأكثر لعبًا')}</option>` : '<option value="orders">Most paid orders</option>'}
               <option value="spent">Highest total spent</option>
             </select>
           </div>
-          <p class="muted">Only paid orders count. Totals reflect returns and exclude cancelled orders.</p>
+          <p class="muted">${isLounge() ? say('Everyone saved when a room was started or booked. Press a name to see their history.', 'كل اللي اتحفظوا وقت ما بدأت أو حجزت أوضة. اضغط الاسم عشان تشوف تاريخه.') : tr('Only paid orders count. Totals reflect returns and exclude cancelled orders.')}</p>
           <div class="tbl-wrap"><table>
-            <thead><tr><th>Name</th><th>Phone</th><th>Paid orders</th><th>Total spent</th><th>Last purchase</th></tr></thead>
+            <thead><tr><th>Name</th><th>Phone</th>${isLounge() ? `<th>${say('Visits', 'الزيارات')}</th><th>${say('Hours played', 'ساعات اللعب')}</th><th>${tr('Total spent')}</th><th>${say('Last visit', 'آخر زيارة')}</th>` : '<th>Paid orders</th><th>Total spent</th><th>Last purchase</th>'}</tr></thead>
             <tbody id="customer-rows"></tbody>
           </table></div>
           <div id="customer-pages" class="row spread">
@@ -308,12 +302,12 @@ const customerInfo = (() => {
               .map(
                 (c) =>
                   `<tr><td><button class="profile-open" data-customer="${c.id}" aria-haspopup="dialog"><bdi>${esc(c.name)}</bdi></button></td><td><bdi dir="ltr">${esc(c.phone || '—')}</bdi></td>
-            <td><span>${tr('Paid orders')}</span><b>${c.purchases}</b></td>
+            ${isLounge() ? `<td><span>${say('Visits', 'الزيارات')}</span><b>${c.visits}</b></td><td><span>${say('Hours played', 'ساعات اللعب')}</span>${loungeUI.short(c.minutes)}</td>` : `<td><span>${tr('Paid orders')}</span><b>${c.purchases}</b></td>`}
             <td><span>${tr('Total spent')}</span>${money(c.spent)}</td>
-            <td><span>${tr('Last purchase')}</span>${c.last_purchase ? fmtDT(c.last_purchase) : '—'}</td></tr>`
+            <td><span>${isLounge() ? say('Last visit', 'آخر زيارة') : tr('Last purchase')}</span>${(isLounge() ? c.last_visit : c.last_purchase) ? fmtDT(isLounge() ? c.last_visit : c.last_purchase) : '—'}</td></tr>`
               )
               .join('')
-          : `<tr><td colspan="5" class="empty">${search.value.trim() ? tr('Nothing matches') : tr('No customers saved yet.')}</td></tr>`;
+          : `<tr><td colspan="6" class="empty">${search.value.trim() ? tr('Nothing matches') : tr('No customers saved yet.')}</td></tr>`;
         prev.disabled = offset === 0;
         next.disabled = !more;
         $('#customer-pages', el).hidden = !offset && !more;
@@ -350,5 +344,5 @@ const customerInfo = (() => {
       await load();
     },
   };
-  return { request, suggest };
+  return { request, suggest, profile };
 })();

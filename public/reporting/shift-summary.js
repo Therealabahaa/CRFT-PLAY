@@ -8,12 +8,8 @@ const diffLabel = (d) => (d === 0 ? tr('Balanced ✓') : d > 0 ? ui`Over ${money
 const wasteWhy = (w) => [reasonLabel(w.category), wasteNote(w)].filter(Boolean).join(' — ');
 
 const splitCounted = (s) => s.expected_card !== null && s.expected_card !== undefined; // closed with card and online counted apart
-// Talabat apart from the café's own sales: cash (already in the drawer, inside "cash sales" below) and visa (Talabat pays it at the end of the month)
 const transferRows = (t, row, pad = '') =>
   (t.transfers || []).map((m) => row(pad + esc(salesMethodName(m.id)), money(m.amount))).join('');
-const talabatRows = (t, row, pad = '') =>
-  (t.talabat_cash ? row(pad + tr('Delivery cash (in the drawer)'), money(t.talabat_cash)) : '') +
-  (t.talabat ? row(pad + tr('Paid through delivery platforms'), money(t.talabat)) : '');
 const transferCounts = (s, row) =>
   (s.transfer_counts || [])
     .map((m) => row(esc(salesMethodName(m.id)) + ' · ' + tr('Counted'), cashLine(m.counted, m.difference)))
@@ -33,13 +29,13 @@ const whoRows = (s, row) =>
     ? row(tr('Shift'), esc(s.shift_name)) + row(tr('Started by'), esc(s.user_name))
     : row(tr('Cashier'), esc(s.user_name));
 const shiftTitle = (s) => s.shift_name || s.user_name;
-// 🍽 tables still open when the shift ended, handed on to the next shift (their money goes to the shift that takes it)
+// tables still open when the shift ended, handed on to the next shift (their money goes to the shift that takes it)
 const movedList = (s) => (s.moved_tables || []).map((x) => `${esc(x.name)} (${money(x.total)})`).join(' · ');
 const movedSlip = (s) =>
   s.moved_tables?.length ? `<hr><div>${tr('Tables moved to the next shift:')} ${movedList(s)}</div>` : '';
 const movedNote = (s) =>
   s.moved_tables?.length
-    ? `<p class="sh-note">🍽 ${tr('Tables moved to the next shift:')} ${movedList(s)}</p>`
+    ? `<p class="sh-note">${tr('Tables moved to the next shift:')} ${movedList(s)}</p>`
     : '';
 // which named shift starts now (the same rule as the server's shiftPeriodNow; the server decides)
 const shiftsList = () => state.settings.shifts || [];
@@ -64,15 +60,14 @@ function periodNow() {
 function shiftProfitRows(t, row) {
   if (t.gross === undefined) return '';
   const breakdown = t.breakdown
-    ? CafeReports.sources(t.breakdown)
+    ? SalesBreakdown.sources(t.breakdown)
         .map(([name, v]) => row(name, '−' + money(v)))
-        .join('') + (t.breakdown.delivery_fees ? row(cafeUI.fee(), money(t.breakdown.delivery_fees)) : '')
+        .join('')
     : '';
   return (
     breakdown +
     row(tr('Net sales'), money(t.sales)) +
-    (t.variance ? row(tr('Verified measurement'), money(t.variance)) : '') +
-    row(tr('Food cost'), money(t.cogs)) +
+    row(say('Cost of drinks & snacks', 'تكلفة المشروبات والسناكس'), money(t.cogs)) +
     row(tr('Gross profit'), money(t.gross), 'total') +
     (t.missing_costs
       ? `<div class="muted">${tr('Some item costs are missing. Profit may be overstated.')}</div>`
@@ -103,12 +98,12 @@ async function printShiftReport(s) {
     <hr><div class="c">Signature: ______________</div>`
     : ui`<div class="c">${slipLogo()}<b style="font-size:16px">${esc(state.settings.cafe_name)}</b><br>CASH-UP SHEET · SHIFT #${s.id}</div><hr>
     ${whoRows(s, row)}${row(tr('Opened'), fmtDT(s.opened_at))}${row(tr('Closed'), closed ? fmtDT(s.closed_at) : tr('still open'))}<hr>
-    ${row(tr('Sales (') + t.orders + ')', money(t.revenue))}${row(tr('  Cash'), money(t.cash - (t.talabat_cash || 0)))}${acceptsCard() || t.card ? row(tr('  Card'), money(t.card)) : ''}${transferRows(t, row, '  ')}${talabatRows(t, row, '  ')}
+    ${row(tr('Sales (') + t.orders + ')', money(t.revenue))}${row(tr('  Cash'), money(t.cash))}${acceptsCard() || t.card ? row(tr('  Card'), money(t.card)) : ''}${transferRows(t, row, '  ')}
     ${s.tabs && s.tabs.n ? row(tr('Put on tabs (') + s.tabs.n + ')', money(s.tabs.amount)) : ''}
     ${t.refunds ? row(tr('Refunds (') + t.refunds + ')', money(t.refunds_amount)) : ''}${s.drawer_opens ? row(tr('Drawer opened, no sale'), s.drawer_opens + ' ×') : ''}<hr>
     ${s.needs_tenders || s.tenders?.length ? '<b>' + tr('Recorded at shift close') + '</b>' + allocationRows(s, row) + '<hr>' : ''}
     ${t.gross !== undefined ? shiftProfitRows(t, row) + '<hr>' : ''}
-    ${s.opening_cash ? row(tr('Opening cash'), money(s.opening_cash)) : ''}${row(t.talabat_cash ? tr('+ Cash sales (with delivery cash)') : tr('+ Cash sales'), money(t.cash))}${ins ? row(tr('+ Cash in'), money(ins)) : ''}${outs ? row(tr('− Cash out'), money(outs)) : ''}
+    ${s.opening_cash ? row(tr('Opening cash'), money(s.opening_cash)) : ''}${row(tr('+ Cash sales'), money(t.cash))}${ins ? row(tr('+ Cash in'), money(ins)) : ''}${outs ? row(tr('− Cash out'), money(outs)) : ''}
     <div class="r"><b>${tr(s.needs_tenders ? 'Cash before allocation' : 'Drawer should hold')}</b><b>${money(closed ? s.expected_cash : s.expected_now)}</b></div>
     ${closed ? row(tr('Cash counted'), cashLine(s.counted_cash, s.difference)) : ''}<hr>
     ${
@@ -218,9 +213,9 @@ function shiftReportModal(s, title) {
     body: ui`
     <p class="sh-sub">${fmtDT(s.opened_at)} → ${closed ? fmtDT(s.closed_at) : tr('still open')} · ${s.hours} h · ${t.orders} order${t.orders === 1 ? '' : 's'}${s.worked_by && s.worked_by.length > 1 ? tr(' · worked by ') + esc(s.worked_by.join(tr(', '))) : ''}</p>
     <div class="sh-grid"><section>
-      <h4 class="sh-h">Money in</h4><div class="sh-box">${row(tr('Cash sales'), money(t.cash - (t.talabat_cash || 0)))}${acceptsCard() || t.card ? row(tr('Card'), money(t.card)) : ''}${transferRows(t, row)}${talabatRows(t, row)}${row(tr('Takings'), money(t.revenue), 'total')}${row(tr('Cash put in'), money(s.cash_in || 0))}</div>
+      <h4 class="sh-h">Money in</h4><div class="sh-box">${row(tr('Cash sales'), money(t.cash))}${acceptsCard() || t.card ? row(tr('Card'), money(t.card)) : ''}${transferRows(t, row)}${row(tr('Takings'), money(t.revenue), 'total')}${row(tr('Cash put in'), money(s.cash_in || 0))}</div>
       ${s.needs_tenders || s.tenders?.length ? `<h4 class="sh-h">${tr('Recorded at shift close')}</h4><div class="sh-box">${allocationRows(s, row)}</div>` : ''}
-      ${t.gross !== undefined ? ui`<h4 class="sh-h">Profit after food cost</h4><div class="sh-box">${shiftProfitRows(t, row)}</div>` : ''}
+      ${t.gross !== undefined ? ui`<h4 class="sh-h">${tr('Gross profit')}</h4><div class="sh-box">${shiftProfitRows(t, row)}</div>` : ''}
       <h4 class="sh-h">Money out</h4><div class="sh-box">${row(tr('Cash taken out'), money(s.cash_out || 0))}${t.refunds ? row(tr('Refunds (') + t.refunds + ')', money(t.refunds_amount)) : ''}${s.tabs && s.tabs.n ? row(tr('Put on tabs (not paid yet)'), money(s.tabs.amount)) : ''}${row(tr('Out of the drawer'), money(outTotal), 'total')}</div>
     </section><section>
       <h4 class="sh-h">The drawer</h4><div class="sh-box">${s.opening_cash ? row(tr('Opening cash'), money(s.opening_cash)) : ''}${row(tr(s.needs_tenders ? 'Cash before allocation' : 'Should hold'), money(closed ? s.expected_cash : s.expected_now), 'total')}${row(tr('Cash counted'), s.counted_cash === null || !closed ? tr('not counted') : money(s.counted_cash))}${s.drawer_opens ? row(tr('Opened without a sale'), s.drawer_opens + ' ' + tr(s.drawer_opens === 1 ? 'time' : 'times')) : ''}</div>

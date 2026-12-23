@@ -1,7 +1,7 @@
 'use strict';
 
-// Used by both the till and the server. Only the café PC decides which offers are live.
-const CafePricing = (() => {
+// Used by both the till and the server. Only the main PC decides which offers are live.
+const OfferPricing = (() => {
   function active(rules, now = new Date()) {
     const day = now.toLocaleDateString('sv'),
       time = now.toTimeString().slice(0, 5);
@@ -25,7 +25,7 @@ const CafePricing = (() => {
         amount: round(unit * l.qty),
         base: round(Math.max(0, unit - (l.extras || 0))),
         staff: !!l.staff,
-        type: type === 'dine_in' && l.to_go ? 'takeaway' : type,
+        type,
       };
     });
     const eligible = rules
@@ -101,13 +101,6 @@ const CafePricing = (() => {
     if (manual > saving) return { saving: 0, lines: [] };
     return { saving, lines: result };
   }
-  // A packed line on a table receives its own promotion or its share of a manual discount.
-  function serviceBase(sub, discount, packed, promo) {
-    const net = sub - discount;
-    if (!packed.length || !sub) return net;
-    const exempt = packed.reduce((n, l) => n + l.qty * (l.unit_price ?? l.unit) - (l.offer_saving || 0), 0);
-    return Math.max(0, net - (promo ? exempt : (exempt * net) / sub));
-  }
-  return { active, evaluate, serviceBase };
+  return { active, evaluate };
 })();
-if (typeof module !== 'undefined') module.exports = CafePricing;
+if (typeof module !== 'undefined') module.exports = OfferPricing;

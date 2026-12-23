@@ -74,7 +74,6 @@ async function payDetail(uid, keep) {
     <div class="pd-card">
       ${sum(d.pay_type === 'hourly' ? ui`Base pay <small class="muted">${payHrs(d.regular_minutes ?? d.minutes)} × <bdi class="nowrap">${money(d.rate)}/h</bdi></small>` : tr('Base salary'), money(d.base))}
       ${d.allowance ? sum(tr('Monthly allowance'), '+' + money(d.allowance)) : ''}
-      ${d.captain_pay ? sum(tr('Captain commission'), '+' + money(d.captain_pay)) : ''}
       ${d.overtime_pay ? sum(tr('Overtime') + ' · ' + payHrs(d.overtime_minutes), '+' + money(d.overtime_pay)) : ''}
       ${adds.map((i) => line(i, 1)).join('')}
       ${d.late_minutes ? sum(tr('Late deduction') + ' · ' + payHrs(d.late_minutes), '−' + money(d.late_deduction)) : ''}

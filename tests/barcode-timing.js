@@ -38,9 +38,9 @@ async function observe(app) {
   await run("sessionStorage.setItem('kurToken'," + JSON.stringify(TEST_TOKEN) + ')');
   for (const gap of [1, 60, 61, 84, 150]) {
     await win.loadURL(url + '/?test=en&gap=' + gap + '#pos');
-    for (let n = 0; n < 100 && !(await run("!!document.querySelector('#mk-hold')")); n++) await delay(50);
+    for (let n = 0; n < 100 && !(await run("!!document.querySelector('#pos-items .tile')")); n++) await delay(50);
     assert.ok(
-      await run("!!document.querySelector('#mk-hold')"),
+      await run("!!document.querySelector('#pos-items .tile')"),
       await run('document.body.innerText.slice(-180)')
     );
     await run('loadIngs().then(()=>receiveModal(activeIngs().find(g=>g.name==="Water").id))');
@@ -66,7 +66,7 @@ if (process.versions.electron) {
   require('./isolate');
   test('Receive stock keeps the cost and opens the chooser when a scanner pauses mid-code', async (t) => {
     const { request, token, port } = await require('./test-cafe')(t);
-    await request('PUT', '/api/settings', { business_type: 'supermarket', language: 'en' });
+    await request('PUT', '/api/settings', { barcode_sales: '1', language: 'en' });
     await request('POST', '/api/shifts/open', {});
     for (const name of ['Water', 'Soda'])
       await request('POST', '/api/items', {

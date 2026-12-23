@@ -4,7 +4,7 @@
    drawn inside this one; a manager sees only the parts the owner allows them. The part used last is remembered on this PC. */
 
 const TEAM_PARTS = [['staff', tr('👥 People')], ['attendance', tr('📋 Attendance')], ['payroll', tr('💼 Payroll')]];
-const TEAM_KEY = 'crft.cafe.team.part';
+const TEAM_KEY = 'crft.play.team.part';
 
 views.team = {
   title: tr('Staff'), icon: '👥', roles: [], anyOf: TEAM_PARTS.map(([k]) => k),

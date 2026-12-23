@@ -10,12 +10,13 @@ module.exports = function createOrderPrinting({
   tx,
   orderFull,
   getSettings,
-  viaCafePrinter,
+  viaTillPrinter,
   broadcast,
   HttpError,
   messageText,
   logError,
   printSlip,
+  needBoard,
 }) {
   db.exec(`CREATE TABLE IF NOT EXISTS order_print_jobs (
   id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL, copy TEXT NOT NULL, title TEXT NOT NULL,
@@ -42,12 +43,7 @@ CREATE INDEX IF NOT EXISTS idx_print_job_order ON order_print_jobs(order_id,copy
 
   function resolvePrinter(settings, job) {
     let printer = settings.printer;
-    if (job.copy.startsWith('ticket')) printer = settings.ticket_printer || printer;
-    if (job.copy.startsWith('ticket:')) {
-      const stationId = job.copy.slice('ticket:'.length);
-      const station = orderSlips.stationList(settings).find((station) => station.id === stationId);
-      printer = station?.printer || printer;
-    }
+    if (job.copy === 'ticket') printer = settings.ticket_printer || printer;
     // Required slips use the Windows default when interactive printer selection is enabled.
     return job.change_slip && printer === '__ask' ? '' : printer;
   }
@@ -87,11 +83,12 @@ CREATE INDEX IF NOT EXISTS idx_print_job_order ON order_print_jobs(order_id,copy
   }
 
   function queueOrderSlips(req, order, which, manual = false) {
-    if (!viaCafePrinter(req) || !order.items.length) return order;
+    if (!viaTillPrinter(req) || !order.items.length) return order;
     const settings = getSettings();
+    if (!manual && which === 'ticket' && !orderSlips.usesTickets(settings)) return order;
     // The cashier can queue just the customer copy later through the manual print action.
     if (!manual && settings.ask_receipt === '1' && !order.staff_drink) {
-      if (which === 'customer' || !usesKitchen(order, settings)) return order;
+      if (which === 'customer' || !orderSlips.usesTickets(settings)) return order;
       which = 'ticket';
     }
     if (manual || settings.auto_print === '1') enqueueSlips(order, which, settings);
@@ -99,57 +96,35 @@ CREATE INDEX IF NOT EXISTS idx_print_job_order ON order_print_jobs(order_id,copy
   }
 
   function queueNewOrder(req, order, { payment, fromPhone }) {
-    if (payment || order.account_id || order.delivery) {
+    if (payment || order.account_id) {
       queueOrderSlips(req, order, orderSlips.isTabOrder(order) ? 'ticket' : 'both');
-    } else if ((fromPhone || order.table_id) && order.prep !== 'held') {
+    } else if (fromPhone || order.table_id) {
       queueOrderSlips(req, order, 'ticket');
     }
   }
 
-  function usesKitchen(order, settings) {
-    return settings.business_type !== 'supermarket' || !!order.table_id;
-  }
-
   // Store the rendered documents, so later edits cannot change a queued ticket.
   function enqueueSlips(order, which, settings, { required = false, ids } = {}) {
-    const kitchen = usesKitchen(order, settings);
-    const jobs = [];
-    if (!kitchen || which !== 'ticket') {
-      jobs.push({ copy: 'customer', doc: orderSlips.render(order, 'customer', settings) });
-    }
-    if (kitchen && which !== 'customer') jobs.push(...orderSlips.ticketJobs(order, settings));
-    for (const { copy, doc } of jobs) {
+    const copies =
+      which === 'both' ? ['customer', ...(orderSlips.usesTickets(settings) ? ['ticket'] : [])] : [which];
+    for (const copy of copies) {
+      const doc = orderSlips.render(order, copy, settings);
       const result = insertJob.run(order.id, copy, doc.title, doc.html, settings.paper, Number(required));
       ids?.push(Number(result.lastInsertRowid));
     }
     scheduleRemotePrint();
   }
 
-  // Changes print once from the café PC regardless of the requesting device or sale preferences.
+  // Changes print once from the main PC regardless of the requesting device or sale preferences.
   function queueChangeSlips(order, which, settings, ids) {
     enqueueSlips(order, which, settings, { required: true, ids });
   }
 
-  // A station that lost all its items needs a stop ticket instead of an empty replacement.
-  function printEditedOrder(order, previousItems = []) {
+  function printEditedOrder(order) {
     const settings = getSettings(),
       ids = [];
-    const kitchen = order.prep !== 'held' && usesKitchen(order, settings);
     const changed = { ...order, edited: true, changed_at: new Date().toISOString().slice(0, 19) };
-    if (kitchen && previousItems.length) {
-      const stations = new Set(orderSlips.stationList(settings).map((s) => s.id));
-      const station = (i) => (stations.has(i.station) ? i.station : '');
-      const active = new Set(order.items.map(station));
-      const removed = previousItems.filter((i) => !active.has(station(i)));
-      if (removed.length)
-        queueChangeSlips(
-          { ...changed, items: removed, cancellation: 'partial', cancelled_at: changed.changed_at },
-          'ticket',
-          settings,
-          ids
-        );
-    }
-    queueChangeSlips(changed, kitchen ? 'both' : 'customer', settings, ids);
+    queueChangeSlips(changed, 'both', settings, ids);
     order.print_jobs = ids;
     return order;
   }
@@ -172,10 +147,10 @@ CREATE INDEX IF NOT EXISTS idx_print_job_order ON order_print_jobs(order_id,copy
       .all(Number(params.id));
   });
   route('POST', '/api/orders/:id/print', ['cashier'], ({ req, params, body }) => {
-    if (!viaCafePrinter(req))
+    if (!viaTillPrinter(req))
       throw new HttpError(
         400,
-        messageText('This computer prints by itself — the café printer queue is for other devices')
+        messageText('This computer prints by itself — the lounge printer queue is for other devices')
       );
     const o = orderFull(Number(params.id));
     if (!o) throw new HttpError(404, messageText('Order not found'));
@@ -195,9 +170,8 @@ CREATE INDEX IF NOT EXISTS idx_print_job_order ON order_print_jobs(order_id,copy
 CREATE INDEX IF NOT EXISTS idx_kitchen_open ON kitchen_notices(created_at) WHERE seen_by IS NULL;`);
   function kitchenNotice(o, want, jobIds) {
     const s = getSettings();
-    if (!usesKitchen(o, s) || !['waiting', 'preparing', 'ready'].includes(o.prep)) return;
+    if (!orderSlips.usesTickets(s) || !['waiting', 'preparing', 'ready'].includes(o.prep)) return;
     const order = orderFull(o.id);
-    if (order.delivery && ['delivered', 'failed'].includes(order.delivery.stage)) return;
     // Older refunds should never stop a new order with a reused daily number.
     if (
       o.payment_status === 'paid' &&
@@ -209,8 +183,6 @@ CREATE INDEX IF NOT EXISTS idx_kitchen_open ON kitchen_notices(created_at) WHERE
       .map((i) => ({
         name: i.name,
         qty: want ? want.get(i.id) : i.qty,
-        station: i.station,
-        to_go: i.to_go,
         note: i.note,
         options: i.options.map((x) => ({ name: x.name })),
       }));
@@ -246,16 +218,18 @@ CREATE INDEX IF NOT EXISTS idx_kitchen_open ON kitchen_notices(created_at) WHERE
     );
     return { id: Number(result.lastInsertRowid), printing: true };
   }
-  route('GET', '/api/prep/cancellations', ['cashier'], () =>
-    db
+  route('GET', '/api/prep/cancellations', ['cashier', 'waiter'], ({ user }) => {
+    needBoard(user);
+    return db
       .prepare(
         `SELECT id,created_at,payload FROM kitchen_notices
     WHERE seen_by IS NULL AND created_at>=datetime('now','-12 hours') ORDER BY id DESC`
       )
       .all()
-      .map(({ id, created_at, payload }) => ({ id, created_at, ...JSON.parse(payload) }))
-  );
-  route('POST', '/api/prep/cancellations/:id/ack', ['cashier'], ({ params, user }) => {
+      .map(({ id, created_at, payload }) => ({ id, created_at, ...JSON.parse(payload) }));
+  });
+  route('POST', '/api/prep/cancellations/:id/ack', ['cashier', 'waiter'], ({ params, user }) => {
+    needBoard(user);
     const seen = db
       .prepare('UPDATE kitchen_notices SET seen_by=? WHERE id=? AND seen_by IS NULL')
       .run(user.id, Number(params.id));

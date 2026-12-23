@@ -3,14 +3,12 @@
 // Order readiness, sale references and the main payment dialog.
 // an order still to be paid by the customer (an online order before it is handed over); tab orders are paid later on the Tabs screen
 const toPay = (o) => o.payment_status === 'unpaid' && !o.account_id && o.status !== 'cancelled';
-// ☕ where an order is on the 🔔 Orders board. Once the barista starts it, it is locked: taking something off (or cancelling) needs the owner or a manager
-const orderStarted = (o) => !!o?.prep && o.prep !== 'waiting' && o.prep !== 'held'; // ⏸ a held course has not gone to the kitchen yet
-// The kitchen can also use the board without public QR tracking.
-const boardOn = () =>
-  state.settings.qr_tracking === '1' || state.settings.online_menu === '1' || !isSupermarket() || tablesOn();
+// ☕ where an order is on the 🔔 Orders board. Once the buffet starts it, it is locked: taking something off (or cancelling) needs the owner or a manager
+const orderStarted = (o) => !!o?.prep && o.prep !== 'waiting';
+// 🔔 Settings → Sales: a separate buffet screen, for a place where someone else makes the drinks. Off: whoever takes the order serves it.
+const boardOn = () => settingOn('board_on');
 function prepPill(order) {
   if (order.status === 'cancelled' || !order.prep) return '';
-  if (order.prep === 'held') return pill('unpaid', tr('⏸ On hold'));
   if (!boardOn()) return '';
   switch (order.prep) {
     case 'waiting':
@@ -23,20 +21,12 @@ function prepPill(order) {
       return pill('completed', tr('Served'));
   }
 }
-async function fireOrder(o) {
-  // 🔥 a held course goes to the kitchen now
-  const r = await api(`/api/orders/${o.id}/fire`, 'POST', {});
-  toast(ui`Order ${orderNo(r.number)} sent to the barista 🔥`);
-  if (!isWaiter()) autoPrintCopy(r, 'ticket');
-  return r;
-}
 const lineKeyOf = (l) =>
   [
     Number(l.item_id),
     l.size || '',
     [...new Set(l.options || [])].sort().join(','),
     (l.note || '').trim(),
-    Number(l.grams) || 0,
   ].join('|');
 function newSaleReference() {
   return crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random();
@@ -50,9 +40,8 @@ function payModal(total, payload, done, existing = null) {
   const ref = newSaleReference(); // one key per sale: sending it twice can never create two orders
   const need = roundMoney(existing?.paid_so_far ? existing.owed : total); // ✂ part of it already paid: only the rest
   const m = modal({
-    title: tr('Charge') + (isSupermarket() && !existing ? '' : ' · ' + orderKind(existing || payload)),
+    title: tr('Charge') + (' · ' + orderKind(existing || payload)),
     body: ui`
-    ${existing?.delivery ? `<div class="existing"><b>${orderNo(existing.number)} · <bdi>${esc(existing.delivery.name)}</bdi></b> · <bdi dir="ltr">${esc(existing.delivery.phone)}</bdi><br>${esc([existing.delivery.zone, existing.delivery.address].filter(Boolean).join(' · '))}</div>` : ''}
     <div class="row spread" style="margin-bottom:14px"><span class="muted">Amount due</span><b style="font-size:32px;color:var(--maroon)">${money(need)}</b></div>
     ${existing?.paid_so_far ? ui`<div class="existing" style="margin:-6px 0 12px">Already paid: <b>${money(existing.paid_so_far)}</b> of ${money(existing.total)} — ${esc(paymentsText(existing.payments))}</div>` : ''}
     ${deferred ? ui`<p class="muted">Payment methods will be entered at shift close.</p>` : ''}
@@ -68,7 +57,7 @@ function payModal(total, payload, done, existing = null) {
       )
       .join('')}</select>
       ${hasPerm('tabs') ? ui('<div style="margin:8px 0 6px"><button class="btn small" type="button" id="newacct">＋ Someone who doesn’t work here</button></div>') : ''}
-      <small class="muted">The ingredients come off the stock now. A cashier's or barista's own drink comes off their pay automatically; anyone else pays later from the Tabs screen.</small></div>`,
+      <small class="muted">The ingredients come off the stock now. A staff member's own drink comes off their pay automatically; anyone else pays later from the Tabs screen.</small></div>`,
     footer: ui`<button class="btn" data-close>Cancel</button><button class="btn" id="split" title="Part cash, part card · split equally · each pays for what they had">✂ Split the bill</button><button class="btn primary big" id="confirm">Confirm payment</button>`,
   });
   const el = m.el;
@@ -104,7 +93,7 @@ function payModal(total, payload, done, existing = null) {
         order = order
           ? await api(`/api/orders/${order.id}/pay`, 'POST', {
               parts,
-              expected_owed: order.delivery ? order.owed : undefined,
+              expected_owed: undefined,
             })
           : await api('/api/orders', 'POST', { ...payload, client_ref: ref, pay: { parts } });
         if (first && !existing) done?.(order); // the order exists now: the POS is cleared at once, so it can never be rung up twice
@@ -165,7 +154,7 @@ function payModal(total, payload, done, existing = null) {
     if (existing) {
       const paid = await api(`/api/orders/${existing.id}/pay`, 'POST', {
         method,
-        expected_owed: existing.delivery ? need : undefined,
+        expected_owed: undefined,
       });
       m.close();
       toast(tr('Payment received ✔'));
@@ -192,15 +181,9 @@ function payModal(total, payload, done, existing = null) {
         : tr('Payment received ✔')
     );
     if (method === 'cash') kickDrawer(); // cash sale: the drawer opens by itself (Settings → Printing)
-    if (!isSupermarket() || asksForReceipt(paid)) receiptModal(paid);
-    if (isSupermarket() && $('#mk-receipt')) {
-      const b = $('#mk-receipt');
-      b.hidden = false;
-      b.onclick = () => printReceipt(paid);
-    }
+    receiptModal(paid);
     autoPrint(paid);
     await done?.(paid);
-    if (isSupermarket() && !asksForReceipt(paid)) marketFocus();
   });
   calc();
 }

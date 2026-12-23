@@ -24,7 +24,6 @@ module.exports = function editing({
   enforceDiscountCap,
   can,
   notBelowPaid,
-  cafe,
   waitersOn,
   orderStarted,
   checkApprover,
@@ -37,10 +36,8 @@ module.exports = function editing({
   wasteTakenOff,
   repriceTabOrder,
   roundMoney,
-  getPlatform,
   paymentNames,
   reporting,
-  marketEvent,
   stockWarnings,
   waNotify,
   arMoney,
@@ -75,8 +72,6 @@ module.exports = function editing({
   function appendItems({ params, body, user }) {
     const id = Number(params.id);
     const o = editableOrder(id);
-    if (o.type === 'delivery')
-      throw new HttpError(409, messageText('Cancel and re-enter this delivery to change its items.'));
     if (hasStaffLines(body.items)) {
       needAbility(user, 'staff_sale');
       if (o.account_id) throw new HttpError(400, messageText(STAFF_TAB));
@@ -99,18 +94,16 @@ module.exports = function editing({
   function updateOrder({ params, body, user }) {
     const id = Number(params.id);
     const o = editableOrder(id);
-    if (o.type === 'delivery')
-      throw new HttpError(409, messageText('Cancel and re-enter this delivery to change its items.'));
-    checkDiscount(user, body, o.channel, o);
+    checkDiscount(user, body, o);
     const dtype = body.discount_type === 'percent' ? 'percent' : 'amount';
     const result = tx(() => {
-      if (body.type && body.type !== o.type && (o.packed || o.promo_rules))
+      if (body.type && body.type !== o.type && o.promo_rules)
         throw new HttpError(409, messageText('Choose the order type before sending the order.'));
       const type = body.type === undefined ? o.type : body.type;
       if (
         !['dine_in', 'takeaway'].includes(type) ||
         (o.table_id && type !== 'dine_in') ||
-        (type !== o.type && (o.channel === 'talabat' || o.online || getSettings().tables_on === '1')) ||
+        (type !== o.type && (o.online || getSettings().tables_on === '1')) ||
         (body.table_id !== undefined && (Number(body.table_id) || null) !== o.table_id)
       )
         throw new HttpError(400, messageText('This order can no longer be edited'));
@@ -119,12 +112,10 @@ module.exports = function editing({
       ).run(
         body.customer_id === undefined ? o.customer_id : body.customer_id ? Number(body.customer_id) : null,
         type,
-        type === o.type ? o.service_rate : orderServiceRate(type, o.channel),
+        type === o.type ? o.service_rate : orderServiceRate(type),
         body.note === undefined ? o.note : str(body.note, 300),
-        body.discount_value === undefined || o.channel === 'talabat' ? o.discount_type : dtype,
-        body.discount_value === undefined || o.channel === 'talabat'
-          ? o.discount_value
-          : Math.max(0, num(body.discount_value)),
+        body.discount_value === undefined ? o.discount_type : dtype,
+        body.discount_value === undefined ? o.discount_value : Math.max(0, num(body.discount_value)),
         id
       );
       recalc(id);
@@ -144,7 +135,7 @@ module.exports = function editing({
 
   // ✏️ Edit an order: the customer wants something changed (another drink, one more, one less…). The lines are replaced, the stock of the old lines comes
   // back and the new lines are taken, and the totals are worked out again. A PAID order can be edited only during the shift it was sold in (its money
-  // is still in this drawer); its paid amount becomes the new total, so the shift's cash, card and Talabat figures follow by themselves, and the cashier
+  // is still in this drawer); its paid amount becomes the new total, so the shift's cash and card figures follow by themselves, and the cashier
   // is told to collect the difference or give it back. Giving money back is a refund, so — like a return — a cashier needs the owner or an allowed
   // manager to approve a lower total with their password. A staff drink already taken off a salary is priced again at the staff discount.
   const METHOD_NAME = {
@@ -154,15 +145,10 @@ module.exports = function editing({
     card: 'card',
     other: 'online',
     mixed: 'split payment',
-    talabat: 'Paid through platform',
-    talabat_cash: 'Delivery cash',
-    talabat_online: 'Delivery transfer',
   };
   function replaceItems({ params, body, user }) {
     const id = Number(params.id),
       hadStaff = staffLines(id);
-    if (cafe.details(id))
-      throw new HttpError(409, messageText('Cancel and re-enter this delivery to change its items.'));
     let approvedBy = null;
     const out = tx(() => {
       const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
@@ -179,7 +165,7 @@ module.exports = function editing({
           )
         );
       if (user.role === 'waiter') {
-        // a waiter's tablet: only their own table order, not paid, and not sent yet (on hold); only the items and the note
+        // a waiter's tablet: only their own table order, not paid, and not made yet
         if (!waitersOn())
           throw new HttpError(
             403,
@@ -188,16 +174,14 @@ module.exports = function editing({
         if (o.user_id !== user.id || !o.table_id || o.payment_status !== 'unpaid' || o.account_id)
           throw new HttpError(
             403,
-            messageText('A waiter can only change their own orders that are still on the table')
+            messageText('A waiter can only change their own orders that are not paid yet')
           );
-        if (o.prep !== 'held')
-          throw new HttpError(
-            400,
-            messageText('This order has gone to the barista — ask the cashier to change it')
-          ); // sent = done for the waiter; a ⏸ held course can still change
-        body = { items: body.items, note: body.note };
+        throw new HttpError(
+          400,
+          messageText('This order has gone to the buffet — ask the cashier to change it')
+        );
       }
-      checkDiscount(user, body, o.channel, o);
+      checkDiscount(user, body, o);
       if (hasStaffLines(body.items)) {
         if (!o.staff_sale) needAbility(user, 'staff_sale');
         if (o.account_id) throw new HttpError(400, messageText(STAFF_TAB));
@@ -237,8 +221,8 @@ module.exports = function editing({
             'This drink was taken off a salary in Payroll (or that month is paid) — remove it from that person’s Payroll first'
           )
         );
-      // the payment method can be corrected too (paid card but was cash…); an old 'talabat_online' order may keep its method but nothing new gets it
-      const methods = o.channel === 'talabat' ? ['talabat', 'talabat_cash'] : validMethods();
+      // the payment method can be corrected too (paid card but was cash…)
+      const methods = validMethods();
       const method =
         paid && !payroll && body.method !== undefined && body.method !== o.payment_method
           ? body.method
@@ -250,12 +234,11 @@ module.exports = function editing({
           db
             .prepare(`SELECT group_concat(qty || '× ' || name, ', ') s FROM order_items WHERE order_id = ?`)
             .get(id).s || '';
-      const previousItems = orderFull(id).items;
       restoreStock(id, user.id, 'edited');
       db.prepare('DELETE FROM order_items WHERE order_id = ?').run(id);
       const touched = addItems(id, body.items, user.id);
       if (usedBefore) wasteTakenOff(id, usedBefore, user.id);
-      if (o.channel !== 'talabat' && body.discount_value !== undefined)
+      if (body.discount_value !== undefined)
         db.prepare('UPDATE orders SET discount_type = ?, discount_value = ? WHERE id = ?').run(
           body.discount_type === 'percent' ? 'percent' : 'amount',
           Math.max(0, num(body.discount_value)),
@@ -284,14 +267,9 @@ module.exports = function editing({
             );
           approvedBy = checkApprover(body.approver_id, body.approver_pin).name;
         }
-        // Talabat's commission keeps the % it was taken at
-        const commission =
-          o.channel === 'talabat'
-            ? roundMoney((due * (o.commission_rate ?? getPlatform(o.platform_id).commission)) / 100)
-            : 0;
         db.prepare(
-          'UPDATE orders SET loyalty_discount = ?, paid_total = ?, tendered = ?, change_given = 0, commission = ?, payment_method = ? WHERE id = ?'
-        ).run(loyalty, due, roundMoney(due + o.tip), commission, method || o.payment_method, id);
+          'UPDATE orders SET loyalty_discount = ?, paid_total = ?, tendered = ?, change_given = 0, payment_method = ? WHERE id = ?'
+        ).run(loyalty, due, roundMoney(due + o.tip), method || o.payment_method, id);
         if (o.customer_id)
           db.prepare('UPDATE customers SET total_spent = MAX(0, total_spent + ?) WHERE id = ?').run(
             roundMoney(due - o.paid_total),
@@ -305,9 +283,8 @@ module.exports = function editing({
         `UPDATE orders SET edit_log = CASE WHEN edit_log = '' THEN ? ELSE edit_log || char(10) || ? END WHERE id = ?`
       ).run(entry.slice(0, 400), entry.slice(0, 400), id);
       reporting.change(id, 'edit', user, before, now, entry.slice(0, 400));
-      if (getSettings().business_type === 'supermarket') marketEvent(user, 'edit', entry);
       const r = orderFull(id);
-      printEditedOrder(r, previousItems);
+      printEditedOrder(r);
       return {
         ...r,
         before: roundMoney(before),

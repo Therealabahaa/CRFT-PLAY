@@ -27,7 +27,7 @@ module.exports = function salesReports({
       : 'ROUND(SUM(ROUND((p.amount+p.tip)*p.fee_rate/100.0,3)),3)';
     const rows = db
       .prepare(
-        `SELECT o.number, o.paid_at, o.type, o.channel, SUM(p.amount) amount, SUM(p.tip) tips,
+        `SELECT o.number, o.paid_at, o.type, SUM(p.amount) amount, SUM(p.tip) tips,
     SUM(CASE WHEN o.paid_total>0 THEN p.amount*(o.paid_total-o.tax)/o.paid_total ELSE 0 END) sales,
     ${fee} fees FROM orders o JOIN order_payments p ON p.order_id=o.id
     WHERE o.payment_status='paid' AND ${inDays('o.paid_at')} AND p.method=?
@@ -57,17 +57,15 @@ module.exports = function salesReports({
     return { from, to, lines: reporting.paid(from, to, { detail: true }).details };
   };
 
-  function salesExport({ query, user }) {
+  function salesExport({ query }) {
     const [from, to] = range(query);
-    // one row per paid order, in the café's own time and in words (not codes), so it reads well when opened in Excel
+    // one row per paid order, in the lounge's own time and in words (not codes), so it reads well when opened in Excel
     const rows = db
       .prepare(
-        `SELECT o.id, o.number,o.captain_name,o.delivery_fee,o.promo_saving,o.market_saving,o.tax_incl,
-      d.driver,d.zone,d.cod,d.driver_cost, datetime(o.paid_at, 'localtime') paid_at, o.platform_name, o.channel, o.channel_ref, o.commission, o.type, t.name tbl, c.name cust, o.subtotal, o.discount, o.loyalty_discount, o.service, o.tax, o.tip, o.paid_total, o.card_fee, o.instapay_fee, o.vodafone_fee, o.other_fee, o.payment_method, u.name staff,
+        `SELECT o.id, o.number, o.promo_saving, o.tax_incl, datetime(o.paid_at, 'localtime') paid_at, o.type, t.name tbl, c.name cust, o.subtotal, o.discount, o.loyalty_discount, o.service, o.tax, o.tip, o.paid_total, o.card_fee, o.instapay_fee, o.vodafone_fee, o.other_fee, o.payment_method, u.name staff,
       (SELECT ROUND(SUM(ROUND((p.amount + p.tip) * p.fee_rate / 100.0, 3)), 3) FROM order_payments p WHERE p.order_id = o.id AND p.method GLOB 'pm_*') custom_fees,
       (SELECT group_concat(qty || 'x ' || name, '; ') FROM order_items WHERE order_id = o.id) items
     FROM orders o LEFT JOIN cafe_tables t ON t.id = o.table_id LEFT JOIN customers c ON c.id = o.customer_id LEFT JOIN users u ON u.id = o.cashier_id
-      LEFT JOIN dispatches d ON d.order_id=o.id
     WHERE o.payment_status = 'paid' AND ${inDays('o.paid_at')} ORDER BY o.paid_at`
       )
       .all(from, to);
@@ -93,24 +91,15 @@ module.exports = function salesReports({
       cash: 'Cash',
       card: 'Card',
       other: getSettings().transfer_label,
-      talabat: 'Paid through platform',
-      talabat_cash: 'Delivery cash',
-      talabat_online: 'Delivery transfer',
       payroll: 'Staff tab (off salary)',
       mixed: 'Split payment',
     };
-    const KIND = { dine_in: 'Dine in', takeaway: 'Takeaway', delivery: 'Own delivery' };
+    const KIND = { dine_in: 'Room', takeaway: 'Quick sale' };
     const cols = [
       ['Order #', (r) => r.number],
       ['Date & time', (r) => r.paid_at],
-      [
-        'Where',
-        (r) =>
-          r.channel === 'talabat' ? r.platform_name : r.type === 'delivery' ? 'Own delivery' : 'In-store',
-      ],
-      ['Platform order #', (r) => r.channel_ref],
-      ['Type', (r) => (r.channel === 'talabat' ? 'Delivery' : KIND[r.type] || r.type)],
-      ['Table', (r) => r.tbl],
+      ['Type', (r) => KIND[r.type] || r.type],
+      ['Room', (r) => r.tbl],
       ['Customer', (r) => r.cust],
       ['Items', (r) => r.items],
       ['Subtotal', (r) => r.subtotal],
@@ -120,7 +109,6 @@ module.exports = function salesReports({
       ['Tax', (r) => r.tax],
       ['Tip', (r) => r.tip],
       ['Paid', (r) => r.paid_total],
-      ['Platform commission', (r) => r.commission],
       ['Card machine fee', (r) => r.card_fee],
       ['InstaPay fee', (r) => r.instapay_fee],
       ['Vodafone Cash fee', (r) => r.vodafone_fee],
@@ -141,30 +129,15 @@ module.exports = function salesReports({
     cols.push(
       ['Order ID', (r) => r.id],
       ['Offers', (r) => stat(r).offers],
-      ['Menu offer savings', (r) => r.promo_saving],
-      ['Shop offer savings', (r) => r.market_saving],
-      ['Platform discount', (r) => (r.channel === 'talabat' ? r.discount : 0)],
-      [
-        'Manual discount',
-        (r) => (r.channel === 'talabat' ? 0 : roundMoney(r.discount - r.promo_saving - r.market_saving)),
-      ],
+      ['Offer savings', (r) => r.promo_saving],
+      ['Manual discount', (r) => roundMoney(r.discount - r.promo_saving)],
       ['Total discounts', (r) => roundMoney(r.discount + r.loyalty_discount)],
       ['Included tax', (r) => (r.tax_incl ? r.tax : 0)],
       ['Net sales', (r) => roundMoney(r.paid_total - r.tax)],
       ['Item sales after discounts and tax', (r) => stat(r).items],
-      ['Packaging included in cost', (r) => stat(r).packaging],
-      ['Stock cost before counts', (r) => stat(r).cost],
-      ['Gross profit before counts', (r) => roundMoney(r.paid_total - r.tax - (stat(r).cost || 0))]
+      ['Stock cost', (r) => stat(r).cost],
+      ['Gross profit', (r) => roundMoney(r.paid_total - r.tax - (stat(r).cost || 0))]
     );
-    if (rows.some((r) => r.type === 'delivery'))
-      cols.push(
-        ['Driver', (r) => r.driver],
-        ['Zone', (r) => r.zone],
-        ['Delivery payment', (r) => (r.type === 'delivery' ? (r.cod ? 'Collect later' : 'Paid now') : '')],
-        ['Driver cost', (r) => r.driver_cost]
-      );
-    if (rows.some((r) => r.captain_name)) cols.push(['Captain', (r) => r.captain_name]);
-    if (rows.some((r) => r.type === 'delivery')) cols.push(['Delivery fee', (r) => r.delivery_fee]);
     for (const id of [...used].sort()) {
       const name = PAID_BY[id] || id;
       cols.push([name + ' amount', (r) => roundMoney(parts.get(r.id)?.get(id)?.amount || 0)]);
@@ -172,7 +145,7 @@ module.exports = function salesReports({
     }
     if (query.format === 'json')
       return {
-        ...(query.details === '1' ? { lines, overview: reportOverview(from, to, user, analysis) } : {}),
+        ...(query.details === '1' ? { lines, overview: reportOverview(from, to, analysis) } : {}),
         headers: cols.map((c) => c[0]),
         rows: rows.map((r) => cols.map((c) => c[1](r) ?? null)),
       }; // the Reports screen turns this into an Excel workbook
@@ -198,12 +171,12 @@ module.exports = function salesReports({
     const W = `o.payment_status = 'paid' AND ${inDays('o.paid_at')} AND ${id ? 'o.cashier_id = ?' : 'o.cashier_id IS NULL'}`,
       A = id ? [from, to, id] : [from, to];
     const items = reporting
-      .analyse(W, A)
-      .products.map(({ name, qty, sales }) => ({ name, qty, sales }))
+      .analyse(W, A, { withPlaytime: true })
+      .products.map(({ name, qty, sales, play }) => ({ name, qty, sales, ...(play ? { play } : {}) }))
       .sort((a, b) => b.qty - a.qty || b.sales - a.sales);
     const orders = db
       .prepare(
-        `SELECT o.id, o.number, o.paid_at, o.platform_name, o.channel, o.paid_total, o.payment_method, (SELECT group_concat(qty || '× ' || name, ', ') FROM order_items WHERE order_id = o.id) items
+        `SELECT o.id, o.number, o.paid_at, o.paid_total, o.payment_method, (SELECT group_concat(qty || '× ' || name, ', ') FROM order_items WHERE order_id = o.id) items
     FROM orders o WHERE ${W} ORDER BY o.paid_at DESC LIMIT 500`
       )
       .all(...A);

@@ -1,7 +1,7 @@
 'use strict';
 
 // HTTP transport, device linking and session expiry.
-// 🔗 a tablet's own key, given when it was linked (Settings → Linked devices): sent with every request. The café PC has none and needs none.
+// 🔗 a tablet's own key, given when it was linked (Settings → Linked devices): sent with every request. The lounge PC has none and needs none.
 const deviceKey = () => {
   try {
     return localStorage.getItem('crftDevice') || '';

@@ -2,7 +2,7 @@
 
 // Recurring bills, expense ledger and payments use the shared settings transport.
 const ExpenseUI = (() => {
-  const t = cafeUI.t;
+  const t = say;
   const categories = [
     'Rent',
     'Utilities',
@@ -79,9 +79,9 @@ const ExpenseUI = (() => {
     const box = $('#expense-settings', el);
     if (!box || !planOk('pro')) return;
     function draw() {
-      box.innerHTML = `<h3>${tr('Expenses')}</h3>${check('monthly_expenses_on', name(), cafeUI.on('monthly_expenses_on'))}
+      box.innerHTML = `<h3>${tr('Expenses')}</h3>${check('monthly_expenses_on', name(), settingOn('monthly_expenses_on'))}
       <p class="muted">${t('Create a bill each month and remind staff when it is due. Turning this off stops new bills and keeps existing ones.', 'تتجدد الفواتير شهريًا مع تذكير عند الاستحقاق. إيقاف الخيار يوقف إصدار فواتير جديدة ويحفظ الفواتير السابقة.')}</p>
-      ${check('spread_expenses_on', t('Default to daily cost for new monthly bills', 'توزيع تكلفة الفواتير الجديدة يوميًا تلقائيًا'), cafeUI.on('spread_expenses_on'))}
+      ${check('spread_expenses_on', t('Default to daily cost for new monthly bills', 'توزيع تكلفة الفواتير الجديدة يوميًا تلقائيًا'), settingOn('spread_expenses_on'))}
       <small class="muted">${spreadHint()}</small>`;
     }
     draw();
@@ -240,7 +240,7 @@ const ExpenseUI = (() => {
       <div class="grid2">${category('Rent')}${amount('')}</div>
       <div class="grid2">${input(t('First month', 'أول شهر'), 'starts', view.month, 'type="month" min="2000-01" max="2199-12" required')}${day(1)}</div>
       <small class="muted">${t('Shorter months use the last day. Earlier start dates create unpaid bills for past months.', 'الشهر الأقصر يستخدم آخر يوم فيه. تاريخ بداية سابق يُنشئ فواتير غير مدفوعة للشهور الماضية.')}</small>
-      ${check('spread', spreadText(), cafeUI.on('spread_expenses_on'))}<small class="muted">${spreadHint()}</small>`,
+      ${check('spread', spreadText(), settingOn('spread_expenses_on'))}<small class="muted">${spreadHint()}</small>`,
       async (el) => {
         const starts = val(el, 'starts'),
           title = val(el, 'title').trim();

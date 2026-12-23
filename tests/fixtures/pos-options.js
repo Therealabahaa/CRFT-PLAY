@@ -16,9 +16,9 @@ module.exports = async function checkPosOptions({ run, click, fill, shot }, lang
       { name: '<Extra>', price: 2 },
     ],
   };
-  const weighted = { ...product, id: 902, by_weight: true, sizes: [] };
+  const plain = { ...product, id: 902, sizes: [] };
   await run("go('pos')");
-  await run("posReset();pos.channel='store';pos.type='takeaway';drawCart()");
+  await run("posReset();pos.type='takeaway';drawCart()");
   await run('addToCart(' + JSON.stringify(product) + ')');
   assert.equal(await run('document.documentElement.lang'), language);
   assert.equal(await run("document.querySelector('#oadd').disabled"), true);
@@ -32,20 +32,18 @@ module.exports = async function checkPosOptions({ run, click, fill, shot }, lang
   await shot('pos-options-' + language);
   await fill('note', 'No ice');
   await click('#oadd');
-  await run('addToCart(' + JSON.stringify(weighted) + ')');
-  await click('#wquick [data-g="250"]');
+  await run('addToCart(' + JSON.stringify(plain) + ')');
   assert.equal(await run("document.querySelector('#oadd').disabled"), true);
   await click('#opick .chip');
   await click('#opts .chip');
-  await shot('pos-weight-' + language);
+  await shot('pos-plain-' + language);
   await click('#oadd');
-  assert.deepEqual(await run('pos.cart.map(line=>line.unit)'), [65, 12]);
+  assert.deepEqual(await run('pos.cart.map(line=>line.unit)'), [65, 42]);
 
   const payloads = await run(`(async () => {
     const originalPay = payModal, originalApi = api;
     const captured = {}, stop = new Error('Captured edit');
     try {
-      pos.cart[0].to_go = true;
       pos.cart[1].qty = 2;
       pos.cart[1].staff = true;
       payModal = (_total, payload) => { captured.create = payload.items; };
@@ -68,19 +66,15 @@ module.exports = async function checkPosOptions({ run, click, fill, shot }, lang
   const expected = [
     {
       item_id: 901,
-      to_go: true,
       qty: 1,
       size: 'Large',
-      grams: 0,
       options: ['Mint & "lime"', '<Extra>'],
       note: 'No ice',
     },
     {
       item_id: 902,
-      to_go: false,
       qty: 2,
       size: '',
-      grams: 250,
       options: ['Plain', '<Extra>'],
       note: '',
       staff: true,
@@ -88,5 +82,5 @@ module.exports = async function checkPosOptions({ run, click, fill, shot }, lang
   ];
   assert.deepEqual(payloads.create, expected);
   assert.deepEqual(payloads.edit, expected);
-  console.log('PASS regular and weighted options, create and edit item payloads in ' + language);
+  console.log('PASS sizes and options, create and edit item payloads in ' + language);
 };

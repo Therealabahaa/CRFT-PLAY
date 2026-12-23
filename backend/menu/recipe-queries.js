@@ -5,7 +5,6 @@ const { HttpError } = require('../validation');
 module.exports = function recipeQueries({
   db,
   messageText,
-  platformPrices,
   itemSizes,
   sizeQty,
   planAllows,
@@ -43,12 +42,12 @@ module.exports = function recipeQueries({
           )
       );
 
-  // The recipe book for cashiers and baristas: every item on the menu with what goes into one and how much, plus its add-ons — so anyone at the
+  // The recipe book for cashiers and buffet staff: every item on the menu with what goes into one and how much, plus its add-ons — so anyone at the
   // counter can look up how a drink is made. Read-only, and never the costs or stock levels (those stay with the manager).
   function recipeBook() {
     const items = db
       .prepare(
-        'SELECT id, category_id, name, description, price, talabat_price, options, sizes, inventory_mode FROM items WHERE active = 1 ORDER BY sort, name'
+        'SELECT id, category_id, name, description, price, options, sizes, inventory_mode FROM items WHERE active = 1 ORDER BY sort, name'
       )
       .all();
     const lines = db
@@ -56,7 +55,6 @@ module.exports = function recipeQueries({
         'SELECT r.item_id, r.ingredient_id, g.name, g.unit, r.qty FROM recipes r JOIN ingredients g ON g.id = r.ingredient_id ORDER BY r.rowid'
       )
       .all();
-    const prices = platformPrices();
     const ingName = new Map(
       db
         .prepare('SELECT id, name, unit FROM ingredients')
@@ -71,8 +69,6 @@ module.exports = function recipeQueries({
         name: i.name,
         description: i.description,
         price: i.price,
-        delivery_prices: prices.get(i.id) || {},
-        talabat_price: i.talabat_price,
         sizes: itemSizes(i),
         ready: i.inventory_mode === 'simple',
         recipe:

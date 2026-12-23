@@ -1,22 +1,17 @@
 'use strict';
 
 // Tables share the same numeric values on screen, on paper and in the workbook.
-const CafeReports = (() => {
-  const t = cafeUI.t;
+const SalesBreakdown = (() => {
+  const t = say;
   const net = () => t('Net item sales', 'صافي مبيعات الأصناف');
   const stock = () => t('Stock cost', 'تكلفة المخزون');
-  const pack = () => t('Packaging', 'التغليف');
   const before = () => t('Before discounts', 'قبل الخصومات');
   const promo = () => t('Menu offers', 'عروض المنيو');
   const saving = () => t('Taken off', 'قيمة الخصم');
-  const title = () => t('Sales breakdown', 'تفاصيل المبيعات');
-  const kind = (k) => (k === 'talabat' ? t('Delivery platforms', 'منصات التوصيل') : MIX_LABEL[k] || k);
+  const title = () => t('Income and profit', 'الإيراد والربح');
+  const kind = (k) => MIX_LABEL[k] || k;
   const status = (k) =>
     ({
-      waiting: tr('New'), preparing: tr('Preparing'), ready: tr('Ready'), done: tr('👋 Handed over'),
-      out: t('Dispatched', 'خرج للتوصيل'),
-      delivered: t('Delivered', 'تم التوصيل'),
-      failed: t('Failed', 'تعذر التوصيل'),
       cancelled: tr('Cancelled'),
       unpaid: tr('Unpaid'),
       paid: tr('Paid'),
@@ -26,59 +21,46 @@ const CafeReports = (() => {
       cancel: tr('Cancelled'),
       refund: t('Refund', 'مرتجع'),
       partial_return: t('Partial return', 'مرتجع جزئي'),
-      send: t('Dispatched', 'خرج للتوصيل'),
-      retry: t('Retry', 'إعادة المحاولة'),
-      deliver: t('Delivered', 'تم التوصيل'),
-      captain: t('Reassigned', 'تغيير الكابتن'),
-      collect: t('Driver cash received', 'تحصيل من الطيار'),
     })[k] || k;
   const cash = (v) => (v == null ? '—' : money(roundMoney(v)));
   function sources(c) {
     return [
       [promo(), c.offer_saving],
-      [t('Shop offers', 'عروض المتجر'), c.market_saving],
-      [t('Platform discounts', 'خصومات المنصات'), c.platform_saving],
       [t('Manual discounts', 'خصومات يدوية'), c.manual_saving],
       [t('Loyalty points', 'نقاط الولاء'), c.points_saving],
     ].filter(([, v]) => v);
   }
   function statement(c) {
     return [
-      [t('Items before discounts', 'الأصناف قبل الخصومات'), c.before_discounts],
-      ...sources(c).map(([label, value]) => [label, -value]),
-      [tr('Service charge'), c.service],
-      [cafeUI.fee(), c.delivery_fees],
-      [t('Tax included in prices', 'ضريبة مشمولة في الأسعار'), -c.included_tax],
-      [t('Payment adjustments', 'تسويات الدفع'), c.payment_adjustment],
-      [tr('Net sales'), c.sales, true],
-      [t('Ingredients and goods', 'المكونات والبضاعة'), -roundMoney(c.cogs + c.variance - c.packaging)],
-      [pack(), -c.packaging],
-      [t('Stock check adjustment', 'تسوية الجرد'), c.variance],
+      [t('Playtime', 'وقت اللعب'), c.playtime],
+      [t('Drinks & snacks', 'المشروبات والسناكس'), c.drinks],
+      [t('Total income', 'إجمالي الإيراد'), c.sales, true],
+      [t('Cost of drinks & snacks', 'تكلفة المشروبات والسناكس'), -c.cogs],
       [tr('Gross profit'), c.gross, true],
       [tr('Waste'), -c.waste],
       [tr('Free drinks'), -c.staff_drink_cost],
-      [t('Driver costs', 'تكاليف الطيارين'), -c.driver_costs],
-      [tr('Delivery commission'), -c.commission],
       [t('Payment fees', 'رسوم وسائل الدفع'), -c.payment_fees],
       [tr('Operating expenses'), -roundMoney(c.op_expenses - (c.monthly_share || 0))],
       [t('Daily share of monthly bills', 'نصيب الفترة من الفواتير الشهرية'), -c.monthly_share],
       [tr('Manual cash out'), -c.manual_cash_out],
       [tr('Net profit'), c.net, true],
-    ].filter(([, v, sum], i) => v || sum || i === 0);
+    ].filter(([, v, sum], i) => v || sum || i < 2);
   }
   function profit(c, pdf = false) {
     const rows = statement(c);
     const markup = rows
       .map(([name, v, sum]) => {
         const value = (v < 0 ? '−' : '') + cash(Math.abs(v));
-        if (pdf) return `<tr class="${sum ? 'b' : ''}"><td>${esc(name)}</td><td class="right">${esc(value)}</td></tr>`;
+        if (pdf)
+          return `<tr class="${sum ? 'b' : ''}"><td>${esc(name)}</td><td class="right">${esc(value)}</td></tr>`;
         const last = name === tr('Net profit');
-        return `<div class="pl ${sum ? 'sum' : ''} ${last ? 'net' : ''} ${last && v < 0 ? 'loss' : ''}"><span>${esc(name)}</span><span><b>${esc(value)}</b>${sum && c.sales > 0 && name !== tr('Net sales') ? `<small class="muted">${Math.round((v * 1000) / c.sales) / 10}%</small>` : ''}</span></div>`;
+        return `<div class="pl ${sum ? 'sum' : ''} ${last ? 'net' : ''} ${last && v < 0 ? 'loss' : ''}"><span>${esc(name)}</span><span><b>${esc(value)}</b>${sum && c.sales > 0 && name !== t('Total income', 'إجمالي الإيراد') ? `<small class="muted">${Math.round((v * 1000) / c.sales) / 10}%</small>` : ''}</span></div>`;
       })
       .join('');
     const info = [
       [tr('Discounts given'), c.discounts],
-      [tr('Cost of goods sold'), c.cogs],
+      [tr('Service charge'), c.service],
+      [t('Payment adjustments', 'تسويات الدفع'), c.payment_adjustment],
       [t('Tax collected', 'الضرائب المحصلة'), c.tax],
       [t('Paid excluding tips', 'المدفوع بدون الإكراميات'), c.paid],
       [tr('Tips'), c.tips],
@@ -90,34 +72,40 @@ const CafeReports = (() => {
       .join(' · ');
     return (pdf ? '<table>' + markup + '</table>' : markup) + `<p class="muted rp-note">${info}</p>`;
   }
-  const dataset = (name, headers, rows, amounts = [], sheet = name) => ({ name, headers, rows, amounts, sheet });
+  const dataset = (name, headers, rows, amounts = [], sheet = name) => ({
+    name,
+    headers,
+    rows,
+    amounts,
+    sheet,
+  });
   const stockItem = () => t('Stock item', 'صنف المخزون');
   const bought = () => t('Qty bought', 'الكمية المشتراة');
   const spend = () => t('Purchase cost', 'تكلفة الشراء');
   const used = () => t('Used in sales', 'المستخدم في المبيعات');
   const linkedCost = () => t('Full item cost', 'تكلفة الأصناف كاملة');
   const linkedProfit = () => t('Gross profit on sales', 'مجمل ربح المبيعات');
-  const afterCheck = () => t('After stock check', 'بعد تسوية الجرد');
   const supplier = () => t('Supplier', 'المورد');
   const stockNote = () =>
     t(
-      'Gross profit uses paid sales after discounts and tax, less all recorded ingredients and packaging. Sales may use earlier stock. A latte appears under both beans and milk, so do not add profits across rows.',
-      'مجمل الربح يساوي صافي المبيعات المدفوعة بعد الخصومات واستبعاد الضريبة مطروحًا منه تكلفة كل المكونات والتغليف المسجلة. قد تشمل المبيعات مخزونًا سابقًا. يظهر اللاتيه مع البن ومع الحليب، لذلك لا تجمع أرباح الصفوف.'
+      'Gross profit is what the paid items brought in after discounts and tax, less everything used to make them. An item made from two stock items appears under both, so do not add the rows together.',
+      'مجمل الربح هو صافي المبيعات المدفوعة بعد الخصومات والضريبة ناقص تكلفة كل اللي اتستخدم فيها. الصنف اللي بيستخدم صنفين من المخزون بيظهر مع الاتنين، فمتجمعش الصفوف على بعض.'
     );
   function stockQty(x, n) {
     if (n == null) return '—';
     const big = Math.abs(n) >= 1000 && x.price_unit !== x.unit;
     return (
-      (big ? n / 1000 : n).toLocaleString(document.documentElement.lang, { maximumFractionDigits: big ? 7 : 4 }) +
+      (big ? n / 1000 : n).toLocaleString(document.documentElement.lang, {
+        maximumFractionDigits: big ? 7 : 4,
+      }) +
       ' ' +
       tr(big ? x.price_unit : x.unit)
     );
   }
   function stockSummary(items) {
-    const checked = items.some((x) => x.variance);
     return dataset(
       t('Purchases and related sales', 'المشتريات والمبيعات المرتبطة بها'),
-      [stockItem(), bought(), spend(), used(), net(), linkedCost(), linkedProfit(), ...(checked ? [afterCheck()] : [])],
+      [stockItem(), bought(), spend(), used(), net(), linkedCost(), linkedProfit()],
       items.map((x) => [
         x.name,
         stockQty(x, x.bought),
@@ -126,9 +114,8 @@ const CafeReports = (() => {
         x.units ? x.sales : null,
         x.units ? x.cost : null,
         x.profit,
-        ...(checked ? [x.adjusted_profit] : []),
       ]),
-      [2, 4, 5, 6, 7],
+      [2, 4, 5, 6],
       'Stock items'
     );
   }
@@ -191,7 +178,16 @@ const CafeReports = (() => {
         linkedCost(),
         tr('Gross profit'),
       ],
-      x.products.map((p) => [p.name, p.units, qty(p.used), p.used_cost, p.discount, p.sales, p.cost, p.profit]),
+      x.products.map((p) => [
+        p.name,
+        p.units,
+        qty(p.used),
+        p.used_cost,
+        p.discount,
+        p.sales,
+        p.cost,
+        p.profit,
+      ]),
       [3, 4, 5, 6, 7]
     );
     const bills = dataset(
@@ -209,7 +205,9 @@ const CafeReports = (() => {
         p.date,
         p.id,
         p.supplier || '—',
-        [p.purchase_qty, p.purchase_unit ? tr(p.purchase_unit) : '', '×', qty(p.size)].filter(Boolean).join(' '),
+        [p.purchase_qty, p.purchase_unit ? tr(p.purchase_unit) : '', '×', qty(p.size)]
+          .filter(Boolean)
+          .join(' '),
         qty(p.base_qty),
         p.total_cost,
         p.paid ? tr('Paid') : tr('Unpaid'),
@@ -236,17 +234,12 @@ const CafeReports = (() => {
       [t('Cost of quantity used', 'تكلفة الكمية المستخدمة'), cash(x.used_cost)],
       [t('Closing stock', 'رصيد آخر الفترة'), qty(x.closing)],
     ];
-    if (x.packed_qty) stockFacts.push([t('Of which packaging', 'منها للتغليف'), qty(x.packed_qty)]);
     if (x.prep) stockFacts.push([t('Used in prepared batches', 'المستخدم في دفعات التحضير'), qty(x.prep)]);
     if (x.staff_drinks) stockFacts.push([tr('Free drinks'), qty(x.staff_drinks)]);
     if (x.produced) stockFacts.push([t('Produced in batches', 'الناتج من التحضير'), qty(x.produced)]);
     if (x.adjustments) stockFacts.push([t('Other adjustments', 'تسويات أخرى'), qty(x.adjustments)]);
     if (x.issued !== x.used) stockFacts.push([t('Issued to orders', 'المنصرف للطلبات'), qty(x.issued)]);
     if (x.waste) stockFacts.push([tr('Waste'), qty(x.waste) + ' · ' + cash(x.waste_cost)]);
-    if (x.variance || x.diff) {
-      stockFacts.push([t('Stock check adjustment', 'تسوية الجرد'), qty(x.diff) + ' · ' + cash(x.variance)]);
-      if (x.units) stockFacts.push([afterCheck(), cash(x.adjusted_profit)]);
-    }
     const tips = [];
     if (x.issued !== x.used)
       tips.push(
@@ -269,18 +262,11 @@ const CafeReports = (() => {
           'راجع التكاليف. يوجد مكون واحد على الأقل تكلفته المسجلة صفر.'
         )
       );
-    if (x.variance && x.units)
-      tips.push(
-        t(
-          'After stock check includes only the adjustment for this stock item.',
-          'الربح بعد تسوية الجرد يشمل تسوية هذا المكون وحده.'
-        )
-      );
     if (!x.units)
       tips.push(
         t(
-          'No paid sales directly linked to this item. Packaging and batch preparation are tracked separately.',
-          'لا توجد مبيعات مدفوعة مرتبطة مباشرة بهذا الصنف. يُعرض التغليف والتحضير على دفعات بشكل منفصل.'
+          'No paid sales are linked to this item in this period.',
+          'مفيش مبيعات مدفوعة مرتبطة بالصنف ده في الفترة.'
         )
       );
     modal({
@@ -295,6 +281,7 @@ const CafeReports = (() => {
       ${x.units ? `<p class="muted rp-note">${stockNote()}</p>` : ''}</div>`,
     });
   }
+  const played = (x) => Math.round((x.minutes / 60) * 10) / 10 + ' ' + t('h', 'س');
   function groups(r) {
     const c = r.current,
       order = tr('Orders'),
@@ -304,42 +291,14 @@ const CafeReports = (() => {
       at = t('Date & time', 'التاريخ والوقت'),
       profit = t('Item profit', 'ربح الأصناف'),
       type = tr('Order type'),
-      who = tr('Name'),
-      driver = cafeUI.driver(),
+      play = r.play,
       number = t('Order #', 'رقم الطلب'),
       discounts = tr('Discounts'),
-      staff = cafeUI.captain(),
-      diff = t('Profit change', 'تغير الربح'),
-      fee = cafeUI.fee(),
       stage = t('Status', 'الحالة'),
-      perUnit = t('Unit cost', 'تكلفة الوحدة'),
-      delivery = cafeUI.own(),
-      zone = cafeUI.t('Zone', 'المنطقة');
+      hours = t('Time', 'الوقت');
     const paidHeaders = [order, units, before(), saving(), net(), cost, profit];
     const vals = (v) => [v.orders, v.qty, v.before, v.saving, v.sales, v.cost, v.profit];
-    const payment = (d) => (d.cod ? tr('Collect later') : tr('Paid now'));
-    const tripRow = (d) => [
-      d.at,
-      d.number,
-      d.driver || '—',
-      d.zone || '—',
-      status(d.stage),
-      payment(d),
-      status(d.payment_status),
-      d.total,
-    ];
-    const tripHeaders = [
-      at,
-      number,
-      driver,
-      zone,
-      stage,
-      tr('Payment'),
-      t('Payment status', 'حالة الدفع'),
-      tr('Total'),
-    ];
     const sums = sources(c);
-    const cashByDriver = r.driverCash || [];
     const partial = r.events.filter((x) => x.action === 'partial_return');
     const returned = roundMoney(partial.reduce((n, e) => n + e.before_value - e.after_value, 0));
     const panels = [];
@@ -347,20 +306,67 @@ const CafeReports = (() => {
       const valid = tables.filter((x) => x.rows.length);
       if (valid.length || show) panels.push({ key, name, subtitle, tables: valid, note });
     }
+    const groupsCol = t('Groups', 'المجموعات'),
+      income = t('Playtime', 'وقت اللعب'),
+      hour = t('Earned per hour', 'دخل الساعة');
+    section(
+      'rooms',
+      t('Rooms and time', 'الأوض والوقت'),
+      loungeUI.short(play.minutes) + ' · ' + cash(play.revenue),
+      [
+        dataset(
+          t('Rooms', 'الأوض'),
+          [
+            t('Room', 'الأوضة'),
+            groupsCol,
+            hours,
+            t('In use %', 'الإشغال %'),
+            income,
+            hour,
+            t('Drinks & snacks', 'المشروبات والسناكس'),
+          ],
+          play.rooms.map((x) => [x.name, x.sessions, played(x), x.used_pct, x.revenue, x.per_hour, x.drinks]),
+          [4, 5, 6],
+          'Rooms'
+        ),
+        dataset(
+          t('Packages', 'الباقات'),
+          [tr('Name'), t('Sold', 'اتباعت'), hours, income],
+          play.packages.map((x) => [x.name, x.sessions, played(x), x.revenue]),
+          [3],
+          'Packages'
+        ),
+        dataset(
+          t('Customers', 'العملاء'),
+          [tr('Name'), tr('Phone'), t('Visits', 'الزيارات'), hours, tr('Total spent')],
+          play.customers.top.map((x) => [x.name, x.phone, x.visits, played(x), x.spent]),
+          [4],
+          'Customers'
+        ),
+      ],
+      t(
+        'Time counts on the day the clock was stopped, money on the day it was paid.',
+        'الوقت محسوب بيوم ما الأوضة اتقفلت، والفلوس بيوم ما اتدفعت.'
+      )
+    );
     if (r.staff_drink_items?.length) {
       section(
         'staff-drinks',
         t('Free drinks by employee', 'المشروبات المجانية لكل موظف'),
         tr('Free drinks') + ' · ' + c.staff_drinks + ' · ' + cash(c.staff_drink_cost),
-        [dataset(
-          t('What each employee took', 'ما حصل عليه كل موظف'),
-          [tr('Employee'), tr('Drink'), order, tr('Quantity'), t('Ingredient cost', 'تكلفة المكونات')],
-          r.staff_drink_items.map(x => [x.employee, x.drink, x.orders, x.qty, x.cost]),
-          [4],
-          'Free drinks'
-        )],
-        t('Free drinks count as orders. Only paid orders contribute to sales and average order value.',
-          'تُحتسب المشروبات المجانية ضمن عدد الطلبات. تُحسب المبيعات ومتوسط قيمة الطلب من الطلبات المدفوعة فقط.')
+        [
+          dataset(
+            t('What each employee took', 'ما حصل عليه كل موظف'),
+            [tr('Employee'), tr('Drink'), order, tr('Quantity'), t('Ingredient cost', 'تكلفة المكونات')],
+            r.staff_drink_items.map((x) => [x.employee, x.drink, x.orders, x.qty, x.cost]),
+            [4],
+            'Free drinks'
+          ),
+        ],
+        t(
+          'Free drinks count as orders. Only paid orders contribute to sales and average order value.',
+          'تُحتسب المشروبات المجانية ضمن عدد الطلبات. تُحسب المبيعات ومتوسط قيمة الطلب من الطلبات المدفوعة فقط.'
+        )
       );
     }
     section(
@@ -400,7 +406,7 @@ const CafeReports = (() => {
           'Offer items'
         ),
       ],
-      (c.offer_orders
+      c.offer_orders
         ? t(
             'Each offer counts a bill once. The same bill can include several offers. Net item sales reflect points redeemed and exclude tax and charges.',
             'يُحسب الطلب مرة واحدة لكل عرض وقد يحتوي على عدة عروض. المبيعات بعد خصم النقاط وبدون الضريبة والرسوم.'
@@ -408,11 +414,8 @@ const CafeReports = (() => {
         : t(
             'No menu offers redeemed on paid sales in this period.',
             'لم تُستخدم عروض المنيو في مبيعات مدفوعة خلال الفترة.'
-          )) +
-        (c.legacy_market
-          ? t(' Earlier shop discounts are shared by item value.', ' توزع خصومات المتجر السابقة بنسبة قيمة الصنف.')
-          : ''),
-      cafeUI.on('offers_on')
+          ),
+      settingOn('offers_on')
     );
     const s = r.stock_report;
     if (s) {
@@ -426,19 +429,25 @@ const CafeReports = (() => {
         ]
           .filter(Boolean)
           .join(' · '),
-        [stockSummary(s.items.filter((x) => x.receipts.length || x.used || x.diff || x.waste || x.prep || x.staff_drinks))],
-        s.items.length ? stockNote() : t('No stock activity for these dates.', 'لا توجد حركة مخزون في الفترة.'),
+        [
+          stockSummary(
+            s.items.filter((x) => x.receipts.length || x.used || x.waste || x.prep || x.staff_drinks)
+          ),
+        ],
+        s.items.length
+          ? stockNote()
+          : t('No stock activity for these dates.', 'لا توجد حركة مخزون في الفترة.'),
         true
       );
     }
     section(
-      'costs',
-      t('Items and packaging by order type', 'الأصناف والتغليف حسب نوع الطلب'),
-      pack() + ' ' + cash(c.packaging),
+      'places',
+      t('Where drinks and snacks were sold', 'المشروبات والسناكس اتباعت فين'),
+      cash(c.drinks),
       [
         dataset(
-          t('Sales by item type', 'المبيعات حسب طريقة التقديم'),
-          [type, order, units, before(), discounts, net(), t('Packaging in cost', 'التغليف ضمن التكلفة'), cost, profit],
+          t('Sales by place', 'المبيعات حسب المكان'),
+          [type, order, units, before(), discounts, net(), cost, profit],
           r.modes.map((v) => [
             kind(v.mode),
             v.orders,
@@ -446,124 +455,14 @@ const CafeReports = (() => {
             v.before,
             v.discount,
             v.sales,
-            v.packaging,
             v.cost,
             v.profit,
           ]),
-          [3, 4, 5, 6, 7, 8],
-          'Order types'
-        ),
-        dataset(
-          t('Packaging used on paid sales', 'التغليف المستخدم في الطلبات المدفوعة'),
-          [item, type, order, units, tr('Unit'), cost],
-          r.packing.map((p) => [p.name, kind(p.mode), p.orders, p.qty, p.unit, p.cost]),
-          [5],
-          'Packaging'
+          [3, 4, 5, 6, 7],
+          'Places'
         ),
       ],
-      t(
-        'Mixed bills appear under each applicable type. Stock cost includes packaging. Item profit excludes later stock checks, service and delivery fees. A dash indicates missing cost records.',
-        'الطلبات المختلطة تظهر تحت كل نوع. تكلفة المخزون تشمل التغليف. ربح الأصناف قبل تسويات الجرد وبدون رسوم التوصيل والخدمة. الشرطة تعني نقص بيانات التكلفة.'
-      )
-    );
-    section(
-      'checks',
-      t('Stock checks', 'جرد المخزون'),
-      diff + ' ' + cash(c.variance),
-      [
-        dataset(
-          t('Recipe usage and verified differences', 'استهلاك الوصفات وفروق الجرد'),
-          [item, tr('Unit'), t('Recipe use', 'حسب الوصفة'), t('After checks', 'بعد الجرد'), tr('Difference'), diff],
-          r.portions.map((v) => [
-            v.name,
-            v.unit,
-            v.expected,
-            Math.round((v.expected - v.diff) * 10000) / 10000,
-            v.diff,
-            v.value,
-          ]),
-          [5],
-          'Recipe usage'
-        ),
-        dataset(
-          t('Physical counts', 'الكميات الفعلية'),
-          [
-            at,
-            item,
-            tr('Unit'),
-            t('Expected', 'المتوقع'),
-            t('Counted', 'الفعلي'),
-            tr('Difference'),
-            perUnit,
-            diff,
-            t('Checked by', 'راجعه'),
-            tr('Note'),
-          ],
-          r.checks.map((v) => [v.at, v.name, v.unit, v.expected, v.counted, v.diff, v.cost, v.value, v.actor, v.note]),
-          [7],
-          'Counts'
-        ),
-      ],
-      t(
-        'Each check affects profit on its date. A positive difference increases profit. Record new stock under Purchases.',
-        'يؤثر الفرق على التكلفة يوم الجرد. القيمة الموجبة تزيد الربح ولا تُسجل كمشتريات.'
-      )
-    );
-    section(
-      'delivery',
-      delivery,
-      t('Fees', 'رسوم') +
-        ' ' +
-        cash(c.delivery_fees) +
-        ' · ' +
-        t('Driver costs', 'تكاليف الطيارين') +
-        ' ' +
-        cash(c.driver_costs),
-      [
-        dataset(
-          t('Paid deliveries by driver', 'التوصيل المدفوع حسب الطيار'),
-          [
-            driver,
-            order,
-            tr('Net sales'),
-            tr('Paid now'),
-            tr('Collect later'),
-            fee,
-            t('Driver cost', 'تكلفة الطيار'),
-            t('Fee less cost', 'الرسوم بعد التكلفة'),
-          ],
-          r.drivers.map((d) => [
-            d.name || '—',
-            d.orders,
-            d.sales,
-            d.prepaid,
-            d.cash,
-            d.fee,
-            d.cost,
-            roundMoney(d.fee - d.cost),
-          ]),
-          [2, 3, 4, 5, 6, 7],
-          'Drivers'
-        ),
-        dataset(
-          t('Cash handed over during this period', 'تحصيلات الطيارين في الفترة'),
-          [driver, order, t('Received', 'المستلم')],
-          cashByDriver.map((d) => [d.name, d.orders, d.received]),
-          [2],
-          'Driver handovers'
-        ),
-        dataset(
-          t('Deliveries placed in this period', 'طلبات التوصيل المسجلة خلال الفترة'),
-          tripHeaders,
-          r.deliveries.map(tripRow),
-          [7],
-          'Deliveries'
-        ),
-      ],
-      t(
-        'Sales and driver costs count when fully paid. Handovers include partial payments on the day received.',
-        'تُحسب المبيعات وتكلفة الطيار عند اكتمال السداد. يشمل التحصيل الدفعات الجزئية بتاريخ استلامها.'
-      )
+      t('A dash means the cost was not recorded.', 'الشرطة معناها إن التكلفة مش متسجلة.')
     );
     section(
       'open',
@@ -576,7 +475,7 @@ const CafeReports = (() => {
             at,
             number,
             type,
-            tr('Table'),
+            t('Room', 'الأوضة'),
             tr('Items'),
             promo(),
             discounts,
@@ -601,67 +500,8 @@ const CafeReports = (() => {
         ),
       ],
       t(
-        'Live balances across all dates, including open delivery orders. Sales, offers and stock costs enter the period totals when fully paid.',
-        'الأرصدة الحالية لكل التواريخ وتشمل طلبات التوصيل المفتوحة. تدخل المبيعات والعروض وتكلفة المخزون في إجمالي الفترة عند اكتمال السداد.'
-      )
-    );
-    section(
-      'pending',
-      t('Open deliveries right now', 'التوصيل المفتوح الآن'),
-      tr('Amount due') + ' ' + cash(r.with_driver),
-      [
-        dataset(
-          t('All outstanding deliveries', 'كل طلبات التوصيل المفتوحة'),
-          [...tripHeaders, tr('Amount due')],
-          r.pipeline.map((d) => [...tripRow(d), d.owed]),
-          [7, 8],
-          'Open deliveries'
-        ),
-      ],
-      t(
-        'Unpaid deliveries across all dates. Open the order in Sales to take payment.',
-        'طلبات التوصيل غير المسددة لكل التواريخ. افتح الطلب في المبيعات لتحصيل المبلغ.'
-      )
-    );
-    const pay = r.captains.some((x) => x.earned);
-    section(
-      'captains',
-      t('Captain performance', 'أداء الكباتن'),
-      staff + ' · ' + r.captains.length,
-      [
-        dataset(
-          t('Dine-in orders by captain', 'طلبات الصالة لكل كابتن'),
-          [
-            who,
-            order,
-            t('Table visits', 'زيارات الطاولات'),
-            units,
-            discounts,
-            tr('Net sales'),
-            tr('Average order'),
-            tr('Refunds'),
-            tr('Cancelled'),
-            ...(pay ? [t('Commission earned', 'العمولات المستحقة')] : []),
-          ],
-          r.captains.map((v) => [
-            v.name,
-            v.orders,
-            v.visits,
-            v.items || 0,
-            v.discounts || 0,
-            v.sales,
-            roundMoney(v.sales / (v.orders || 1)),
-            v.refunds || 0,
-            v.cancellations || 0,
-            ...(pay ? [v.earned || 0] : []),
-          ]),
-          [4, 5, 6, 9],
-          'Captains'
-        ),
-      ],
-      t(
-        'Each round is an order. Rounds at the same open table count as one visit. Commission only affects expenses when payroll is paid.',
-        'كل إضافة للطاولة طلب مستقل. الإضافات خلال نفس الزيارة تحسب زيارة واحدة. تُحتسب العمولة ضمن المصروفات عند صرف الراتب.'
+        'What is owed now, across all dates. It enters the reports when it is paid.',
+        'المبالغ اللي لسه مدفعتش دلوقتي من كل التواريخ. بتدخل في التقارير لما تتدفع.'
       )
     );
     section(
@@ -676,14 +516,16 @@ const CafeReports = (() => {
         cash(returned),
       [
         dataset(
-          t('Refunded and cancelled orders by original date', 'الطلبات المرتجعة والملغاة بتاريخ الطلب الأصلي'),
+          t(
+            'Refunded and cancelled orders by original date',
+            'الطلبات المرتجعة والملغاة بتاريخ الطلب الأصلي'
+          ),
           [
             at,
             number,
             stage,
             tr('Amount'),
             t('Reversed offers', 'العروض الملغاة'),
-            staff,
             t('By', 'بواسطة'),
             tr('Reason'),
           ],
@@ -693,7 +535,6 @@ const CafeReports = (() => {
             v.payment_status === 'unpaid' ? status('cancelled') : status(v.payment_status),
             v.amount,
             v.promo_saving,
-            v.captain_name,
             v.refunded_by,
             v.refund_note,
           ]),
@@ -711,14 +552,22 @@ const CafeReports = (() => {
             t('After', 'بعد'),
             t('Details', 'التفاصيل'),
           ],
-          r.events.map((v) => [v.at, v.number, status(v.action), v.actor, v.before_value, v.after_value, v.detail]),
+          r.events.map((v) => [
+            v.at,
+            v.number,
+            status(v.action),
+            v.actor,
+            v.before_value,
+            v.after_value,
+            v.detail,
+          ]),
           [4, 5],
           'Order changes'
         ),
       ],
       t(
-        'Refunds are already excluded from sales. Partial returns reduce the original sale. Driver cash entries show the balance still due before and after collection.',
-        'المرتجعات مستبعدة من المبيعات والمرتجع الجزئي يخفض الطلب الأصلي. تحصيلات الطيار توضح المتبقي قبل وبعد التحصيل.'
+        'Refunds are already left out of the income. A partial return lowers the original sale.',
+        'المرتجعات متشالة من الإيراد، والمرتجع الجزئي بيقلل الطلب الأصلي.'
       )
     );
     if (r.monthly_shares?.length) {
@@ -805,11 +654,9 @@ const CafeReports = (() => {
         before(),
         tr('Discounts'),
         net(),
-        pack(),
         stock(),
         t('Item profit', 'ربح الأصناف'),
         tr('Cashier'),
-        cafeUI.captain(),
       ],
       lines.map((v) => [
         v.at,
@@ -822,13 +669,11 @@ const CafeReports = (() => {
         v.before,
         v.discount,
         v.sales,
-        v.packaging,
         v.cost,
         v.profit,
         v.cashier,
-        v.captain,
       ]),
-      [6, 7, 8, 9, 10, 11, 12],
+      [6, 7, 8, 9, 10, 11],
       'Sold items'
     );
   }
@@ -840,7 +685,7 @@ const CafeReports = (() => {
       wide: true,
       body: `<div class="sales-drill">
       <div class="row wrap"><input type="search" aria-label="${prompt}" placeholder="${prompt}"><select aria-label="${t('Filter', 'تصفية')}">
-      ${[['all', tr('All')], ['offer', promo()], ['discount', tr('Discounts')], ['pack', pack()], ...r.modes.map((v) => [v.mode, kind(v.mode)])].map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></div>
+      ${[['all', tr('All')], ['offer', promo()], ['discount', tr('Discounts')], ['play', t('Playtime', 'وقت اللعب')], ...r.modes.map((v) => [v.mode, kind(v.mode)])].map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></div>
       <p role="status"></p><div data-body></div><div class="row spread"><button class="btn small" data-prev>${t('Previous', 'السابق')}</button><span data-page></span><button class="btn small" data-next>${t('Next', 'التالي')}</button></div></div>`,
     });
     const el = $('.sales-drill', m.el),
@@ -856,10 +701,10 @@ const CafeReports = (() => {
           (key === 'all' ||
             (key === 'offer' && l.offer) ||
             (key === 'discount' && l.discount) ||
-            (key === 'pack' && l.packaging) ||
-            l.mode === key) &&
+            (key === 'play' && l.play) ||
+            (!l.play && l.mode === key)) &&
           (!q ||
-            [l.name, l.offer, l.number, l.cashier, l.captain, orderNo(l.number)].join(' ').toLowerCase().includes(q))
+            [l.name, l.offer, l.number, l.cashier, orderNo(l.number)].join(' ').toLowerCase().includes(q))
       );
       const total = (k) => cash(list.reduce((s, v) => s + v[k], 0));
       $('[role=status]', el).textContent =
@@ -957,7 +802,6 @@ const CafeReports = (() => {
           t('Closing stock', 'رصيد آخر الفترة'),
           used(),
           t('Cost of quantity used', 'تكلفة الكمية المستخدمة'),
-          pack(),
           t('Used in batches', 'المستخدم في التحضير'),
           t('Produced in batches', 'الناتج من التحضير'),
           t('Other adjustments', 'تسويات أخرى'),
@@ -971,9 +815,6 @@ const CafeReports = (() => {
           linkedCost(),
           linkedProfit(),
           t('Margin %', 'هامش الربح %'),
-          t('Stock check qty change', 'فرق الكمية بالجرد'),
-          t('Stock check adjustment', 'تسوية الجرد'),
-          afterCheck(),
           t('Zero cost component', 'مكون بتكلفة صفر'),
         ],
         s.items.map((x) => [
@@ -988,7 +829,6 @@ const CafeReports = (() => {
           x.closing,
           x.used,
           x.used_cost,
-          x.packed_qty,
           x.prep,
           x.produced,
           x.adjustments,
@@ -1002,9 +842,6 @@ const CafeReports = (() => {
           x.units ? x.cost : null,
           x.profit,
           x.margin,
-          x.diff,
-          x.variance,
-          x.adjusted_profit,
           x.zero_cost ? tr('Yes') : '',
         ]),
         [],
@@ -1074,7 +911,10 @@ const CafeReports = (() => {
         [t('Stock received', 'قيمة المشتريات المستلمة'), r.stock_report?.value],
         [t('Stock item profit', 'ربح صنف المخزون'), stockNote()],
         [t('Paid excluding tips', 'المدفوع بدون الإكراميات'), c.paid],
-        [tr('Net sales'), c.sales],
+        [t('Hours played', 'ساعات اللعب'), Math.round((r.play.minutes / 60) * 10) / 10],
+        [t('Playtime', 'وقت اللعب'), c.playtime],
+        [t('Drinks & snacks', 'المشروبات والسناكس'), c.drinks],
+        [t('Total income', 'إجمالي الإيراد'), c.sales],
         [tr('Net profit'), c.net],
       ],
       [],

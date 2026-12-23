@@ -68,15 +68,15 @@ test('a room: start, drinks, pause, stop, pay — and it is money like any other
   assert.equal(paid.total, 121);
   const now = (await call('GET', '/api/shifts/current')).shift;
   assert.equal(now.id, shift.id); assert.equal(now.expected_now, 121, 'the drawer');
-  const rep = await call('GET', '/api/reports/rooms');
-  assert.equal(rep.totals.sessions, 1); assert.equal(rep.totals.revenue, 91); assert.ok([90, 91].includes(rep.totals.minutes)); assert.equal(rep.rooms[0].name, 'Room 1');
-  assert.ok(Math.abs(rep.hours.reduce((a, b) => a + b, 0) - rep.totals.minutes) <= 2);
+  const rep = (await call('GET', '/api/reports/overview')).play;
+  assert.equal(rep.sessions, 1); assert.equal(rep.revenue, 91); assert.equal(rep.drinks, 30); assert.ok([90, 91].includes(rep.minutes)); assert.equal(rep.rooms[0].drinks, 30); assert.equal(rep.rooms[0].revenue, 91); assert.equal(rep.rooms[0].name, 'Room 1');
+  assert.ok(Math.abs(rep.hours.reduce((a, b) => a + b, 0) - rep.minutes) <= 2);
   const day = new Date().toLocaleDateString('sv'), sales = await call('GET', `/api/reports/summary?from=${day}&to=${day}`).catch(() => null);
   if (sales) assert.ok(JSON.stringify(sales).includes('121'));
   assert.equal(db.prepare('SELECT COUNT(*) n FROM play_sessions').get().n, 1);
   await call('DELETE', '/api/rooms/' + id); // kept off the list, its history stays
   assert.equal((await call('GET', '/api/rooms')).rooms.length, 0);
-  assert.equal((await call('GET', '/api/reports/rooms')).rooms[0].name, 'Room 1');
+  assert.equal((await call('GET', '/api/reports/overview')).play.rooms[0].name, 'Room 1');
 });
 
 test('a package covers its time, then the hour price; the least time and the free minutes', async t => {
@@ -144,7 +144,7 @@ test('what a cashier may do: discounts within the limit, no cancelling a long ga
   await till('POST', `/api/rooms/${id}/stop`, { discount: 50 }, 400);
   assert.ok((await till('GET', '/api/tables/' + id)).room.session, 'a refused discount leaves the clock running');
   await till('POST', `/api/rooms/${id}/stop`, { discount: 10 });
-  assert.equal((await call('GET', '/api/reports/rooms')).totals.cancelled, 1);
+  assert.equal((await call('GET', '/api/reports/overview')).play.cancelled, 1);
 });
 
 test('reservations, and rooms asked for from the phone', async t => {
@@ -176,4 +176,135 @@ test('reservations, and rooms asked for from the phone', async t => {
   assert.equal((await (await guest(`/t/${token}.json`)).json()).step, 'accepted');
   assert.equal((await guest('/order', { ...ask, device: 'b'.repeat(24) })).status, 409); // now it is taken
   assert.equal(db.prepare("SELECT COUNT(*) n FROM reservations WHERE status = 'booked'").get().n, 1);
+});
+
+test('someone in a room orders from their phone and it lands on that room’s bill', async t => {
+  const { call, port, db } = await lounge(t);
+  await call('PUT', '/api/settings', { language: 'en', online_menu: '1', online_slug: 'my-lounge', phone_orders: '1' });
+  const one = (await call('POST', '/api/rooms', { name: 'Room 1', kind: 'PS5', rate: 60 })).id, two = (await call('POST', '/api/rooms', { name: 'Room 2', kind: 'PS5', rate: 60 })).id;
+  const shut = (await call('POST', '/api/rooms', { name: 'Broken', kind: 'PS4', rate: 40 })).id;
+  await call('PUT', '/api/rooms/' + shut, { name: 'Broken', kind: 'PS4', rate: 40, status: 'maintenance' });
+  const { shift } = await call('POST', '/api/shifts/open', {});
+  const cola = await call('POST', '/api/items', { name: 'Cola', price: 15 });
+  await call('POST', `/api/rooms/${one}/start`, {});
+  let n = 0;
+  const guest = (p, body) => fetch(`http://127.0.0.1:${port}/guest${p}`, { method: body ? 'POST' : 'GET', headers: { 'x-crft-guest': '41.1.1.' + ++n, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body && JSON.stringify(body) });
+  const ask = (d, extra) => ({ device: d.repeat(32), name: 'Omar', phone: '0101234567' + n % 10, items: [{ item_id: cola.id, qty: 2 }], ...extra });
+  assert.deepEqual((await (await guest('/menu.json')).json()).rooms, [{ id: one, name: 'Room 1' }, { id: two, name: 'Room 2' }], 'names only, and not the room under maintenance');
+  const page = await (await guest('/?t=Room 2')).text();
+  assert.ok(page.includes('Which room are you in?') && page.includes(`ROOM="${two}"`), 'a link for one room has it chosen');
+  assert.equal((await guest('/order', ask('a', {}))).status, 400, 'the room must be chosen');
+  assert.equal((await guest('/order', ask('a', { room: String(shut) }))).status, 400);
+  assert.equal((await guest('/order', ask('a', { room: '9999' }))).status, 400);
+  const sent = await guest('/order', ask('a', { room: String(one) })); assert.equal(sent.status, 200, 'order'); const { token } = await sent.json();
+  assert.equal((await (await guest(`/p/${token}.json`)).json()).room, 'Room 1');
+  await guest('/order', ask('b', { room: String(two) }));
+  await guest('/order', ask('c', { room: '0' }));
+  const [a, b, c] = await call('GET', '/api/phone-orders');
+  assert.deepEqual([a, b, c].map(p => [p.tbl, p.table_id, p.type, p.clock_off]), [['Room 1', one, 'dine_in', 0], ['Room 2', two, 'dine_in', 1], ['', null, 'takeaway', null]]);
+  // accepted: on the room's bill, unpaid until the room pays
+  const o = await call('POST', '/api/orders', { type: 'dine_in', table_id: one, phone_order_id: a.id, guest_name: a.name, items: [{ item_id: cola.id, qty: 2 }] });
+  assert.equal(o.table_name, 'Room 1'); assert.equal(o.online, 1); assert.equal(o.payment_status, 'unpaid');
+  assert.equal((await call('GET', '/api/tables/' + one)).total, 30);
+  await call('POST', '/api/orders', { type: 'dine_in', table_id: one, phone_order_id: a.id, items: [{ item_id: cola.id, qty: 2 }] }, 400); // once only
+  const followed = await (await guest(`/p/${token}.json`)).json();
+  assert.equal(followed.step, 'accepted', 'followed without a tracking QR on receipts'); assert.equal(followed.room, 'Room 1');
+  // the group moves while a new request waits: it goes with them
+  await guest('/order', ask('d', { room: String(one) }));
+  await call('POST', `/api/rooms/${one}/move`, { to: two });
+  assert.equal((await call('GET', '/api/phone-orders')).filter(p => p.table_id === two && p.tbl === 'Room 2').length, 2);
+  for (const p of await call('GET', '/api/phone-orders')) await call('POST', `/api/phone-orders/${p.id}/reject`, {});
+  // not an unpaid counter order: it waits with the room's bill like any table, and can go to the next shift
+  const close = await call('POST', `/api/shifts/${shift.id}/close`, { counted_cash: 0 }, 409);
+  assert.match(close.error, /Room 2/); assert.doesNotMatch(close.error, /Online/);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM phone_orders WHERE status = 'accepted'").get().n, 1);
+});
+
+test('the lounge has its own roles: attendant, buffet and shift supervisor', async t => {
+  const { call, login } = await lounge(t);
+  // no buffet screen until the owner wants one: no Buffet role either
+  assert.deepEqual((await call('GET', '/api/roles')).map(r => r.name), ['مشرف الوردية']);
+  await call('PUT', '/api/settings', { board_on: '1' });
+  assert.deepEqual((await call('GET', '/api/roles')).map(r => r.name), ['مشرف الوردية', 'البوفيه']);
+  await call('PUT', '/api/settings', { language: 'en' });
+  const [boss, buffet] = await call('GET', '/api/roles');
+  assert.deepEqual([boss.name, buffet.name], ['Shift supervisor', 'Buffet']);
+  const { id: room } = await call('POST', '/api/rooms', { name: 'Room 1', kind: 'PS5', rate: 60 });
+  await call('POST', '/api/shifts/open', {});
+  const tea = await call('POST', '/api/items', { name: 'Tea', price: 10 });
+  const hire = async (name, role) => { const u = await call('POST', '/api/users', { name, role, pin: '5678' }); return login(u.id, '5678'); };
+  const attendant = await hire('Samy', 'waiter'), maker = await hire('Nour', buffet.key), head = await hire('Adel', boss.key);
+  assert.equal((await maker('GET', '/api/me')).user.title, 'Buffet');
+  await maker('POST', `/api/rooms/${room}/start`, {}, 403);
+  await attendant('POST', `/api/rooms/${room}/start`, {});
+  await attendant('POST', `/api/rooms/${room}/stop`, {}, 403); // money is the cashier's
+  const o = await attendant('POST', '/api/orders', { table_id: room, items: [{ item_id: tea.id, qty: 1 }] });
+  assert.equal((await maker('GET', '/api/prep')).length, 1);
+  assert.deepEqual(await maker('GET', '/api/prep/cancellations'), []);
+  await maker('POST', `/api/orders/${o.id}/prep`, { prep: 'ready' });
+  await maker('POST', '/api/prep/clear', { which: 'all' }, 403);
+  const { perms } = (await head('GET', '/api/me')).user;
+  assert.ok(perms.refunds && perms.expected_cash && !perms.payroll);
+  // the owner decides: the board can be taken from the attendant, and a deleted role does not come back
+  await call('PUT', '/api/permissions', { roles: { waiter: { board: false } } });
+  await attendant('GET', '/api/prep', undefined, 403);
+});
+
+test('customers: saved when a room starts, found by name or number, or left out', async t => {
+  const { call, login, ago, db } = await lounge(t);
+  await call('PUT', '/api/settings', { language: 'en', currency: 'EGP' });
+  const rooms = []; for (const name of ['Room 1', 'Room 2', 'Room 3']) rooms.push((await call('POST', '/api/rooms', { name, kind: 'PS5', rate: 60 })).id);
+  const cola = await call('POST', '/api/items', { name: 'Cola', price: 15 });
+  await call('POST', '/api/shifts/open', {});
+  const find = body => call('POST', '/api/pos/customer-match', { room: true, ...body }), saved = async () => (await call('GET', '/api/reports/customers')).customers;
+  await call('POST', `/api/rooms/${rooms[0]}/start`, { customer_name: 'Omar', customer_phone: '12' }, 400); // not a number
+  await call('POST', `/api/rooms/${rooms[0]}/start`, { customer_name: '', customer_phone: '01011112222' }, 400); // new, and no name
+  const first = await call('POST', `/api/rooms/${rooms[0]}/start`, { customer_name: 'Omar', customer_phone: '٠١٠١١١١٢٢٢٢' });
+  assert.ok(first.session.customer_id);
+  // nobody is asked again for the drinks, even when quick sales ask
+  await call('PUT', '/api/settings', { ask_customer_info: '1' });
+  const drink = await call('POST', '/api/orders', { table_id: rooms[0], items: [{ item_id: cola.id, qty: 2 }] });
+  assert.equal(drink.customer_id, first.session.customer_id);
+  await call('PUT', '/api/settings', { ask_customer_info: '0' });
+  ago(rooms[0], 90);
+  await call('POST', `/api/rooms/${rooms[0]}/stop`, {});
+  await call('POST', `/api/tables/${rooms[0]}/pay`, { method: 'cash' });
+  let [m] = (await find({ query: 'oma' })).matches;
+  assert.deepEqual([m.name, m.phone, m.visits, Math.round(m.minutes)], ['Omar', '01011112222', 1, 90]);
+  assert.equal((await find({ query: '1111' })).matches[0].name, 'Omar');
+  assert.equal((await find({ query: '+20 101 111 2222', phone: '+20 101 111 2222' })).name, 'Omar');
+  // the number alone is enough the next time, and they are not saved twice
+  const again = await call('POST', `/api/rooms/${rooms[0]}/start`, { customer_phone: '+20 101 111 2222' });
+  assert.deepEqual([again.session.customer_id, again.session.customer_name], [first.session.customer_id, 'Omar']);
+  // no details: nothing is kept
+  const none = await call('POST', `/api/rooms/${rooms[1]}/start`, { customer_declined: true, customer_name: 'X', customer_phone: '01099999999' });
+  assert.deepEqual([none.session.customer_id, none.session.customer_name], [null, '']);
+  // only a name: on the room, not in the list
+  assert.equal((await call('POST', `/api/rooms/${rooms[2]}/start`, { customer_name: 'Ziad' })).session.customer_name, 'Ziad');
+  assert.equal((await saved()).length, 1);
+  // …and saved later, while they play: the drinks they already had are theirs too
+  const early = await call('POST', '/api/orders', { table_id: rooms[2], items: [{ item_id: cola.id, qty: 1 }] });
+  const later = await call('POST', `/api/rooms/${rooms[2]}/change`, { customer_name: 'Ziad', customer_phone: '01055556666' });
+  assert.ok(later.session.customer_id);
+  assert.equal(db.prepare('SELECT customer_id FROM orders WHERE id = ?').get(early.id).customer_id, later.session.customer_id);
+  const omar = (await saved()).find(c => c.name === 'Omar');
+  assert.deepEqual([omar.visits, Math.round(omar.minutes)], [1, 90]); assert.ok(omar.spent >= 120 && omar.spent <= 121, 'the time and the drinks');
+  assert.equal((await call('GET', '/api/reports/customers/' + omar.id)).customer.visits, 1);
+  for (const sort of ['visits', 'hours', 'spent']) assert.equal((await call('GET', '/api/reports/customers?sort=' + sort)).customers[0].name, 'Omar');
+  // whoever starts rooms may look customers up there; the quick sale lookup stays the cashier's
+  const u = await call('POST', '/api/users', { name: 'Samy', role: 'waiter', pin: '5678' }), attendant = await login(u.id, '5678');
+  assert.equal((await attendant('POST', '/api/pos/customer-match', { room: true, query: 'omar' })).matches.length, 1);
+  await attendant('POST', '/api/pos/customer-match', { query: 'omar' }, 403);
+  await call('PUT', '/api/permissions', { roles: { waiter: { rooms_clock: false } } });
+  await attendant('POST', '/api/pos/customer-match', { room: true, query: 'omar' }, 403);
+});
+
+test('the words of a lounge', () => {
+  const { words } = require('../public/i18n.js');
+  assert.equal(words('Finish the order in the POS first', 'en', 'lounge'), 'Finish the order in Quick sale first');
+  assert.equal(words('The POS is busy. A waiter’s tablet', 'en', 'lounge'), 'Quick sale is busy. An attendant’s tablet');
+  assert.equal(words('الكاشير والويتر · نقطة البيع', 'ar', 'lounge'), 'الكاشير وعامل الصالة · البيع السريع');
+  const code = '<input name="waiters_on"><div id="waiter-count"></div><option value="waiter">';
+  assert.equal(words(code, 'en', 'lounge'), code, 'the page’s own code is never reworded');
+  assert.equal(words('The POS and the waiter', 'en', 'cafe'), 'The POS and the waiter');
 });

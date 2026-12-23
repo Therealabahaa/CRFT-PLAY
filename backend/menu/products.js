@@ -26,7 +26,6 @@ module.exports = function productFields({ db, getSettings, messageText, roundMon
     return { barcode, more: JSON.stringify(others) };
   }
 
-  const talabatPrice_ = (v, keep) => (v === undefined ? keep : v === null || v === '' ? null : price_(v)); // empty = same price as in-store
   const price_ = (v) => {
     const n = num(v);
     if (!(n >= 0 && n <= 1e6))
@@ -185,7 +184,6 @@ module.exports = function productFields({ db, getSettings, messageText, roundMon
     itemBarcodes,
     itemDisplayName,
     price_,
-    talabatPrice_,
     staffPrice_,
     parseOptions,
     parseSizes,

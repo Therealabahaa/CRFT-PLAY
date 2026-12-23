@@ -2,12 +2,12 @@
 
 /* ⚙️ Rooms, their price per hour, and packages: opened from the Rooms screen and from Settings → Rooms & time. */
 const roomSetup = (() => {
-  const { t, KINDS, icon, kindName, perHour, short } = loungeUI;
+  const { t, KINDS, icon, kindName,  short } = loungeUI;
   const kindOptions = (value, none) => `<option value="">${none}</option>` + Object.keys(KINDS).map(k => `<option value="${k}" ${k === value ? 'selected' : ''}>${icon(k)} ${kindName(k)}</option>`).join('');
   let tab = 'rooms';
   async function open(first = 'rooms') {
     tab = first;
-    const m = modal({ wide: true, title: t('Set up rooms', 'إعداد الأوض'), body: `<div class="seg" id="rs-tabs" style="max-width:340px;margin-bottom:14px"><button data-t="rooms">${t('Rooms and tables', 'الأوض والترابيزات')}</button><button data-t="packs">${t('Packages', 'الباقات')}</button></div><div id="rs-body"></div>`,
+    const m = modal({ wide: true, title: t('Set up rooms', 'إعداد الأوض'), body: `<div class="seg" id="rs-tabs" style="max-width:340px;margin-bottom:14px"><button data-t="rooms">${t('Rooms', 'الأوض')}</button><button data-t="packs">${t('Packages', 'الباقات')}</button></div><div id="rs-body"></div>`,
       footer: `<button class="btn" data-close>${tr('Done')}</button>`, onClose: () => { loungeUI.watch(); loadTables(); } });
     const draw = async () => {
       $$('#rs-tabs button', m.el).forEach(b => b.classList.toggle('on', b.dataset.t === tab));
@@ -16,7 +16,7 @@ const roomSetup = (() => {
         const list = loungeUI.data.rooms;
         $('#rs-body', m.el).innerHTML = `${list.length ? `<div class="tbl-wrap"><table><thead><tr><th>${tr('Name')}</th><th>${t('Kind', 'النوع')}</th><th>${t('Price per hour', 'سعر الساعة')}</th><th></th></tr></thead><tbody>${list.map(r => `<tr><td><b>${icon(r.kind)} ${esc(r.name)}</b>${r.notes ? `<br><small class="muted">${esc(r.notes)}</small>` : ''}</td>
             <td>${kindName(r.kind)}${r.status === 'maintenance' ? ` <span class="pill low">${t('Maintenance', 'صيانة')}</span>` : ''}</td><td>${r.kind ? money(r.rate) : '—'}</td><td class="right nowrap"><button class="btn small" data-room-edit="${r.id}">${tr('Edit')}</button></td></tr>`).join('')}</tbody></table></div>`
-          : `<p class="muted" style="margin-top:0">${t('Add each room or table with its price per hour. A table with no clock is for drinks only.', 'ضيف كل أوضة أو ترابيزة بسعر الساعة. الترابيزة من غير وقت للمشروبات بس.')}</p>`}
+          : `<p class="muted" style="margin-top:0">${t('Add each room with its price per hour. A place with no clock is for drinks only.', 'ضيف كل أوضة بسعر الساعة. المكان اللي من غير وقت للمشروبات بس.')}</p>`}
           <button class="btn primary" data-room-edit="0" style="margin-top:12px">＋ ${t('Add a room', 'ضيف أوضة')}</button>`;
       } else {
         const list = await api('/api/play-packages');
@@ -40,7 +40,7 @@ const roomSetup = (() => {
     const m = modal({
       title: r ? r.name : t('Add a room', 'ضيف أوضة'),
       body: `<div class="field"><label>${tr('Name')}</label><input name="name" maxlength="40" value="${esc(r?.name || '')}" placeholder="${t('e.g. Room 1', 'مثلًا: أوضة 1')}"></div>
-        <div class="grid2"><div class="field"><label>${t('Kind', 'النوع')}</label><select name="kind">${kindOptions(r ? r.kind : last?.kind || 'PS5', t('Table (no clock)', 'ترابيزة (من غير وقت)'))}</select></div>
+        <div class="grid2"><div class="field"><label>${t('Kind', 'النوع')}</label><select name="kind">${kindOptions(r ? r.kind : last?.kind || 'PS5', t('No clock (drinks only)', 'من غير وقت (مشروبات بس)'))}</select></div>
         <div class="field" data-timed><label>${t('Price per hour', 'سعر الساعة')} (${esc(currency())})</label><input name="rate" type="number" min="0" step="any" value="${r?.rate || last?.rate || ''}"></div></div>
         <div class="field"><label>${t('Note (optional)', 'ملاحظة (اختياري)')}</label><input name="notes" maxlength="120" value="${esc(r?.notes || '')}"></div>
         ${r ? `<label class="check" data-timed><input type="checkbox" name="off" ${r.status === 'maintenance' ? 'checked' : ''}> ${t('Under maintenance: it can’t be started', 'في الصيانة: متتفتحش')}</label>` : ''}`,
@@ -92,4 +92,4 @@ const roomSetup = (() => {
   }
   return { open, page, bindPage };
 })();
-tablesSetupModal = () => roomSetup.open(); // every "set up tables" button of the till opens the rooms
+

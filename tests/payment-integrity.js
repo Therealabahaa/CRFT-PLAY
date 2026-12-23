@@ -162,7 +162,7 @@ test('Injected failures at every payment write leave no partial payment, balance
     const order = await post('orders', { items: lines(1), customer_id: guest.id });
     const url = 'orders/' + order.id + '/pay';
     const stockBefore = await stock();
-    // Receipts are queued for requests that arrive through the café's printer link.
+    // Receipts are queued for requests that arrive through the lounge's printer link.
     const single = () => post(url, { method: 'cash' }, 500, { 'x-crft-remote-link': '1' });
     for (const event of [
       'INSERT ON order_payments',

@@ -196,11 +196,11 @@ module.exports = function ledger({
 
   function addItems(orderId, lines, userId) {
     const ord = db
-      .prepare('SELECT number, type, packed, channel, platform_id FROM orders WHERE id = ?')
+      .prepare('SELECT number, type FROM orders WHERE id = ?')
       .get(orderId);
-    const resolved = resolveItemLines(ord, lines, orderId);
+    const resolved = resolveItemLines(lines);
     const ins = db.prepare(
-      'INSERT INTO order_items(order_id, item_id, name, unit_price, qty, options, note, size, size_factor, grams, staff, list_price, to_go) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)'
+      'INSERT INTO order_items(order_id, item_id, name, unit_price, qty, options, note, size, size_factor, staff, list_price) VALUES (?,?,?,?,?,?,?,?,?,?,?)'
     );
     const number = ord.number;
     const touched = new Set();
@@ -216,19 +216,16 @@ module.exports = function ledger({
           x.note,
           x.size,
           x.factor,
-          x.grams,
           x.staff,
-          x.list === null ? null : roundMoney(x.list),
-          +x.toGo
+          x.list === null ? null : roundMoney(x.list)
         ).lastInsertRowid
       );
       for (const r of x.uses) {
         // the recipe as it is NOW is written into the ledger with this line: changing the recipe later never touches this sale
         moveStock({
           ingredient_id: r.ingredient_id,
-          change: -r.qty * (r.once ? 1 : x.qty),
+          change: -r.qty * x.qty,
           type: 'sale',
-          category: r.once ? 'packing_once' : r.once === false ? 'packing_unit' : '',
           order_id: orderId,
           order_item_id: lineId,
           user_id: userId ?? null,

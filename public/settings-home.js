@@ -1,10 +1,11 @@
 'use strict';
 // The settings index only changes visibility. The existing cards own all application data and saves.
-function cafeSettingsHome(el, initial) {
+function settingsHome(el, initial) {
   const ar = document.documentElement.lang === 'ar';
   const t = (en, arabic) => (ar ? arabic : en);
   const paths = {
-    rooms: 'M7 7h10a5 5 0 0 1 5 6l-1 4a2 2 0 0 1-4 1l-2-3H9l-2 3a2 2 0 0 1-4-1l-1-4a5 5 0 0 1 5-6M8 9v4M6 11h4M16 10h.01M18 12h.01',
+    rooms:
+      'M7 7h10a5 5 0 0 1 5 6l-1 4a2 2 0 0 1-4 1l-2-3H9l-2 3a2 2 0 0 1-4-1l-1-4a5 5 0 0 1 5-6M8 9v4M6 11h4M16 10h.01M18 12h.01',
     account: 'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21a8 7 0 0 1 16 0',
     owner: 'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3',
     devices: 'M14 17H3V4h18v5M6 21h7M10 17v4M16 11h6v10h-6z',
@@ -14,8 +15,6 @@ function cafeSettingsHome(el, initial) {
     building: 'M3 21h18M5 21V9M19 21V9M3 9l2-6h14l2 6Q19 13 15 9Q12 13 9 9Q5 13 3 9M10 21v-7h4v7',
     alerts: 'M4 17h16l-2-4V9a6 6 0 0 0-12 0v4zM10 21h4M12 2v1',
     pos: 'M3 4h18v12H3zM7 21h10m-5-5v5M6 8h4m-4 4h2m8-3v3m-2-1h4',
-    delivery:
-      'M3 17V5h11v12H8m6-8h4l4 5v3h-2m-6 0h2M8 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0m12 0a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
     team: 'M15 21v-2a6 6 0 0 0-12 0v2M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M16 4a3 3 0 0 1 0 6m1 4q5 1 4 7',
     stock: 'M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5',
     expenses: 'M5 3h14v18l-4-2-3 2-3-2-4 2zM9 8h6M9 12h6',
@@ -26,7 +25,6 @@ function cafeSettingsHome(el, initial) {
   };
   const icon = (k) =>
     `<svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[k]}"/></svg>`;
-  const lounge = state.settings.business_type === 'lounge';
   const sections = [
     [
       'rooms',
@@ -42,27 +40,18 @@ function cafeSettingsHome(el, initial) {
       'building',
       'General',
       'عام',
-      lounge ? 'Name, language and currency' : 'Business type, language and currency',
-      lounge ? 'الاسم واللغة والعملة' : 'نوع النشاط واللغة والعملة',
-      'startup shop type barcode scanner supermarket bakery مخبز نوع النشاط باركود سوبر ماركت',
+      'Name, language and currency',
+      'الاسم واللغة والعملة',
+      'startup barcode scanner باركود اسم المحل',
     ],
     [
       'sales',
       'pos',
       'Sales',
       'المبيعات',
-      'Tables, counter orders, tabs and offers',
-      'الطاولات وطلبات الكاشير والحسابات الآجلة والعروض',
-      'customers customer name phone repeat orders waiters captain scheduled discounts promotions order type takeaway take away dine in dine-in service charge العملاء بيانات العميل اسم تليفون رقم الهاتف الزبائن عروض كابتن الوزن سفري داخل المكان رسوم الخدمة نوع الطلب جرسون',
-    ],
-    [
-      'delivery',
-      'delivery',
-      'Delivery',
-      'التوصيل',
-      isSupermarket() ? 'Delivery platforms' : 'Delivery areas, fees and payments',
-      isSupermarket() ? 'منصات التوصيل' : 'مناطق التوصيل والرسوم وطرق الدفع',
-      'places zones neighborhoods districts cost rates own delivery shipping cash on delivery cod prepaid platforms talabat دليفري أماكن توصيل رسوم تكلفة الدفع عند الاستلام طلبات منصات',
+      'Buffet screen, customers, tabs and offers',
+      'شاشة البوفيه والعملاء والحسابات الآجلة والعروض',
+      'customers customer name phone buffet board drinks ticket scheduled discounts promotions service charge العملاء بيانات العميل اسم تليفون رقم الهاتف الزبائن عروض رسوم الخدمة بوفيه شاشة الطلبات تحضير',
     ],
     [
       'staff',
@@ -78,9 +67,9 @@ function cafeSettingsHome(el, initial) {
       'stock',
       'Products & inventory',
       'المنتجات والمخزون',
-      'Stock checks, weight and packaging',
-      'الجرد والبيع بالوزن والتغليف',
-      'variance shortage stock out sold out negative supplies takeaway نفاد مخزون تغليف الوزن جرد',
+      'When an item runs out',
+      'لما صنف يخلص',
+      'variance shortage stock out sold out negative نفاد مخزون جرد',
     ],
     [
       'expenses',
@@ -105,8 +94,8 @@ function cafeSettingsHome(el, initial) {
       'printer',
       'Receipts & printer',
       'الإيصالات والطابعة',
-      'Receipt design, printing and stations',
-      'تصميم الإيصال والطباعة ومحطات التحضير',
+      'Receipt design and printing',
+      'تصميم الإيصال والطباعة',
       'logo drawer ask receipt paper automatic printing درج الشعار ورق طباعة إيصال تلقائي',
     ],
     [
@@ -163,15 +152,15 @@ function cafeSettingsHome(el, initial) {
       'أسعار حسابات الموظفين والصلاحيات',
       'access حماية discounts خصومات tabs',
     ],
-  ].filter(([key]) => !(lounge && key === 'delivery') && el.querySelector(`[data-spage="${key}"]`));
+  ].filter(([key]) => el.querySelector(`[data-spage="${key}"]`));
   const groups = [
-    [t('Orders & checkout', 'الطلبات والدفع'), ['rooms', 'sales', 'delivery', 'tax', 'receipts']],
+    [t('Orders & checkout', 'الطلبات والدفع'), ['rooms', 'sales', 'tax', 'receipts']],
     [t('Daily operations', 'التشغيل اليومي'), ['staff', 'stock', 'expenses', 'online']],
     [t('Business & access', 'النشاط والصلاحيات'), ['general', 'owner', 'account']],
     [t('Connections & data', 'الاتصال والبيانات'), ['devices', 'alerts', 'data']],
   ];
-  const host = el.querySelector('#cafe-preferences');
-  el.classList.add('cafe-settings-view');
+  const host = el.querySelector('#settings-home');
+  el.classList.add('settings-view');
   const find = t('Find a setting', 'بحث في الإعدادات');
   host.innerHTML = `<div class="cp-home"><h2>${esc(tr('Settings'))}</h2>
     <label class="cp-search">${icon('search')}<input type="search" placeholder="${find}" aria-label="${find}"></label>
@@ -250,7 +239,6 @@ function cafeSettingsHome(el, initial) {
       account.innerHTML =
         `<h3>${t('Subscription', 'الاشتراك')}</h3>` +
         line(t('Plan', 'الباقة'), PLAN_NAMES[state.plan] || '—') +
-        line(t('System', 'النظام'), tr(PLAN_TYPE_NAMES[state.planType] || 'Café')) +
         (info
           ? line(
               t('Activation', 'التفعيل'),

@@ -13,18 +13,16 @@ module.exports = function tableQueries({
   orderFull,
   billRev,
 }) {
-  // waiters with tablets (Settings → Sales → Service): only with table service on, since a waiter can do nothing but send an order to a table
+  // a lounge always has its attendants (the same role under another name); elsewhere: waiters with tablets (Settings → Sales → Service): only with table service on, since a waiter can do nothing but send an order to a table
   function waitersOn() {
     const s = getSettings();
-    return s.tables_on === '1' && s.waiters_on === '1';
+    return s.tables_on === '1' && (s.waiters_on === '1' || s.business_type === 'lounge');
   }
 
   const listTables = () =>
     db
       .prepare(
-        `SELECT t.id, t.name, t.seats, COUNT(o.id) AS open_orders, COALESCE(SUM(${OWED}), 0) AS total, MIN(o.created_at) AS since,
-    (SELECT o.captain_id FROM orders o WHERE o.table_id=t.id AND o.captain_id IS NOT NULL AND ${OPEN_TABLE} ORDER BY o.id DESC LIMIT 1) captain_id,
-    COALESCE(SUM(o.guests), 0) AS guests, COALESCE(SUM(o.prep = 'held'), 0) AS held
+        `SELECT t.id, t.name, t.seats, COUNT(o.id) AS open_orders, COALESCE(SUM(${OWED}), 0) AS total, MIN(o.created_at) AS since
   FROM cafe_tables t LEFT JOIN orders o ON o.table_id = t.id AND ${OPEN_TABLE} WHERE t.active = 1 GROUP BY t.id ORDER BY t.id`
       )
       .all()
@@ -41,7 +39,6 @@ module.exports = function tableQueries({
       ...t,
       orders,
       total: roundMoney(orders.reduce((a, o) => a + o.owed, 0)),
-      guests: orders.reduce((a, o) => a + (o.guests || 0), 0),
     };
   }
 

@@ -84,7 +84,7 @@ async function startupCard(card) {
   if (auto == null || !card.isConnected) return;
   card.hidden = false;
   card.innerHTML = ui`<h3 style="margin-bottom:6px">🔌 When this PC turns on</h3>
-    <label class="check" style="margin-bottom:16px"><input type="checkbox" id="rm-auto" ${auto ? 'checked' : ''}> <b>Start crft Play by itself</b> <span class="muted">(after a restart or a power cut, crft Play — and the Telegram bot — come back without anyone at the café)</span></label>`;
+    <label class="check" style="margin-bottom:16px"><input type="checkbox" id="rm-auto" ${auto ? 'checked' : ''}> <b>Start crft Play by itself</b> <span class="muted">(after a restart or a power cut, crft Play — and the Telegram bot — come back without anyone at the lounge)</span></label>`;
   if ($('#rm-auto', card))
     $('#rm-auto', card).onchange = safe(async (e) => {
       const now = await window.kurDesktop.autostart(e.target.checked);
@@ -108,14 +108,14 @@ async function networkCard(card) {
   card.innerHTML = ui`
     <h3>Wi-Fi and device access</h3>
     <p class="muted" style="font-size:13px;margin:0 0 10px">Keep this main PC on. Linked cashiers use the same orders and stock, each with their own staff login.</p>
-    <label class="check" style="margin-bottom:10px"><input type="checkbox" id="rm-on" ${r.wanted ? 'checked' : ''}> <b>Allow linked devices on the café network</b></label>
+    <label class="check" style="margin-bottom:10px"><input type="checkbox" id="rm-on" ${r.wanted ? 'checked' : ''}> <b>Allow linked devices on the lounge network</b></label>
     ${r.wanted !== r.active ? ui`<div class="existing" style="border:1px solid var(--warn);margin-bottom:10px">⚠ <b>Close crft Play and open it again</b> to ${r.wanted ? tr('switch this on') : tr('switch this off')}.${r.wanted ? ui(' If Windows asks whether crft Play may use the network, press <b>Allow</b>.') : ''}</div>` : ''}
     ${
       r.active
         ? ui`<div class="existing" style="margin-bottom:10px">
-      ${wifi.length ? ui`<div style="margin-top:4px">☕ <b>On the café Wi-Fi:</b> ${wifi.map(link).join(' or ')}</div>` : ''}
+      ${wifi.length ? ui`<div style="margin-top:4px">📶 <b>On the lounge Wi-Fi:</b> ${wifi.map(link).join(' or ')}</div>` : ''}
       ${wifi[0]?.qr ? `<img src="${wifi[0].qr}" alt="${tr('Scan to open on Wi-Fi')}" style="display:block;width:120px;height:120px;margin:10px 0;background:white;image-rendering:pixelated">` : ''}
-      ${!wifi.length ? ui('<div>⚠ This PC is not on a network — connect it to the café Wi-Fi (or the router by cable).</div>') : ''}
+      ${!wifi.length ? ui('<div>⚠ This PC is not on a network — connect it to the lounge Wi-Fi (or the router by cable).</div>') : ''}
       <small class="muted">Scan the QR code or open the address on the other device. Choose <b>Link a device</b> below and enter the code on that device.</small></div>`
         : ''
     }

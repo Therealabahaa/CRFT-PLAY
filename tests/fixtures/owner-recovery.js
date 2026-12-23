@@ -2,7 +2,7 @@
 const store = require('../../server');
 const { recoverOwner } = require('../../owner-recovery');
 
-// Run the real desktop recovery and database code against a disposable café.
+// Run the real desktop recovery and database code against a disposable lounge.
 // Only the parent test can call this stand-in for the desktop IPC and crft.live.
 store.bindRecoveryAccount(17);
 const identity = () => ({ accountId: 17, machine: 'test-pc', token: 'test-licence' });

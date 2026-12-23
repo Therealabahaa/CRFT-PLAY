@@ -19,7 +19,6 @@ module.exports = function drawer({
   shiftLabelAr,
   saleCosts,
   reporting,
-  cafe,
 }) {
   function openDrawer({ user }) {
     const shift = user.role === 'admin' ? currentShift() : requireOwnShift(user, 'open the drawer');
@@ -52,11 +51,9 @@ module.exports = function drawer({
       ...db
         .prepare(
           `SELECT COALESCE(SUM(CASE WHEN p.method='shift' THEN p.amount+p.tip ELSE 0 END),0) deferred,
-      COALESCE(SUM(CASE WHEN p.method IN ('cash', 'talabat_cash') THEN p.amount + p.tip ELSE 0 END), 0) cash,
-      COALESCE(SUM(CASE WHEN p.method = 'talabat_cash' THEN p.amount + p.tip ELSE 0 END), 0) talabat_cash,
+      COALESCE(SUM(CASE WHEN p.method = 'cash' THEN p.amount + p.tip ELSE 0 END), 0) cash,
       COALESCE(SUM(CASE WHEN p.method = 'card' THEN p.amount + p.tip ELSE 0 END), 0) card,
-      COALESCE(SUM(CASE WHEN p.method IN ('other', 'instapay', 'vodafone', 'talabat_online') OR p.method GLOB 'pm_*' THEN p.amount + p.tip ELSE 0 END), 0) other,
-      COALESCE(SUM(CASE WHEN p.method = 'talabat' THEN p.amount + p.tip ELSE 0 END), 0) talabat,
+      COALESCE(SUM(CASE WHEN p.method IN ('other', 'instapay', 'vodafone') OR p.method GLOB 'pm_*' THEN p.amount + p.tip ELSE 0 END), 0) other,
       COALESCE(SUM(CASE WHEN o.payment_status = 'unpaid' THEN p.amount ELSE 0 END), 0) parts_open
     FROM order_payments p JOIN orders o ON o.id = p.order_id WHERE p.shift_id = ? AND o.status != 'cancelled'`
         )
@@ -66,9 +63,7 @@ module.exports = function drawer({
       const { cogs, missing_costs } = saleCosts("o.shift_id = ? AND o.payment_status = 'paid'", [id]);
       t.sales = roundMoney(t.revenue - t.tax);
       t.breakdown = reporting.totalFields("o.shift_id=? AND o.payment_status='paid'", [id]);
-      const adjustment = cafe.variance('shift_id=?', id);
-      if (adjustment) t.variance = adjustment;
-      t.cogs = roundMoney(cogs - adjustment);
+      t.cogs = roundMoney(cogs);
       t.gross = roundMoney(t.sales - t.cogs);
       t.missing_costs = missing_costs;
     }
@@ -77,7 +72,7 @@ module.exports = function drawer({
       .prepare(
         `SELECT p.method id, SUM(p.amount+p.tip) amount FROM order_payments p
     JOIN orders o ON o.id=p.order_id WHERE p.shift_id=? AND o.status!='cancelled'
-    AND (p.method IN ('other','instapay','vodafone','talabat_online') OR p.method GLOB 'pm_*')
+    AND (p.method IN ('other','instapay','vodafone') OR p.method GLOB 'pm_*')
     GROUP BY p.method`
       )
       .all(id)
@@ -94,7 +89,7 @@ module.exports = function drawer({
         else if (m.amount) t.transfers.push({ id: m.method, amount: m.amount });
       }
     }
-    for (const k of ['revenue', 'cash', 'talabat_cash', 'card', 'other', 'talabat', 'parts_open'])
+    for (const k of ['revenue', 'cash', 'card', 'other', 'parts_open'])
       t[k] = roundMoney(t[k]);
     const rf = db
       .prepare(
@@ -139,7 +134,7 @@ module.exports = function drawer({
       s.moved_tables = [];
     } // 🍽 unpaid tables handed on to the next shift when this one ended
     s.expected_now = roundMoney(s.opening_cash + t.cash + s.totals.moves);
-    s.expected_online_now = roundMoney(t.card + t.other); // card + Instapay/other (Talabat is paid by Talabat, not counted here)
+    s.expected_online_now = roundMoney(t.card + t.other); // card + Instapay/other
     s.expected_card_now = roundMoney(t.card);
     s.expected_other_now = roundMoney(t.other); // the card machine · online payments (Instapay, wallets…)
     s.top = db

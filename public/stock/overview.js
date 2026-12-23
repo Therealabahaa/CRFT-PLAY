@@ -7,8 +7,7 @@ TAB_RENDER.stock = async (el, onlyRows) => {
     drawStockTop();
     return drawStockRows();
   }
-  const admin = isAdmin(),
-    canCheck = admin && cafeUI.on('variance_on') && hasPerm('inventory');
+  const admin = isAdmin();
   el.innerHTML = ui`<div class="card"><div class="stock-toolbar row wrap spread">
       <div class="stock-filters row">
         <input type="search" id="stk-q" aria-label="Search stock" placeholder="Search stock" value="${esc(inv.q)}">
@@ -27,12 +26,7 @@ TAB_RENDER.stock = async (el, onlyRows) => {
         ${admin ? ui('<button class="btn primary" id="a-recv">Receive delivery</button>') : ''}
         <button class="btn" id="a-waste">Record waste</button>
         ${admin ? ui`
-          ${canCheck ? ui`
-            <button class="btn" popovertarget="stk-counts">Stock counts</button>
-            <div popover id="stk-counts" class="stock-menu">
-              <button id="a-count">Count stock<small>Correct quantities and record a reason. Reported profit stays the same.</small></button>
-              <button id="a-portions">${cafeUI.stockTitle()}<small>Update quantities and adjust profit for actual usage. Use for required shift checks.</small></button>
-            </div>` : ui('<button class="btn" id="a-count">Count stock</button>')}
+          ${ui('<button class="btn" id="a-count">Count stock</button>')}
           <button class="btn" popovertarget="stk-more">More</button>
           <div popover id="stk-more" class="stock-menu">
             <button id="a-new">New ingredient</button>
@@ -159,7 +153,6 @@ TAB_RENDER.stock = async (el, onlyRows) => {
             : [g.name, '', g.unit, '', statusOf(g), '']
         )
       );
-    if (canCheck) $('#a-portions').onclick = safe(cafeUI.portions);
     $('#a-recv').onclick = () => receiveModal();
     $('#a-count').onclick = () => countModal();
     $('#a-new').onclick = () => ingModal();
@@ -319,7 +312,6 @@ const itemCard = safe(async (id) => {
   const g = invById(id);
   if (!g) return;
   const mv = await api(`/api/inventory/movements?ingredient_id=${id}&limit=12`);
-  const [sz, szf] = splitQty(g.unit, g.purchase_size);
   const stat = (l, v) =>
     `<div class="card kpi" style="padding:12px"><div class="l">${l}</div><div class="v" style="font-size:20px">${v}</div></div>`;
   const m = modal({
@@ -329,7 +321,7 @@ const itemCard = safe(async (id) => {
     <div class="row wrap spread" style="margin-bottom:12px"><div>${
       hasStock(g)
         ? ui`<span style="font-size:32px;font-weight:800;color:var(--maroon)">${fmtQty(g.stock, g.unit)}</span> <span class="muted">in stock</span>`
-        : `<span class="muted">${g.is_prepared && g.on_demand ? tr('Made when it is sold: its ingredients come off stock with each sale.') : tr('Not tracked: sales don’t change its stock, but its cost still counts in the food cost.')}</span>`
+        : `<span class="muted">${g.is_prepared && g.on_demand ? tr('Made when it is sold: its ingredients come off stock with each sale.') : tr('Not tracked: sales don’t change its stock, but its cost still counts in the profit.')}</span>`
     }</div>${statusPill(statusOf(g))}</div>
     <div class="cards" style="margin-bottom:12px;grid-template-columns:repeat(4,1fr)">${stat(tr('Warn me below'), fmtQty(g.min_stock, g.unit))}${stat(tr('Lasts about'), lasts(g))}${stat(tr('Worth'), moneyN(Math.max(g.stock, 0) * (g.cost || 0), 0))}${stat(ui`1 ${esc(tr(g.purchase_unit))} costs`, moneyN(g.cost * g.purchase_size))}</div>
     <div class="row wrap" style="margin-bottom:16px">${g.is_prepared ? ui('<button class="btn gold" data-a="batch">⚙️ Make a batch</button>') : g.active ? ui('<button class="btn gold" data-a="recv">📥 Receive delivery</button>') : ''}

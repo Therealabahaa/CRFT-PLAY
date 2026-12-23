@@ -149,7 +149,7 @@ test('import from Excel: dry run, row problems, apply, recipe sheet, duplicate',
   assert.equal((await owner('POST', `/api/items/${oldItem.id}/duplicate`, {})).name, 'Chicken burger (copy 2)');
 });
 
-test('recipes are in Pro: a Starter café imports names and prices only', async t => {
+test('recipes are in Pro: a Starter lounge imports names and prices only', async t => {
   const owner = await cafe(t, 'starter');
   const r = await owner('POST', '/api/items/import', { file: b64('Dish,Price,Ingredient,Amount,Unit\nTea,15,Tea leaves,3,g\n'), apply: true });
   assert.equal(r.applied, true); assert.equal(r.recipes, 0);

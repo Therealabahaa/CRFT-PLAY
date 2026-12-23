@@ -1,11 +1,10 @@
 'use strict';
 
 // Keep scanner timing, lookup, ambiguous matches and item entry in the same workflow.
-/* 🛒 Barcodes (shop type ☕🛒 Café & supermarket, or any item given a barcode). A scanner is a keyboard that types very fast and ends with Enter:
+/* 🛒 Barcodes (Settings → Stock, or any item given a barcode). A scanner is a keyboard that types very fast and ends with Enter:
    on the till, a code typed into the search box, or typed that fast anywhere else on the screen, adds its item to the order. A code that isn't
    on the menu yet: whoever may change the menu adds it there and then (name, price, stock); anyone else is told. */
-const isSupermarket = () => state.settings.business_type === 'supermarket';
-const barcodeSalesOn = () => isSupermarket() || state.settings.barcode_sales === '1';
+const barcodeSalesOn = () => state.settings.barcode_sales === '1';
 function barcodeMatches(items, code) {
   const key = code.trim().toLowerCase();
   return key
@@ -69,16 +68,58 @@ function chooseBarcodeItem(code, items, choose, create) {
       create();
     };
 }
+// One barcode can be on several items, sizes or flavours: one choice goes straight in, more are offered.
+// A choice always points back to its own item, even when two of them read the same.
+function addScanned(code, items) {
+  const choices = [];
+  for (const item of items) {
+    const picks = item.options.filter((o) => o.pick);
+    if (picks.length > 1 && picks.some((o) => o.multi)) {
+      choices.push({ item, custom: true, name: item.name, price: tilePrice(item) });
+      continue;
+    }
+    for (const size of item.sizes?.length ? item.sizes.map((z) => z.name) : [''])
+      for (const opts of picks.length ? picks.map((o) => [o.name]) : [[]])
+        choices.push({
+          item,
+          size,
+          opts,
+          name: [item.name, size, ...opts].filter(Boolean).join(' · '),
+          price: money(lineUnit(item, opts, size)),
+        });
+  }
+  if (choices.length === 1) return addToCart(choices[0].item, choices[0]);
+  const stock = (item) =>
+    item.barcode_untracked
+      ? tr('Stock not set up')
+      : item.barcode_stock == null
+        ? ''
+        : tr('In stock') + ' · ' + item.barcode_stock;
+  const m = modal({
+    title: tr('Choose an item'),
+    body: `<p class="muted" dir="ltr">${esc(code)}</p>${choices
+      .map(
+        (c, i) =>
+          `<button type="button" class="btn scan-choice" data-match="${i}"><span>${esc(c.name)}<small>${stock(c.item)}</small></span><b>${c.price}</b></button>`
+      )
+      .join('')}`,
+  });
+  $$('[data-match]', m.el).forEach((b, i) => {
+    b.onclick = () => {
+      m.close();
+      addToCart(choices[i].item, choices[i]);
+    };
+  });
+}
 const looksLikeBarcode = (code) => /^[0-9A-Za-z-]{4,40}$/.test(code) && /\d/.test(code);
 function scanCode(code, typed = false) {
   // true = handled (the box can be cleared)
   if (!barcodeSalesOn()) return false;
   const matches = barcodeMatches(state.menu?.items || [], code).filter((i) => i.active);
   if (matches.length) {
-    marketScan(code, matches);
+    addScanned(code, matches);
     return true;
   }
-  if (isSupermarket() && scaleScan(code)) return true;
   if (!looksLikeBarcode(code)) return false;
   if (typed && state.menu.items.some((i) => i.active && i.name.toLowerCase().includes(code.toLowerCase())))
     return false; // a name being searched for

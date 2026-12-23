@@ -7,7 +7,7 @@ const fs = require('node:fs'),
   net = require('node:net');
 const { spawn } = require('node:child_process');
 const assert = require('node:assert/strict');
-const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'cafe-settings-'));
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'play-settings-'));
 const delay = (ms) => new Promise((done) => setTimeout(done, ms));
 app.setPath('userData', temp);
 app.disableHardwareAcceleration();
@@ -85,7 +85,6 @@ async function test() {
       'general',
       'rooms',
       'sales',
-      'delivery',
       'staff',
       'stock',
       'expenses',
@@ -105,7 +104,7 @@ async function test() {
     );
     if (lang === 'ar') win.setSize(810, 765);
     assert.equal(await run("!!document.querySelector('[data-stab=remote],#remote-card,#rl-on')"), false);
-    await shot('cafe-settings-' + lang);
+    await shot('settings-' + lang);
     const visible = (sel) =>
       wait(`document.querySelector(${JSON.stringify(sel)})?.getClientRects().length > 0`);
     for (const key of sections) {
@@ -123,7 +122,7 @@ async function test() {
         );
       const card = { alerts: '#wa-card', data: '#bk', devices: '#devices-card' }[key];
       if (card) await wait(`document.querySelector('${card}')?.getClientRects().length > 0`);
-      if (key === 'general' || key === 'alerts') await shot('cafe-' + key + '-' + lang);
+      if (key === 'general' || key === 'alerts') await shot('settings-' + key + '-' + lang);
       if (key === 'stock' && lang === 'en') {
         await visible('[name=block_when_out]');
         const before = await run('state.settings.block_when_out');
@@ -140,7 +139,7 @@ async function test() {
         assert.equal(await run(tabsLink), true);
         await run("document.querySelector('[name=tabs_on]').scrollIntoView({block:'center'})");
         await run("document.querySelectorAll('.overlay').forEach(x=>x.remove())");
-        await shot('cafe-tabs-setting');
+        await shot('settings-tabs');
         await run("document.querySelector('[name=tabs_on]').click()");
         await wait('!' + tabsLink);
         await run("document.querySelector('[name=tabs_on]').click()");
@@ -163,14 +162,14 @@ async function test() {
       assert.equal(await run('document.documentElement.dir'), 'rtl');
       win.setSize(410, 820);
       await run("filterar.value='';filterar.dispatchEvent(new Event('input'))");
-      await shot('cafe-phone');
+      await shot('settings-phone');
       assert.ok(
         await run(
           "document.querySelector('.cp-home').scrollWidth<=document.querySelector('.cp-home').clientWidth+1"
         )
       );
       await run(`window.kurDesktop={licenseState:async()=>({packaged:true,ok:true,version:'1.8.0',endsOn:'2099-01-01'}),checkUpdates:async()=>window.checked=true};
-        cafeSettingsHome(document.querySelector('.cafe-settings-view'),'account');true`);
+        settingsHome(document.querySelector('.settings-view'),'account');true`);
       await wait("!!document.querySelector('#cp-update')");
       assert.equal(
         await run("document.querySelector('#crft-account').textContent.includes('2099-01-01')"),
@@ -185,19 +184,18 @@ async function test() {
       assert.equal(await run("document.body.innerText.includes('الأجهزة المرتبطة')"), true);
     }
   }
-  console.log('PASS Café Settings navigation, all sections, English and Arabic search and RTL');
+  console.log('PASS Settings navigation, all sections, English and Arabic search and RTL');
   win.setSize(1280, 800);
   await run(`(async()=>{
-    await api('/api/settings','PUT',{business_type:'supermarket',scale_prefix:'22'});
+    await api('/api/settings','PUT',{barcode_sales:'1'});
     await api('/api/shifts/open','POST',{});
     const add=body=>api('/api/items','POST',{price:10,unit_cost:3,opening_qty:50,...body});
     await add({barcode:'21001',name:'Water'});
     await add({barcode:'21001',name:'Soda',sizes:[{name:'Piece',price:10},{name:'Carton',price:210,factor:24}]});
     await add({barcode:'20101',name:'Juice',sizes:[{name:'Small',price:9}]});
-    await add({barcode:'12345',by_weight:true,name:'Apples'});
   })()`);
   await win.loadURL(url + '/#pos');
-  await wait("!!document.querySelector('#mk-hold')");
+  await wait("document.querySelectorAll('#pos-items .tile').length===3");
   const scan = (code) =>
     run(
       `(()=>{const q=document.querySelector('#pos-q');q.value='${code}';q.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));})()`
@@ -211,16 +209,7 @@ async function test() {
     "Array.from(document.querySelectorAll('[data-match]')).find(b=>b.textContent.includes('Carton')).click()"
   );
   assert.equal(await run('pos.cart[1].unit'), 210);
-  const scale = '221234500250';
-  await scan(
-    scale + ((10 - ([...scale].reduce((sum, c, i) => sum + Number(c) * (i % 2 ? 3 : 1), 0) % 10)) % 10)
-  );
-  assert.equal(await run('pos.cart[2].grams'), 250);
-  await run("document.querySelector('#mk-hold').click()");
-  assert.equal(await run('pos.cart.length'), 0);
-  await run("document.querySelector('#mk-resume').click();document.querySelector('[data-resume]').click()");
-  await wait('pos.cart.length===3');
-  assert.equal(await run('cartTotals().total'), 230.5);
+  assert.equal(await run('cartTotals().total'), 228);
   // scanning straight after a scan: with text left in the box, without Enter from the scanner, and after tapping a product
   await run('posReset();drawCart();clearSearch()');
   const keys = (text, enter) =>
@@ -243,38 +232,10 @@ async function test() {
   await wait("document.querySelectorAll('#pos-items .tile').length===1");
   await run("document.querySelector('#pos-items .tile').click()");
   await wait(
-    "document.querySelector('#pos-q').value===''&&document.querySelectorAll('#pos-items .tile').length===4"
+    "document.querySelector('#pos-q').value===''&&document.querySelectorAll('#pos-items .tile').length===3"
   );
   await run("document.querySelector('.overlay [data-close]')?.click()");
-  // table service in a supermarket: off until it is switched on in Settings, then off again
-  assert.equal(await run("!!document.querySelector('#c-table')"), false);
-  await run("posReset();go('settings')");
-  await wait("!!document.querySelector('[name=service][value=tables]')");
-  await run("document.querySelector('[data-stab=sales]').click()");
-  assert.ok(await run("document.querySelector('#svc-card').getClientRects().length"));
-  assert.equal(
-    await run(
-      "document.querySelector('#svc-counter').hidden&&document.querySelector('#service-rate').closest('.field').hidden"
-    ),
-    true
-  );
-  await run("api('/api/tables','POST',{name:'T1',seats:2})");
-  await run("document.querySelector('[name=service][value=tables]').click()");
-  await wait("state.settings.tables_on==='1'&&!!document.querySelector('.nav [data-view=tables]')");
-  await delay(300);
-  await shot('market-tables-settings');
-  await run("go('pos')");
-  await wait("!!document.querySelector('#c-table')");
-  await run(
-    "(()=>{const s=document.querySelector('#c-table');s.value=s.options[1].value;s.dispatchEvent(new Event('change'))})()"
-  );
-  await keys('20101', true);
-  await delay(300);
-  await shot('market-tables-pos');
-  assert.equal(await run('counterType()'), 'dine_in');
-  await run("document.querySelector('#c-pay').click()");
-  await wait('state.tables[0]?.open_orders===1&&pos.cart.length===0');
-  console.log('PASS supermarket back-to-back scanning and table service');
+  console.log('PASS back-to-back scanning');
   // one product = one barcode, with a customer price and a staff price; a product that already had more keeps them
   await run(
     "api('/api/menu').then(m=>api('/api/items/'+m.items.find(i=>i.name==='Water').id,'PUT',{more_barcodes:['55501','55502']})).then(()=>{state.menu=null;posReset();go('menu')})"
@@ -334,7 +295,7 @@ async function test() {
     await run("!!document.querySelector('#m-remake')||!!document.querySelector('#m-ticket')"),
     false
   ); // nothing to make again
-  await shot('order-market');
+  await shot('order-return');
   await run("document.querySelector('#m-return').click()");
   await wait("!!document.querySelector('[data-rq]')");
   await run(
@@ -343,7 +304,7 @@ async function test() {
   await wait("document.querySelector('#rt-money').textContent.includes('10')");
   await delay(300);
   assert.equal(await run("document.querySelector('#rt-go').disabled"), true);
-  await shot('return-asks'); // supermarket item or coffee? it has to be answered
+  await shot('return-asks'); // back on the shelf, or wasted? it has to be answered
   await run(
     "document.querySelector('[data-fate=waste]').click();document.querySelector('[data-fate=shelf]').click()"
   );
@@ -353,7 +314,7 @@ async function test() {
     ),
     'false|shelf'
   );
-  await shot('return-market');
+  await shot('return-shelf');
   await run("document.querySelector('#rt-go').click()");
   await wait("!document.querySelector('#rt-go')");
   assert.equal(
@@ -474,9 +435,7 @@ async function test() {
   assert.equal(await run("document.querySelector('#code-taken').hidden"), true);
   await run("document.querySelector('#modal-root .overlay [data-close]').click()");
   console.log('PASS warning for a barcode already in use');
-  await run("go('pos')");
-  await wait("!!document.querySelector('#mk-hold')");
-  console.log('PASS supermarket scanning, carton pricing, scale labels and held baskets');
+  console.log('PASS scanning and carton pricing');
 }
 app
   .whenReady()

@@ -11,8 +11,6 @@ module.exports = function balanceQueries({
   OWED,
   OPEN_TAB,
   accountRow,
-  getPlatform,
-  periodStart,
 }) {
   const accountBalances = () =>
     db
@@ -85,93 +83,6 @@ module.exports = function balanceQueries({
     return { suppliers, total: roundMoney(suppliers.reduce((a, s) => a + s.owed, 0)) };
   }
 
-  function talabatAccount(platformId = null) {
-    const periods = new Map(),
-      months = new Map();
-    function bucket(map, key, start, schedule) {
-      if (!map.has(key))
-        map.set(key, {
-          start,
-          schedule,
-          orders: 0,
-          card_sales: 0,
-          cash_sales: 0,
-          commission: 0,
-          received: 0,
-        });
-      return map.get(key);
-    }
-    function accumulate(day, schedule, row) {
-      const start = periodStart(day, schedule),
-        month = day.slice(0, 7);
-      const targets = [bucket(months, month, month, 'monthly')];
-      if (platformId != null) targets.push(bucket(periods, schedule + ':' + start, start, schedule));
-      for (const target of targets)
-        for (const k of ['orders', 'card_sales', 'cash_sales', 'commission', 'received'])
-          target[k] += row[k] || 0;
-    }
-    const sales = db
-      .prepare(
-        `SELECT date(paid_at, 'localtime') day, payout_schedule, COUNT(*) orders,
-    SUM(CASE WHEN payment_method IN ('talabat_cash','talabat_online') THEN 0 ELSE paid_total END) card_sales,
-    SUM(CASE WHEN payment_method IN ('talabat_cash','talabat_online') THEN paid_total ELSE 0 END) cash_sales, SUM(commission) commission
-    FROM orders WHERE channel='talabat' AND payment_status='paid' AND (? IS NULL OR platform_id=?) GROUP BY day, payout_schedule`
-      )
-      .all(platformId, platformId);
-    for (const row of sales) accumulate(row.day, row.payout_schedule, row);
-    const deposits = db
-      .prepare(
-        `SELECT COALESCE(period_start, for_month || '-01', date) day, payout_schedule, SUM(amount) received
-    FROM talabat_payouts WHERE (? IS NULL OR platform_id=?) GROUP BY day, payout_schedule`
-      )
-      .all(platformId, platformId);
-    for (const row of deposits) accumulate(row.day, row.payout_schedule, row);
-    function rows(map) {
-      return [...map.values()]
-        .sort((a, b) => b.start.localeCompare(a.start) || a.schedule.localeCompare(b.schedule))
-        .map((r) => {
-          const expected = roundMoney(r.card_sales - r.commission);
-          return {
-            ...r,
-            card_sales: roundMoney(r.card_sales),
-            cash_sales: roundMoney(r.cash_sales),
-            commission: roundMoney(r.commission),
-            expected,
-            received: roundMoney(r.received),
-            owed: roundMoney(expected - r.received),
-          };
-        });
-    }
-    const monthly = rows(months).map((r) => ({ ...r, month: r.start })),
-      sum = (k) => roundMoney(monthly.reduce((n, r) => n + r[k], 0));
-    return {
-      months: monthly,
-      periods: rows(periods),
-      total: {
-        orders: sum('orders'),
-        card_sales: sum('card_sales'),
-        cash_sales: sum('cash_sales'),
-        commission: sum('commission'),
-        expected: sum('expected'),
-        received: sum('received'),
-        balance: sum('owed'),
-      },
-    };
-  }
-
-  function platformHistory({ query }) {
-    const id = query.platform_id ? getPlatform(query.platform_id).id : null;
-    return {
-      ...talabatAccount(id),
-      payouts: db
-        .prepare(
-          `SELECT p.*, u.name AS staff FROM talabat_payouts p LEFT JOIN users u ON u.id = p.user_id
-    WHERE (? IS NULL OR p.platform_id = ?) ORDER BY p.date DESC, p.id DESC LIMIT 200`
-        )
-        .all(id, id),
-    };
-  }
-
   const moneyOffset = (k) =>
     num(db.prepare('SELECT value FROM settings WHERE key = ?').get('money_' + k + '_offset')?.value);
   function moneyFlows(from = null, to = null) {
@@ -182,8 +93,8 @@ module.exports = function balanceQueries({
     // money taken (✂ parts of a bill still open count too: the cash is in the drawer)
     const sales = db
       .prepare(
-        `SELECT COALESCE(SUM(CASE WHEN p.method IN ('cash', 'talabat_cash') THEN p.amount + p.tip ELSE 0 END), 0) cash,
-      COALESCE(SUM(CASE WHEN p.method IN ('card', 'other', 'instapay', 'vodafone', 'talabat_online') OR p.method GLOB 'pm_*' THEN p.amount + p.tip ELSE 0 END), 0) bank FROM order_payments p JOIN orders o ON o.id = p.order_id
+        `SELECT COALESCE(SUM(CASE WHEN p.method = 'cash' THEN p.amount + p.tip ELSE 0 END), 0) cash,
+      COALESCE(SUM(CASE WHEN p.method IN ('card', 'other', 'instapay', 'vodafone') OR p.method GLOB 'pm_*' THEN p.amount + p.tip ELSE 0 END), 0) bank FROM order_payments p JOIN orders o ON o.id = p.order_id
       WHERE o.payment_status IN ('paid', 'unpaid') AND o.status != 'cancelled' ${dt('p.paid_at')}`
       )
       .get(...A);
@@ -215,11 +126,6 @@ module.exports = function balanceQueries({
         `SELECT COALESCE(SUM(difference), 0) d FROM shifts WHERE closed_at IS NOT NULL ${dt('closed_at')}`
       )
       .get(...A).d;
-    const po = db
-      .prepare(
-        `SELECT COALESCE(SUM(CASE WHEN method = 'cash' THEN amount ELSE 0 END), 0) cash, COALESCE(SUM(CASE WHEN method != 'cash' THEN amount ELSE 0 END), 0) bank FROM talabat_payouts WHERE 1 = 1 ${dd('date')}`
-      )
-      .get(...A);
     // paid from the counter ('drawer') is left out here: it is already counted above as cash taken out of the drawer (its Cash OUT)
     const ex = db
       .prepare(
@@ -232,15 +138,13 @@ module.exports = function balanceQueries({
       drawer_in: roundMoney(mv.cin),
       drawer_out: roundMoney(mv.cout),
       short_over: roundMoney(diff),
-      talabat_cash: roundMoney(po.cash),
-      talabat_bank: roundMoney(po.bank),
       spent_cash: roundMoney(ex.cash),
       spent_bank: roundMoney(ex.bank),
     };
     r.cash_net = roundMoney(
-      r.sales_cash + r.drawer_in - r.drawer_out + r.short_over + r.talabat_cash - r.spent_cash
+      r.sales_cash + r.drawer_in - r.drawer_out + r.short_over - r.spent_cash
     );
-    r.bank_net = roundMoney(r.sales_bank + r.talabat_bank - r.spent_bank);
+    r.bank_net = roundMoney(r.sales_bank - r.spent_bank);
     return r;
   }
   function moneyPosition() {
@@ -253,7 +157,6 @@ module.exports = function balanceQueries({
     return {
       cash: roundMoney(f.cash_net + moneyOffset('cash')),
       bank: roundMoney(f.bank_net + moneyOffset('bank')),
-      talabat_owed: talabatAccount().total.balance,
       suppliers_owed: roundMoney(
         db.prepare('SELECT COALESCE(SUM(total_cost), 0) s FROM purchases WHERE paid = 0').get().s
       ),
@@ -271,8 +174,6 @@ module.exports = function balanceQueries({
     accountHistory,
     expenseHistory,
     supplierBalances,
-    platformHistory,
-    talabatAccount,
     moneyOffset,
     moneyFlows,
     moneyPosition,

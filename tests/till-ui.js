@@ -1,5 +1,5 @@
 'use strict';
-// Run with electron tests/cafe-ui.js. All writes stay in a disposable test profile.
+// The till, stock, expenses and reports in a real window. Run with electron tests/till-ui.js. All writes stay in a disposable test profile.
 const { app, BrowserWindow } = require('electron');
 const fs = require('node:fs'),
   path = require('node:path'),
@@ -7,7 +7,7 @@ const fs = require('node:fs'),
   net = require('node:net');
 const { spawn } = require('node:child_process');
 const assert = require('node:assert/strict');
-const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'cafe-settings-'));
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'play-till-'));
 const delay = (ms) => new Promise((done) => setTimeout(done, ms));
 app.setPath('userData', temp);
 app.disableHardwareAcceleration();
@@ -53,7 +53,10 @@ async function test() {
     height: 880,
     webPreferences: { backgroundThrottling: false },
   });
-  const run = (s) => win.webContents.executeJavaScript(s);
+  const run = (s) =>
+    win.webContents.executeJavaScript(s).catch((err) => {
+      throw Error(err.message + ' in ' + s.slice(0, 200));
+    });
   async function wait(s) {
     for (let n = 0; n < 80; n++) {
       if (await run(s)) return;
@@ -79,7 +82,7 @@ async function test() {
     );
   };
 
-  win.webContents.on('console-message', (_event, d) => {
+  win.webContents.on('console-message', (d) => {
     if (d.level === 'error') console.error(d.message, d.lineNumber);
   });
   await win.loadURL(url);
@@ -169,210 +172,28 @@ async function test() {
   await click('[data-stab=sales]');
   await click('[name=ask_customer_info]');
   await wait("state.settings.ask_customer_info==='0'");
-  assert.equal(await run("document.querySelectorAll('.cafe-options input:checked').length"), 0);
-  assert.equal(await run("!!document.querySelector('[name=kitchen_cancel_on]')"), false);
-  for (const k of ['captains', 'offers']) {
-    await click('[name=' + k + '_on]');
-    await wait('state.settings.' + k + "_on==='1'");
-  }
+  assert.equal(await run('state.settings.offers_on'), '0');
+  await click('[name=offers_on]');
+  await wait("state.settings.offers_on==='1'");
   await shot('service-settings');
-  await audit('.cafe-options');
-  await click('[data-cafe=captains_on]');
-  await wait("!!document.querySelector('[name=rate]')");
-  await click('[name=required]');
-  await click('[data-cafe=submit]');
-  await wait("state.settings.captain_required==='1'");
   await click('.cp-back');
-  await run("go('inventory')");
-  await wait("!!document.querySelector('.stock-actions > #a-count')");
-  assert.equal(await run("!!document.querySelector('#a-portions')"), false);
-  await run("go('settings')");
-  await wait("!!document.querySelector('#svc-card')");
-  await click('[data-stab=stock]');
-  for (const k of ['variance', 'packaging']) {
-    await click('[name=' + k + '_on]');
-    await wait('state.settings.' + k + "_on==='1'");
-  }
-  await click('.cp-back');
-  await run(
-    `(()=>{const q=document.querySelector('.cp-search input'); q.value='delivery areas'; q.dispatchEvent(new Event('input'));})()`
-  );
-  assert.equal(await run("document.querySelectorAll('[data-stab]').length"), 1);
-  await click('[data-stab=delivery]');
-  await click('[data-cafe=add-area]');
-  await fill('zone', 'Area');
-  await fill('fee', '15');
-  await click('[data-cafe=submit]');
-  await wait("document.querySelector('#delivery-areas tbody')?.innerText.includes('Area')");
-  await click('[data-cafe=edit-0]');
-  await fill('fee', '10');
-  await click('[data-cafe=submit]');
-  await wait("document.querySelector('#delivery-areas tbody')?.innerText.includes('10.00')");
-  await click('[data-cafe=add-area]');
-  await fill('zone', 'Other');
-  await click('[data-cafe=submit]');
-  await click('[data-cafe=remove-1]');
-  await click('#cb-ok');
-  await wait("document.querySelectorAll('#delivery-areas tbody tr').length===1");
-  await click('[name=own_delivery_on]');
-  await wait('state.settings.delivery_zones?.length===1');
-  await click('[name=delivery_zones_only]');
-  await wait("state.settings.delivery_zones_only==='1'");
-  await click('[data-setting-link=tax]');
-  await wait("document.querySelector('.pm-editor')?.getClientRects().length>0");
   await run("go('menu')");
   await click('#mn-offers');
-  await click('[data-cafe=add]');
-  await audit('.cafe-form');
+  await click('[data-offer=add]');
   await fill('name', 'Friday');
   await fill('value', '20');
   await click('[name=item]');
-  await click('[data-cafe=submit]');
+  await click('[data-offer=submit]');
   await wait('state.menu.offers.length===1');
-  await close();
-  await click('#mn-body [data-i]');
-  await click('#mn-pack');
-  await click('[data-cafe=add]');
-  await fill('ing', '1');
-  await fill('price', '55');
-  await click('[data-cafe=submit]');
-  await wait('state.menu.items.some(v=>v.takeaway_price===55)');
   await close();
   await run("go('pos')");
   await click('.tile');
-  await click('[data-pack]');
-  assert.equal(await run('cartTotals().total'), 44);
+  assert.equal(await run('cartTotals().total'), 40);
   await shot('service-cart');
   await audit('#c-ch');
-  await run("document.querySelector('[name=captain]').focus()");
-  win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Down' });
-  win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Down' });
-  await wait('!!pos.captain');
-
-  await run("api('/api/settings','PUT',{ask_customer_info:'1'}).then(s=>{state.settings=s;})");
-  await click('[data-kind=delivery]');
-  await audit('.cafe-form');
-  assert.ok(await run("$('#delivery-fill').disabled"));
-  await fill('phone', '01012345678');
-  await click('#delivery-fill');
-  await wait("$('.delivery-contact [name=name]').value==='Mona'");
-  assert.equal(await run("$('.delivery-contact [name=address]').value"), '');
-  await fill('phone', '01188888888');
-  await click('#delivery-fill');
-  await wait("$('#saved-addresses').textContent.includes('No saved details')");
-  assert.equal(await run("$('.delivery-contact [name=name]').value"), '');
-  await run("$('.delivery-contact [name=name]').focus()");
-  await fill('name', 'Mon');
-  await click('#delivery-options [role=option]');
-  assert.equal(await run("$('.delivery-contact [name=phone]').value"), '01012345678');
-  await click('[name=delivery_only]');
-  await fill('name', 'Amal');
-  await fill('address', 'Main street');
-  assert.equal(await run("!!document.querySelector('[name=driver]')"), false);
-  const selectedMethod = "document.querySelector('[name=delivery_method]:checked')?.value";
-  const timing = "document.querySelector('[name=delivery_timing]:checked')?.value";
-  assert.equal(await run(timing), undefined);
-  assert.equal(await run("document.querySelectorAll('[name=delivery_method]').length"), 1);
-  await click('[name=delivery_timing][value=now]');
-  await click('[data-cafe=add-method]');
-  await click('[data-cafe=method-0]');
-  await click('.overlay:last-child [data-cafe=submit]');
-  await wait(selectedMethod + "==='card'");
-  await run("api('/api/settings','PUT',{payment_method:{add:'InstaPay'}})");
-  await wait("!!document.querySelector('#delivery-methods input[value=instapay]')");
-  assert.equal(await run(selectedMethod), 'card');
-  await click('[data-cafe=add-method]');
-  await fill('new_method', 'Wallet & Pay');
-  await click('.overlay:last-child [data-cafe=submit]');
-  await wait(selectedMethod + "?.startsWith('pm_')");
-  assert.equal(await run(timing), 'now');
-  assert.deepEqual(
-    await run("Array.from(document.querySelectorAll('[name=delivery_method]'),i=>i.value)"),
-    await run('paymentChoices(false).map(([id])=>id)')
-  );
-  await shot('service-delivery-methods');
-  assert.equal(await run("document.querySelector('.cafe-form [name=address]').value"), 'Main street');
-  await run(
-    "document.querySelector('[name=zone]').value='Area';document.querySelector('[name=zone]').dispatchEvent(new Event('change'))"
-  );
-  await click('[data-cafe=submit]');
-  assert.ok(
-    await run("document.querySelector('.delivery-payment-label').innerText.includes('Wallet & Pay')")
-  );
-  assert.ok(await run("cafeUI.direct() && !document.querySelector('#c-ch, #c-table')"));
-  await shot('service-delivery-locked');
-  await click('#c-clear');
-  await click('.overlay:last-child .modal-f [data-close]');
-  assert.ok(await run("cafeUI.direct() && pos.cart.length && pos.delivery.name==='Amal'"));
-  await click('[data-cafe=address]');
-  assert.equal(await run(selectedMethod), await run('pos.delivery.method'));
-  await click('#delivery-methods input[value=instapay]');
-  await click('[data-cafe=submit]');
-  assert.ok(await run("document.querySelector('.delivery-payment-label').innerText.includes('InstaPay')"));
-  await click('[data-cafe=address]');
-  await click('[name=delivery_timing][value=later]');
-  assert.equal(await run(selectedMethod), undefined);
-  await shot('service-delivery-later');
-  await click('[data-cafe=submit]');
-  assert.equal(await run('cartTotals().total'), 65);
   await click('#c-pay');
-  await wait('!pos.cart.length');
-  await wait("!!$('#no-receipt')");
-  await click('#no-receipt');
-  assert.equal(await run("api('/api/customers').then(r=>r.length)"), 1);
-  await run("api('/api/settings','PUT',{ask_customer_info:'0'}).then(s=>{state.settings=s;})");
-  await wait("document.querySelector('#pos-collect:not([hidden])')?.textContent.includes('(1)')");
-  assert.equal(await run("api('/api/shifts/current').then(c=>c.shift.expected_now)"), 0);
-  await click('[data-kind=delivery]');
-  await fill('phone', '٠١٠١٢٣٤٥٦٧٨');
-  await wait("!!document.querySelector('[data-saved]')");
-  assert.equal(await run("$('.delivery-contact [name=address]').value"), '');
-  await shot('service-delivery-saved');
-  await click('#delivery-fill');
-  await wait("$('.delivery-contact [name=address]').value==='Main street'");
-  await shot('service-delivery-filled');
-  assert.equal(await run(timing), undefined);
-  await fill('phone', '01188888888');
-  assert.equal(await run("$('.delivery-contact [name=address]').value"), '');
-  await fill('phone', '+20 101 234 5678');
-  await click('#delivery-fill');
-  await wait("$('.delivery-contact [name=address]').value==='Main street'");
-  await fill('phone', '01012345678');
-  await click('[data-saved]');
-  assert.deepEqual(
-    await run(
-      "['phone','name','zone','fee','address'].map(k=>val(document.querySelector('.delivery-layout'),k))"
-    ),
-    ['01012345678', 'Amal', 'Area', '10', 'Main street']
-  );
-  await click('[data-cafe=submit]');
-  assert.ok(await run("!!document.querySelector('.delivery-layout') && !pos.delivery"));
-  await click('[name=delivery_timing][value=later]');
-  await click('[data-cafe=submit]');
-  assert.ok(await run("cafeUI.direct() && !pos.cart.length && !document.querySelector('#c-ch, #c-table')"));
-  await click('#c-clear');
-  await click('#cb-ok');
-  await wait("!cafeUI.direct() && !pos.delivery && !!document.querySelector('[data-kind=delivery]')");
-  assert.equal(await run("!!document.querySelector('[data-view=dispatch]')"), false);
-  await click('[data-view=orders]');
-  await click('#o-chan [data-c=delivery]');
-  await click('#o-due');
-  assert.ok(await run("document.querySelector('#o-period').getClientRects().length===0"));
-  await click('#o-list .order-link');
-  await shot('service-delivery');
-  assert.ok(await run("!!document.querySelector('#m-pay')"));
-  await close();
-  await run("go('pos')");
-  await click('#pos-items .tile');
-  const savedCart = await run('JSON.stringify(pos.cart)');
-  await click('#pos-collect');
-  await shot('service-collect');
-  await click('[data-collect]');
-  assert.ok(await run("document.querySelector('.modal-b').innerText.includes('Amal')"));
   await click('#confirm');
-  await wait("api('/api/shifts/current').then(c=>c.shift.expected_now===65)");
-  await wait("document.querySelector('#pos-collect').hidden");
-  assert.equal(await run('JSON.stringify(pos.cart)'), savedCart);
+  await wait('!pos.cart.length');
   await wait("!!$('#no-receipt')");
   await run(
     'window.kurDesktop = {print: async docs => { window.printed = docs.map(d=>d.title); return [{ok:true}]; }}; true'
@@ -382,14 +203,10 @@ async function test() {
   assert.ok(await run("printed.length===1 && printed[0].startsWith('receipt-')"));
   await run('delete window.kurDesktop');
   await close();
-  await click('#c-clear');
 
-  await run("go('orders')");
-  await click('#o-chan [data-c=delivery]');
-  await wait("!!document.querySelector('#o-list [data-id]')");
-  assert.ok(await run("document.querySelector('#o-list').innerText.includes('Own delivery')"));
   await run("go('inventory')");
   await wait("!!document.querySelector('#a-recv')");
+  await delay(700); // the sale just made refreshes this screen once
   await shot('stock-toolbar');
   await audit('.stock-toolbar');
   const toolbarHeight = () => run("$('.stock-toolbar').offsetHeight");
@@ -484,23 +301,10 @@ async function test() {
   await wait("!!document.querySelector('#mc-list')");
   assert.ok(await run("!document.querySelector('.stock-menu:popover-open')"));
   await close();
-  await click('[popovertarget=stk-counts]');
-  await shot('stock-counts');
   await audit('.stock-toolbar');
   await click('#a-count');
   await wait("!!document.querySelector('#cnt-rows')");
   await close();
-  await click('[popovertarget=stk-counts]');
-  await click('#a-portions');
-  await wait("!!document.querySelector('#portion-summary')");
-  await shot('service-portion');
-  await audit('.cafe-form');
-  await run("document.querySelector('[data-row] input').value='25'");
-  await click('[data-cafe=submit]');
-  await click('#cb-ok');
-  await wait("!document.querySelector('#portion-summary')");
-  assert.equal(await run("api('/api/ingredients').then(g=>g[0].stock)"), 25);
-
   await close();
   await run(
     `(async()=>{await api('/api/orders','POST',{type:'takeaway',items:[{item_id:1,qty:2}],pay:{method:'cash'}})})()`
@@ -509,6 +313,8 @@ async function test() {
   await wait("!!$('.rp-main') && !$('#rp-csv').disabled");
   await click('[data-section=profit]');
   await wait("document.body.innerText.includes('Gross profit')");
+  const discounts = await run("document.querySelector('[data-panel=discounts]').innerText");
+  assert.ok(discounts.includes('Friday') && discounts.includes('EGP 30.00'), discounts); // 10 at the till, 20 on the second sale
   await click('[data-section=products]');
   await wait("!!document.querySelector('#rp-lines') && !document.querySelector('#rp-csv').disabled");
   await run(
@@ -518,8 +324,6 @@ async function test() {
   await run("$('#rp-product-search').value='';$('#rp-product-search').dispatchEvent(new Event('input'))");
   await click('[data-k=profit]');
   assert.ok(await run("!!$('#rep-body > .card:first-child tbody tr') && rep.sort==='profit'"));
-  assert.ok(await run("document.querySelector('[data-panel=discounts]').innerText.includes('Friday')"));
-  assert.ok(await run("document.querySelector('[data-panel=discounts]').innerText.includes('EGP 22.00')"));
   await audit('.sales-breakdown');
   await run("document.querySelector('.sales-breakdown').scrollIntoView()");
   await shot('service-reports');
@@ -528,11 +332,10 @@ async function test() {
   await run(
     "document.querySelector('.sales-drill select').value='offer';document.querySelector('.sales-drill select').dispatchEvent(new Event('change'))"
   );
-  assert.equal(await run("document.querySelectorAll('.sales-drill tbody tr').length"), 1);
+  assert.equal(await run("document.querySelectorAll('.sales-drill tbody tr').length"), 2);
   await audit('.sales-drill');
   await shot('service-lines');
   await close();
-  await click('[data-section=stock]');
   await click('[data-p=month]');
   await wait(
     "rep.preset==='month' && !document.querySelector('#rp-csv').disabled && !!document.querySelector('[data-panel=purchases]')"
@@ -562,7 +365,7 @@ async function test() {
   await close();
   const workbook = await run(`(async()=>{
     const x=await api('/api/reports/export?format=json&details=1');
-    return Array.from(new Uint8Array(await xlsxBlob(x.headers,x.rows,CafeReports.sheets(x.overview,x.lines)).arrayBuffer()));
+    return Array.from(new Uint8Array(await xlsxBlob(x.headers,x.rows,SalesBreakdown.sheets(x.overview,x.lines)).arrayBuffer()));
   })()`);
   const file = Buffer.from(workbook);
   assert.ok(file.includes('xl/worksheets/sheet5.xml') && file.includes('Friday'));
@@ -573,9 +376,9 @@ async function test() {
   );
   if (process.env.CRFT_SCREENSHOTS)
     fs.writeFileSync(path.join(process.env.CRFT_SCREENSHOTS, 'service-report.xlsx'), file);
-  assert.ok(await run("CafeReports.draw(rep.data,true).includes('Friday')"));
+  assert.ok(await run("SalesBreakdown.draw(rep.data,true).includes('Friday')"));
   const html = await run('buildSalesReport(rep.data).then(x=>a4Html(x.inner))');
-  assert.ok(html.includes('Friday') && html.includes('EGP 22.00'));
+  assert.ok(html.includes('Friday') && html.includes('EGP 20.00'));
   assert.ok(html.includes('Roast beans') && html.includes('10 kg'));
   const preview = new BrowserWindow({ show: false, width: 790, height: 1110 });
   await preview.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
@@ -688,7 +491,7 @@ async function test() {
   assert.ok(await run('rep.data.current.monthly_share>0'));
   const expenseExport = await run(`(async()=>{
     const x=await api('/api/reports/export?from='+rep.from+'&to='+rep.to+'&format=json&details=1');
-    const bytes=new Uint8Array(await xlsxBlob(x.headers,x.rows,CafeReports.sheets(x.overview,x.lines)).arrayBuffer());
+    const bytes=new Uint8Array(await xlsxBlob(x.headers,x.rows,SalesBreakdown.sheets(x.overview,x.lines)).arrayBuffer());
     const html=(await buildSalesReport(rep.data)).inner;
     return {file:Array.from(bytes),verified:['Shop rent','Transfer to safe','Espresso machine service','Monthly expense allocation','Salma','Recorded by'].every(s=>html.includes(s))};
   })()`);
@@ -763,27 +566,21 @@ async function test() {
   await close();
   await click('[data-stab=sales]');
   await shot('service-arabic');
-  await audit('.cafe-options');
-  assert.equal(await run("document.querySelectorAll('.cafe-options input:checked').length"), 4);
+  await audit('.offer-options');
+  assert.equal(await run("document.querySelectorAll('.offer-options input:checked').length"), 1);
   await click('.cp-back');
-  await click('[data-stab=delivery]');
-  await wait("document.querySelector('#delivery-areas tbody')?.innerText.includes('Area')");
-  assert.equal(await run("document.querySelector('[name=delivery_zones_only]').checked"), true);
   await run("go('reports')");
   await click('[data-section=products]');
   await wait("!!document.querySelector('#rp-lines') && !document.querySelector('#rp-csv').disabled");
   await audit('.sales-breakdown');
   await run("document.querySelector('.sales-breakdown').scrollIntoView()");
   await shot('service-report-ar');
-  await click('[data-section=stock]');
   await click('[data-panel=purchases] summary');
   await click('[data-stock-id]');
   await audit('.stock-detail');
   await shot('service-stock-ar');
   await close();
   await run("go('inventory')");
-  await click('[popovertarget=stk-counts]');
-  assert.ok(await run("document.querySelector('#a-portions small').textContent.includes('الربح')"));
   await shot('stock-counts-ar');
   await audit('.stock-toolbar');
   await click('#a-waste');
@@ -797,9 +594,7 @@ async function test() {
   await audit('#x-page');
   await shot('service-expenses-ar');
   await checkPosOptions({ run, click, fill, shot }, 'ar');
-  console.log(
-    'PASS optional café tools, offers, packaging, POS, delivery payment and stock screens in isolated Electron'
-  );
+  console.log('PASS offers, till, stock, expenses and reports in isolated Electron');
 }
 app
   .whenReady()

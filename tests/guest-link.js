@@ -1,6 +1,6 @@
 'use strict';
 // The line to crft.live (remote-link.js) carries two kinds of requests: the owner's own browser ("open from home") and customers' phone pages
-// from crft.live/m/<café>. These checks feed requests through it exactly as crft.live sends them, against a real crft Play on an empty database.
+// from crft.live/m/<lounge>. These checks feed requests through it exactly as crft.live sends them, against a real crft Play on an empty database.
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');

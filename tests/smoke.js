@@ -7,7 +7,7 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), crypto = require('node:crypto');
 
 const ROOT = path.join(__dirname, '..');
-const TMP = path.join(__dirname, 'tmp', 'run-' + crypto.randomBytes(4).toString('hex'));
+const TMP = path.join(require('node:os').tmpdir(), 'crft-play-tests', 'run-' + crypto.randomBytes(4).toString('hex'));
 const PORT = 39000 + Math.floor(Math.random() * 400), TRACK = PORT + 500, TG = PORT + 900;
 const API = `http://127.0.0.1:${PORT}`;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -21,7 +21,7 @@ async function api(method, p, body, token) {
   let data = null; try { data = await r.json(); } catch { /* empty */ }
   return { status: r.status, data };
 }
-// this PC's café-network address (the phone pages listen only there); null = no network → those checks are skipped
+// this PC's lounge-network address (the phone pages listen only there); null = no network → those checks are skipped
 function lanIp() {
   for (const [name, list] of Object.entries(os.networkInterfaces())) for (const a of list || [])
     if (!a.internal && a.family === 'IPv4' && !/tailscale|vEthernet|VirtualBox|VMware|WSL|Hyper-V/i.test(name) && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a.address)) return a.address;
@@ -127,7 +127,7 @@ async function main() {
   check('the signed-in screen loads (user + settings)', me.status === 200 && me.data?.user && me.data?.settings);
 
   {
-    // Customers' phones reach these pages on crft.live/m/<café>; crft.live passes them down this PC's line to it (remote-link.js), which marks
+    // Customers' phones reach these pages on crft.live/m/<lounge>; crft.live passes them down this PC's line to it (remote-link.js), which marks
     // each as a guest's (x-crft-guest: the phone's address) and lets it reach /guest/… only. Here the test plays remote-link.js.
     const G = `http://127.0.0.1:${PORT}/guest`, J = { 'Content-Type': 'application/json' };
     const guest = (p, init = {}) => fetch(G + p, { ...init, headers: { 'x-crft-guest': '203.0.113.7', ...(init.headers || {}) } });
@@ -137,12 +137,12 @@ async function main() {
     check('QR tracking switches on', on.data?.qr_tracking === '1', JSON.stringify(on.data).slice(0, 150));
     const s2 = await api('POST', '/api/orders', { items: [{ item_id: latte.data.id, qty: 1 }], pay: { method: 'card', tendered: 50 } }, T);
     const code = /^https:\/\/crft\.live\/m\/smoke-cafe\/t\/([0-9a-f]{16})$/.exec(s2.data?.track_url || '')?.[1];
-    check('the receipt QR opens crft.live/m/<café>/t/<code>', !!(code && s2.data?.track_qr), JSON.stringify(s2.data?.track_url));
+    check('the receipt QR opens crft.live/m/<lounge>/t/<code>', !!(code && s2.data?.track_qr), JSON.stringify(s2.data?.track_url));
     const tj = code ? await (await guest(`/t/${code}.json`)).json().catch(() => null) : null;
     check('the customer page shows "waiting"', tj?.step === 'waiting', JSON.stringify(tj));
     await api('POST', `/api/orders/${s2.data?.id}/prep`, { prep: 'ready' }, T);
     const tj2 = code ? await (await guest(`/t/${code}.json`)).json().catch(() => null) : null;
-    check('the barista taps Ready → the customer page shows "ready"', tj2?.step === 'ready', JSON.stringify(tj2));
+    check('the buffet taps Ready → the customer page shows "ready"', tj2?.step === 'ready', JSON.stringify(tj2));
 
     console.log('\nPhone menu & phone orders (through crft.live)');
     const menu = await (await guest('/menu.json')).json().catch(() => null);
@@ -159,9 +159,9 @@ async function main() {
     const po = waiting.data?.find?.(p => p.name === 'Sara');
     check('the cashier sees it, priced by crft Play not the phone (55 + 10 = 65), with the customer’s number', po && po.total === 65 && po.phone === '01012345678', JSON.stringify(po));
     const sent = await api('POST', '/api/orders', { items: [{ item_id: latte.data.id, qty: 1, options: ['Extra shot'] }], guest_name: 'Sara', phone_order_id: po?.id }, T);
-    check('the cashier sends it to the barista unpaid, marked online, with the number', sent.status === 200 && sent.data?.payment_status === 'unpaid' && sent.data?.online === 1 && sent.data?.total === 65 && sent.data?.guest_phone === '01012345678', JSON.stringify(sent.data).slice(0, 200));
+    check('the cashier sends it to the buffet unpaid, marked online, with the number', sent.status === 200 && sent.data?.payment_status === 'unpaid' && sent.data?.online === 1 && sent.data?.total === 65 && sent.data?.guest_phone === '01012345678', JSON.stringify(sent.data).slice(0, 200));
     const slips = require('../public/order-slips.js'), ss = { ...me.data.settings, language: 'en' };
-    check('its barista ticket and receipt say it was ordered online (ticket: not paid yet)', slips.render(sent.data, 'ticket', ss).html.includes('📱 ONLINE ORDER — NOT PAID') && slips.render(sent.data, 'customer', ss).html.includes('📱 ONLINE ORDER'));
+    check('its buffet ticket and receipt say it was ordered online (ticket: not paid yet)', slips.render(sent.data, 'ticket', ss).html.includes('📱 ONLINE ORDER — NOT PAID') && slips.render(sent.data, 'customer', ss).html.includes('📱 ONLINE ORDER'));
     const twice = await api('POST', '/api/orders', { items: [{ item_id: latte.data.id, qty: 1 }], phone_order_id: po?.id }, T);
     check('the same phone order can’t be sent twice', twice.status === 400);
     await api('POST', `/api/orders/${sent.data?.id}/prep`, { prep: 'ready' }, T);

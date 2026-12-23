@@ -59,7 +59,7 @@ module.exports = function historyReports({
         adds: !!PAY_ADD[p.kind],
       }));
     return {
-      ...(query.summary === '1' ? { overview: reportOverview(from, to, user) } : {}),
+      ...(query.summary === '1' ? { overview: reportOverview(from, to) } : {}),
       staff_lines: db
         .prepare(
           `SELECT datetime(o.paid_at, 'localtime') AS at, o.number, l.name, l.qty, l.qty * l.unit_price AS paid, u.name AS by_name

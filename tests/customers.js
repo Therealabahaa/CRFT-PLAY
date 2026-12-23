@@ -107,46 +107,27 @@ test('Suggestions distinguish namesakes, normalize Arabic and limit the results'
   assert.equal(result[0].name, 'Mona');
 });
 
-test('Delivery can skip the customer profile and the customer ranking requires report access', async (t) => {
+test('A customer can stay unnamed, and the customer ranking requires report access', async (t) => {
   const { request: call } = await cafe(t);
-  await call('PUT', '/api/settings', {
-    language: 'en',
-    currency: 'EGP',
-    ask_customer_info: '1',
-    own_delivery_on: '1',
-  });
+  await call('PUT', '/api/settings', { language: 'en', currency: 'EGP', ask_customer_info: '1' });
   const { id } = await call('POST', '/api/items', { name: 'Tea', price: 30 });
   await call('POST', '/api/shifts/open', {});
-  const delivery = {
-    type: 'delivery',
-    items: [{ item_id: id, qty: 1 }],
-    delivery: { name: 'Amal', phone: '01222222222', address: 'Street 5', fee: 0 },
-  };
-  const privateOrder = await call('POST', '/api/orders', { ...delivery, customer_declined: true });
-  assert.equal(privateOrder.customer_id, null);
+  const sale = { items: [{ item_id: id, qty: 1 }], pay: { method: 'cash' } };
+  const unnamed = await call('POST', '/api/orders', { ...sale, customer_declined: true });
+  assert.equal(unnamed.customer_id, null);
   assert.equal((await call('GET', '/api/customers')).length, 0);
-  const order = await call('POST', '/api/orders', delivery);
+  const phone = '01222222222';
+  const order = await call('POST', '/api/orders', { ...sale, customer_contact: { name: 'Amal', phone } });
   assert.ok(order.customer_id);
-  await call('POST', '/api/orders', {
-    ...delivery,
-    delivery: { ...delivery.delivery, phone: '+20 1222222222', address: 'Street 7' },
+  const again = await call('POST', '/api/orders', {
+    ...sale,
+    customer_contact: { name: 'Amal', phone: '+20 1222222222' },
   });
-  const addresses = await call('GET', '/api/dispatch/addresses?phone=01222222222');
-  assert.deepEqual(
-    addresses.map((row) => row.address),
-    ['Street 7', 'Street 5']
-  );
-  assert.deepEqual(await call('GET', '/api/dispatch/addresses?phone=0122222'), []);
+  assert.equal(again.customer_id, order.customer_id);
   const user = await call('POST', '/api/users', { name: 'Till', role: 'cashier', pin: '4321' });
   const session = await call('POST', '/api/login', { user_id: user.id, pin: '4321' });
   const headers = { Authorization: 'Bearer ' + session.token };
   await call('GET', '/api/reports/customers', undefined, 403, headers);
-  const match = await call(
-    'POST',
-    '/api/pos/customer-match',
-    { phone: delivery.delivery.phone },
-    200,
-    headers
-  );
+  const match = await call('POST', '/api/pos/customer-match', { phone }, 200, headers);
   assert.deepEqual(match, { name: 'Amal' });
 });

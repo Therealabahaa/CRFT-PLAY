@@ -1,7 +1,7 @@
 'use strict';
 
 // Recipe cards and the searchable recipe book.
-// ---- the recipe book (cashiers / baristas): every item on the menu, searchable, and how each one is made ----
+// ---- the recipe book (cashiers / buffet staff): every item on the menu, searchable, and how each one is made ----
 const book = { cat: 'all', q: '' };
 async function recipeBook(el) {
   const d = await api('/api/recipe-book');
@@ -70,7 +70,7 @@ function recipeCard(i, categories) {
   modal({
     title: i.name,
     body: ui`
-    <div class="row spread" style="margin-bottom:10px"><span class="muted">${esc(categories.find((c) => c.id === i.category_id)?.name || '')}</span><b style="font-size:18px">${money(i.price)}${deliveryPriceList(i)}</b></div>
+    <div class="row spread" style="margin-bottom:10px"><span class="muted">${esc(categories.find((c) => c.id === i.category_id)?.name || '')}</span><b style="font-size:18px">${money(i.price)}</b></div>
     ${i.description ? `<p class="existing" dir="auto" style="margin-top:0">${esc(i.description)}</p>` : ''}
     <h4 style="margin:6px 0">What goes into one</h4>
     ${

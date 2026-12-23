@@ -8,7 +8,6 @@ module.exports = function monthly({
   MAX_SHIFT_HOURS,
   roundMoney,
   round2,
-  cafe,
   PAY_ADD,
   PAY_DED,
   HttpError,
@@ -87,8 +86,7 @@ module.exports = function monthly({
       p.pay_type === 'hourly'
         ? roundMoney(att.rows.some((a) => a.ends) ? (regular_minutes * p.rate) / 60 : hours * p.rate)
         : roundMoney(p.rate);
-    const captain_pay = cafe.commission(u.id, month);
-    const additions = roundMoney(sum(PAY_ADD) + overtime_pay + captain_pay),
+    const additions = roundMoney(sum(PAY_ADD) + overtime_pay),
       deductions = roundMoney(sum(PAY_DED) + late_deduction);
     const closed = shifts.filter((s) => !s.open);
     return {
@@ -113,7 +111,6 @@ module.exports = function monthly({
       base,
       additions,
       deductions,
-      ...(captain_pay ? { captain_pay } : {}),
       late_minutes,
       late_deduction,
       regular_minutes,
@@ -153,11 +150,10 @@ module.exports = function monthly({
     return db
       .prepare(
         `SELECT id, name, role, active FROM users WHERE active = 1
-    OR id IN (SELECT captain_id FROM orders o JOIN captain_rates c ON c.order_id=o.id WHERE strftime('%Y-%m',o.paid_at,'localtime')=? AND o.payment_status='paid')
     OR id IN (SELECT user_id FROM attendance WHERE strftime('%Y-%m', clock_in, 'localtime') = ?)
     OR id IN (SELECT user_id FROM shifts WHERE strftime('%Y-%m', opened_at, 'localtime') = ?) OR id IN (SELECT user_id FROM payroll_runs WHERE month = ?) ORDER BY name`
       )
-      .all(month, month, month, month);
+      .all(month, month, month);
   }
 
   const payOpen = (uid, month) => {

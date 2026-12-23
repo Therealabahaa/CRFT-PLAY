@@ -41,8 +41,8 @@ module.exports = function staffDrinks({ db, addCol, route, tx, can, needAbility,
   const builtInRoles = ['owner', 'admin', 'cashier', 'waiter', 'staff'];
   const customRoles = () => db.prepare("SELECT 'c'||id AS key, name FROM custom_roles ORDER BY name").all();
   const people = () => db.prepare('SELECT id, name FROM users WHERE active=1 ORDER BY name').all();
-  const item = db.prepare('SELECT id, name, active, by_weight, sizes, options FROM items WHERE id=?');
-  const ruleQuery = `SELECT r.*, i.name, i.active, i.sizes, i.options, i.by_weight, u.name employee
+  const item = db.prepare('SELECT id, name, active, sizes, options FROM items WHERE id=?');
+  const ruleQuery = `SELECT r.*, i.name, i.active, i.sizes, i.options, u.name employee
     FROM staff_drink_rules r JOIN items i ON i.id=r.item_id LEFT JOIN users u ON u.id=r.user_id
   `;
   const rules = db.prepare(ruleQuery + ' ORDER BY i.name, r.role, r.custom_role_id, u.name');
@@ -79,7 +79,7 @@ module.exports = function staffDrinks({ db, addCol, route, tx, can, needAbility,
     return { sizes: itemSizes(it).map(s => s.name), picks: JSON.parse(it.options).filter(o => o.pick).map(o => o.name) };
   }
   function valid(it, size, choice) {
-    if (!it?.active || it.by_weight) return false;
+    if (!it?.active) return false;
     const { sizes, picks } = choices(it);
     return (sizes.length ? sizes.includes(size) : size === '') && (picks.length ? picks.includes(choice) : choice === '');
   }
@@ -92,7 +92,7 @@ module.exports = function staffDrinks({ db, addCol, route, tx, can, needAbility,
 
   route('GET', '/api/staff-drinks/rules', true, ({ user }) => {
     manage(user);
-    const items = db.prepare('SELECT id,name,sizes,options FROM items WHERE active=1 AND by_weight=0 ORDER BY name').all();
+    const items = db.prepare('SELECT id,name,sizes,options FROM items WHERE active=1 ORDER BY name').all();
     return {
       people: people(),
       roles: [...builtInRoles.map(key => ({ key })), ...customRoles()],
@@ -182,14 +182,14 @@ module.exports = function staffDrinks({ db, addCol, route, tx, can, needAbility,
       const rule = allowances(person).find(r => r.id === rule_id);
       if (!rule) throw preferencesChanged();
       if (rule.left < qty) throw new HttpError(409, messageText('This exceeds the remaining drink allowance.'));
-      const [line] = resolveItemLines({ type: 'dine_in', channel: 'store' }, [{
+      const [line] = resolveItemLines([{
         item_id: rule.item_id, qty, size: rule.size, options: rule.choice ? [rule.choice] : [],
       }]);
       const order = createDrinkOrder({ employee: person.name, cashier_id: user.id, shift_id: shift.id,
         item_id: rule.item_id, drink: rule.drink, qty }, nextOrderNumber());
       let cost = 0;
       for (const use of line.uses) {
-        const movement = moveStock({ ingredient_id: use.ingredient_id, change: -use.qty * (use.once ? 1 : qty), type: 'staff_drink',
+        const movement = moveStock({ ingredient_id: use.ingredient_id, change: -use.qty * qty, type: 'staff_drink',
           order_id: order.id, order_item_id: order.lineId,
           ref: person.name + ' · ' + rule.drink + ' ×' + qty, shift_id: shift.id, user_id: user.id });
         if (movement) cost += movement.cost;

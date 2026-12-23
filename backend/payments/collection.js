@@ -10,7 +10,6 @@ module.exports = function paymentCollection({
   messageText,
   getSettings,
   roundMoney,
-  getPlatform,
   validMethods,
   requireOwnShift,
   editableOrder,
@@ -30,7 +29,6 @@ module.exports = function paymentCollection({
           );
       }
       const paid = payOrder(id, body, user);
-      if (paid.delivery && paid.payment_status === 'unpaid') return paid;
       return queueOrderSlips(req, paid, 'customer');
     });
     broadcast('orders');
@@ -54,19 +52,12 @@ module.exports = function paymentCollection({
       const shift = requireOwnShift(user, 'take payments'); // one till = one open shift, and it belongs to the cashier who is signed in
       const o = editableOrder(id);
       const s = getSettings();
-      // a Talabat order is either paid by card through Talabat ('talabat': they pay us at the end of the month, nothing in the drawer) or in cash ('talabat_cash': the money is in the drawer now;
-      // Talabat only takes its commission later). In-store orders can't use these methods.
-      // ('talabat_online' — Instapay / Vodafone Cash straight to us — is no longer offered; old orders paid that way still count as online money.)
       const method =
-        o.channel === 'talabat'
-          ? body.method === 'talabat_cash'
-            ? 'talabat_cash'
-            : 'talabat'
-          : s.shift_payments === '1' && !o.table_id && !o.account_id && !o.online && o.type !== 'delivery'
-            ? 'shift'
-            : validMethods().includes(body.method)
-              ? body.method
-              : null;
+        s.shift_payments === '1' && !o.table_id && !o.account_id && !o.online
+          ? 'shift'
+          : validMethods().includes(body.method)
+            ? body.method
+            : null;
       if (!method) throw new HttpError(400, messageText('Choose a payment method'));
       const cust = o.customer_id
         ? db.prepare('SELECT * FROM customers WHERE id = ?').get(o.customer_id)
@@ -86,13 +77,9 @@ module.exports = function paymentCollection({
       if (tendered < roundMoney(due + tip))
         throw new HttpError(400, messageText('Cash received is less than the amount due'));
       const earned = cust ? Math.floor(due * num(s.loyalty_earn, 1)) : 0;
-      const commission =
-        o.channel === 'talabat'
-          ? roundMoney((due * (o.commission_rate ?? getPlatform(o.platform_id).commission)) / 100)
-          : 0; // fixed now, so a later change of the % never rewrites history
       db.prepare(
         `UPDATE orders SET status = 'completed', payment_status = 'paid', payment_method = ?, loyalty_discount = ?, points_used = ?, points_earned = ?,
-      paid_total = ?, tip = ?, tendered = ?, change_given = ?, paid_at = datetime('now'), cashier_id = ?, shift_id = ?, commission = ? WHERE id = ?`
+      paid_total = ?, tip = ?, tendered = ?, change_given = ?, paid_at = datetime('now'), cashier_id = ?, shift_id = ? WHERE id = ?`
       ).run(
         method,
         loyalty,
@@ -104,7 +91,6 @@ module.exports = function paymentCollection({
         roundMoney(tendered - due - tip),
         user.id,
         shift.id,
-        commission,
         id
       );
       if (cust)
@@ -155,8 +141,6 @@ module.exports = function paymentCollection({
       throw new HttpError(400, messageText('Choose a payment method'));
     const orders = ids.map((id) => {
       const o = editableOrder(id);
-      if (o.channel === 'talabat')
-        throw new HttpError(400, messageText('A delivery-app order is paid in one go'));
       if (o.payroll_item_id > 0) throw new HttpError(400, messageText('This drink is taken off a salary'));
       return o;
     });
@@ -227,7 +211,7 @@ module.exports = function paymentCollection({
       earned = cust ? Math.floor(due * num(s.loyalty_earn, 1)) : 0;
     db.prepare(
       `UPDATE orders SET status = 'completed', payment_status = 'paid', payment_method = ?, loyalty_discount = 0, points_used = 0, points_earned = ?, paid_total = ?, tip = ?,
-    tendered = ?, change_given = ?, paid_at = datetime('now'), cashier_id = ?, shift_id = ?, commission = 0 WHERE id = ?`
+    tendered = ?, change_given = ?, paid_at = datetime('now'), cashier_id = ?, shift_id = ? WHERE id = ?`
     ).run(
       methods.length === 1 ? methods[0] : 'mixed',
       earned,

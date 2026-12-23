@@ -26,22 +26,22 @@ async function returnModal(o, mistake = false) {
       'err',
       8000
     );
-  const fates = ((paid && !mistake) || started) && (barcodeSalesOn() || o.items.some((i) => i.packet)); // a shop that sells both is asked about every item; a café's returns are always waste.
+  const fates = ((paid && !mistake) || started) && (barcodeSalesOn() || o.items.some((i) => i.packet)); // with sealed snacks on sale, every line is asked about; without them a return is always waste.
   // what comes back goes to the shelf or to waste; a cancelled order nobody made just goes back to the stock
   const m = modal({
     wide: fates || some,
     title: ui`${mistake ? tr('❌ Cancel') : tr('↩ Return')} — order ${orderNo(o.number)}`,
     body: ui`
-    ${fates ? ui`<p style="margin:0 0 4px;font-size:16px"><b>Is it a supermarket item or a coffee?</b></p><p class="muted" style="margin:0 0 8px;font-size:13px">A supermarket item goes back to the stock. A coffee, or anything damaged, is waste.</p>` : ''}
+    ${fates ? `<p style="margin:0 0 4px;font-size:16px"><b>${say('Is it still sealed, or was it made here?', 'مقفول زي ما هو، ولا اتعمل هنا؟')}</b></p><p class="muted" style="margin:0 0 8px;font-size:13px">${say('A sealed can or packet goes back to the stock. A drink that was made, or anything damaged, is waste.', 'الكانز أو الكيس المقفول بيرجع المخزون. المشروب اللي اتعمل أو أي حاجة تالفة هالك.')}</p>` : ''}
     ${some ? ui`<p class="muted" style="margin:0 0 8px;font-size:13px">Returning only some? Change how many — 0 = the customer keeps it.</p>` : ''}
-    ${fates && o.items.length > 1 ? `<div class="row wrap" style="margin-bottom:8px"><button type="button" class="btn small" data-all="shelf">${tr('🛒 All supermarket items')}</button><button type="button" class="btn small" data-all="waste">${tr('☕ All coffee')}</button></div>` : ''}
+    ${fates && o.items.length > 1 ? `<div class="row wrap" style="margin-bottom:8px"><button type="button" class="btn small" data-all="shelf">${say('📦 All sealed', '📦 كله مقفول')}</button><button type="button" class="btn small" data-all="waste">${say('🥤 All made here', '🥤 كله اتعمل هنا')}</button></div>` : ''}
     <div class="existing" style="margin-bottom:12px">${o.items
       .map((i) =>
         !fates && !some
           ? `<div>${i.qty}× ${esc(i.name)}</div>`
           : `<div class="row wrap rt-line" data-line="${i.id}" style="padding:6px 0;border-bottom:1px solid var(--line)">
       ${some ? `<input type="number" data-rq min="0" max="${i.qty}" step="1" value="${i.qty}" style="width:70px" aria-label="${esc(tr('How many are coming back'))}"><span class="muted">/ ${i.qty}</span>` : `<span>${i.qty}×</span>`} <b class="grow" dir="auto">${esc(i.name)}</b>
-      ${fates ? `<button type="button" class="btn" data-fate="shelf" aria-pressed="false">${tr('🛒 Supermarket item')}</button><button type="button" class="btn" data-fate="waste" aria-pressed="false">${tr('☕ Coffee')}</button>` : ''}</div>`
+      ${fates ? `<button type="button" class="btn" data-fate="shelf" aria-pressed="false">${say('📦 Sealed', '📦 مقفول')}</button><button type="button" class="btn" data-fate="waste" aria-pressed="false">${say('🥤 Made here', '🥤 اتعمل هنا')}</button>` : ''}</div>`
       )
       .join(
         ''
@@ -129,7 +129,7 @@ async function returnModal(o, mistake = false) {
       if (!body.approver_pin) throw new Error(tr('The owner or manager has to type their password'));
     }
     const done = await api(`/api/orders/${o.id}/cancel`, 'POST', body);
-    cafeUI.checkChangePrinting(done);
+    checkChangePrinting(done);
     m.close();
     toast(
       mistake
@@ -178,7 +178,7 @@ function remakeModal(o) {
     m.close();
     toast(ui`Remake recorded for order ${orderNo(r.number)} ✔`);
     if (r.warnings?.length) toast(tr('⚠ Stock alert: ') + r.warnings.join('; '), 'err');
-    cafeUI.checkChangePrinting(r);
+    checkChangePrinting(r);
   });
 }
 // find an order by its number (today by default) — for returns and remakes, from the POS

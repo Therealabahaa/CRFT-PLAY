@@ -2,21 +2,15 @@
 
 // Category and item editors, including sizes, price lists and barcode entry.
 function catModal(c) {
-  const stations = CafeSlips.stationList(state.settings);
   const m = modal({
     title: c ? tr('Edit category') : tr('New category'),
     body:
       fieldHTML(tr('Name'), 'name', c?.name) +
-      fieldHTML(tr('Sort order (lower shows first)'), 'sort', c?.sort ?? 0, 'type="number"') +
-      (stations.length
-        ? ui`<div class="field"><label>Prints at</label><select name="station"><option value="">${esc(tr('The ticket printer'))}</option>${stations.map((x) => `<option value="${esc(x.id)}" ${c?.station === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
-        <small class="muted">Its items' tickets print at this station (Settings → Receipts &amp; printer → Kitchen &amp; bar printers).</small></div>`
-        : ''),
+      fieldHTML(tr('Sort order (lower shows first)'), 'sort', c?.sort ?? 0, 'type="number"'),
     footer: ui`${c ? ui('<button class="btn danger" id="del">Delete</button><span class="grow"></span>') : ''}<button class="btn" data-close>Cancel</button><button class="btn primary" id="save">Save</button>`,
   });
   $('#save', m.el).onclick = safe(async () => {
     const b = { name: val(m.el, 'name'), sort: val(m.el, 'sort') };
-    if (stations.length) b.station = val(m.el, 'station');
     await api(c ? '/api/categories/' + c.id : '/api/categories', c ? 'PUT' : 'POST', b);
     state.menu = null;
     m.close();
@@ -30,12 +24,6 @@ function catModal(c) {
       m.close();
       views.menu.refresh();
     });
-}
-function deliveryPriceList(item) {
-  return activePlatforms()
-    .filter((p) => item.delivery_prices?.[p.id] != null && item.delivery_prices[p.id] !== item.price)
-    .map((p) => `<br><small class="muted">${esc(p.name)} ${money(item.delivery_prices[p.id])}</small>`)
-    .join('');
 }
 // Sizes (Small / Medium / Large…): each with its own price; how much of each ingredient a size uses is set on the recipe screen (Recipe & stock).
 // With sizes, the item's own price is the first size's price, so the price box is locked while there are sizes.
@@ -154,25 +142,12 @@ async function itemModal(it, catId = null) {
     wide: true,
     title: it ? tr('Edit item') : tr('New item'),
     body: ui`
-    <div class="grid3">${fieldHTML(barcodeSalesOn() ? tr('Name (optional with barcode)') : tr('Name'), 'name', it?.name)}${fieldHTML(tr('Customer price'), 'price', it?.price ?? '', 'type="number" step="0.01" min="0"')}<div id="staff-slot" title="${esc(tr('Used when the cashier presses 👤 Staff sale. Same barcode, same stock.'))}">${fieldHTML(tr('👤 Staff price (optional)'), 'staff_price', it?.staff_price ?? '', `type="number" step="${moneyStep()}" min="0" placeholder="${esc(tr('Same as customers'))}"`)}</div>${
-      planOk('pro')
-        ? activePlatforms()
-            .map((p) =>
-              fieldHTML(
-                ui`${esc(p.name)} price (optional)`,
-                'delivery-price-' + p.id,
-                it?.delivery_prices?.[p.id] ?? '',
-                `type="number" step="${moneyStep()}" min="0" placeholder="${esc(tr('Same as in-store'))}"`
-              )
-            )
-            .join('')
-        : ''
-    }</div>
+    <div class="grid3">${fieldHTML(barcodeSalesOn() ? tr('Name (optional with barcode)') : tr('Name'), 'name', it?.name)}${fieldHTML(tr('Customer price'), 'price', it?.price ?? '', 'type="number" step="0.01" min="0"')}<div id="staff-slot" title="${esc(tr('Used when the cashier presses 👤 Staff sale. Same barcode, same stock.'))}">${fieldHTML(tr('👤 Staff price (optional)'), 'staff_price', it?.staff_price ?? '', `type="number" step="${moneyStep()}" min="0" placeholder="${esc(tr('Same as customers'))}"`)}</div></div>
     <div class="grid2"><div class="field"><label>Category</label><select name="cat"><option value="">—</option>${categories.map((c) => `<option value="${c.id}" ${c.id === (it ? it.category_id : catId) ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
       ${fieldHTML(tr('Description (optional)'), 'desc', it?.description)}</div>
     ${itemPhotoField()}
     ${barcodeSalesOn() || it?.barcode ? ui`<div class="field" style="max-width:360px"><label>🛒 Barcode <small class="muted">(scan it into this box, or type it)</small></label><input name="barcode" maxlength="40" dir="ltr" autocomplete="off" value="${esc(it?.barcode || '')}"><div id="code-taken" hidden></div><div id="more-slot"></div></div>` : ''}
-    ${state.settings.weight_sales === '1' || it?.by_weight ? ui`<label class="check" style="margin:0 0 12px"><input type="checkbox" name="by_weight" ${it?.by_weight ? 'checked' : ''}> <span>⚖️ Sold by weight — the price is for 1 kg; the cashier types the grams</span></label>` : ''}
+    
     <div id="sizes-slot"></div>
     <div id="addons-slot"></div>
     ${!addonsHere ? ui`<p class="muted" style="margin:0 0 12px">➕ <b>Add-ons</b> (Extra shot, Oat milk…) are set with the ingredients they use in <b>${it ? tr('Recipe & stock') : tr('the recipe screen that opens after you save')}</b>.${it?.options.length ? ui` Now: ${esc(it.options.map((o) => o.name).join(', '))}` : ''}</p>` : ''}
@@ -180,13 +155,6 @@ async function itemModal(it, catId = null) {
     <label class="check" style="margin-top:12px"><input type="checkbox" name="active" ${it?.active !== 0 ? 'checked' : ''}> Show on menu</label>`,
     footer: ui`${it ? ui('<button class="btn danger" id="del">Delete</button><button class="btn" id="dup" title="A copy with the same price, choices and recipe — e.g. Chicken burger → Spicy chicken burger">📋 Duplicate</button><span class="grow"></span>') : ''}<button class="btn" data-close>Cancel</button><button class="btn primary" id="save">Save</button>`,
   });
-  if (it && cafeUI.on('packaging_on')) {
-    $('#recipe', m.el).insertAdjacentHTML(
-      'beforebegin',
-      `<button class="btn small" id="mn-pack">${cafeUI.packaging()}</button>`
-    );
-    $('#mn-pack', m.el).onclick = safe(() => cafeUI.packing(it));
-  }
   const photo = itemPhotoEditor(m.el, $('#save', m.el), it);
   const addons = addonsHere ? addonEditor(m.el, it) : null;
   if (addons) {
@@ -218,31 +186,12 @@ async function itemModal(it, catId = null) {
       $('#packet-fields', m.el).hidden = !packet();
     };
   }
-  const weightBox = m.el.querySelector('[name=by_weight]'),
-    byWeight = () => !!weightBox?.checked;
-  const showWeight = () => {
-    // ⚖️ an item sold by weight has one price, for 1 kg, and no sizes
-    $('#sizes-slot', m.el).hidden = byWeight();
-    if ($('#packet-fields', m.el)) {
-      $('#bq', m.el).step = byWeight() ? '0.001' : '1';
-      $('#bq', m.el).inputMode = byWeight() ? 'decimal' : 'numeric';
-      $('label[for=bq]', m.el).textContent = byWeight() ? tr('Opening stock (kg)') : tr('Opening stock');
-      $('label[for=bk]', m.el).textContent = byWeight() ? tr('Cost per kg') : tr('Unit cost');
-    }
-    const lab = m.el.querySelector('[name=price]')?.closest('.field')?.querySelector('label');
-    if (lab) lab.textContent = byWeight() ? tr('Price for 1 kg') : tr('Customer price');
-  };
-  if (weightBox) {
-    weightBox.onchange = showWeight;
-    showWeight();
-  }
   $('#save', m.el).onclick = safe(async () => {
     const options = addons ? addons.read() : undefined; // undefined = leave the add-ons as they are
     const body = {
       name: val(m.el, 'name'),
       price: val(m.el, 'price'),
-      sizes: byWeight() ? [] : sizes.read(),
-      ...(weightBox ? { by_weight: byWeight() } : {}),
+      sizes: sizes.read(),
       category_id: val(m.el, 'cat') || null,
       description: val(m.el, 'desc'),
       ...(m.el.querySelector('[name=barcode]')
@@ -251,9 +200,6 @@ async function itemModal(it, catId = null) {
       options,
       staff_price: val(m.el, 'staff_price'),
       active: checked(m.el, 'active'),
-      delivery_prices: Object.fromEntries(
-        $$('[name^="delivery-price-"]', m.el).map((input) => [input.name.slice(15), input.value])
-      ),
     };
     body.photo = photo();
     if (packet()) {

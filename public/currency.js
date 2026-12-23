@@ -1,7 +1,7 @@
 'use strict';
 
 // The same minor-unit rules apply to database writes and the cashier's preview.
-const CafeCurrency = (() => {
+const Currencies = (() => {
   const codes = Intl.supportedValuesOf('currency');
   const precision = new Map();
   function digits(code) {
@@ -20,4 +20,4 @@ const CafeCurrency = (() => {
   }
   return { codes, digits, round, arabicLabel };
 })();
-if (typeof module !== 'undefined') module.exports = CafeCurrency;
+if (typeof module !== 'undefined') module.exports = Currencies;

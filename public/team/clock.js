@@ -1,7 +1,7 @@
 'use strict';
 
 // Attendance dates, clock access and schedule rules.
-/* crft Play Café — ⏰ Attendance (the owner, and managers the owner allows).
+/* crft Play — ⏰ Attendance (the owner, and managers the owner allows).
    Staff use their password to clock in from ⏰ Clock in / out in the side menu and tap their name again when they leave.
    This page shows who is here now, how many hours each person worked in a period, and every entry — and fixes a forgotten clock-out or adds a
    day someone forgot to clock. Payroll pays hourly staff from these hours. */

@@ -4,7 +4,7 @@ const jobs = [];
 let failTicket = true;
 global.kurPrintOrderSlip = async (job, opts) => {
   jobs.push({ ...job, opts });
-  if (job.title.startsWith('barista-') && failTicket) {
+  if (job.title.startsWith('buffet-') && failTicket) {
     failTicket = false;
     throw new Error('Printer out of paper');
   }

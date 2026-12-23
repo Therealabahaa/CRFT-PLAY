@@ -1,7 +1,7 @@
 'use strict';
 
 // Drawer explanation, historical detail tables and payment labels.
-// the second half of the report PDF: every line behind the totals, person by person (advances, tabs), then shifts, expenses, deliveries, waste…
+// the second half of the report PDF: every line behind the totals, person by person (advances, tabs), then shifts, expenses, stock bought, waste…
 // The drawer total includes movements that already affect sales or expenses.
 const drawerWhy = (x) =>
   x.amount < 0 && (x.cash_kind === 'owner' || x.cash_kind === 'safe')
@@ -18,21 +18,6 @@ const drawerWhy = (x) =>
       : x.amount < 0
         ? tr('Cash out')
         : tr('Cash in'); // an expense: its category in the shop's language
-function drawerSummary(list, c) {
-  const out = list.filter((x) => x.amount < 0),
-    inn = list.filter((x) => x.amount > 0),
-    s = (l) => roundMoney(l.reduce((a, x) => a + Math.abs(x.amount), 0));
-  const row = summaryAmountRow;
-  const parts = [
-    ['Manual cash out', c.manual_cash_out],
-    ['Expenses paid from drawer', c.drawer_expenses],
-    ['Stock purchases', c.drawer_stock],
-    ['Cash refunds', c.drawer_refunds],
-    [ExpenseUI.label('owner'), c.owner_draw],
-    [ExpenseUI.label('safe'), c.safe_transfer],
-  ];
-  return ui`<h2>Cash in / out of the drawer</h2><table>${row(tr('Cash taken out of the drawer'), esc(repFmt(s(out))), 1)}${parts.map(([key, value]) => row(tr(key), esc(repFmt(value)))).join('')}${row(tr('Cash put in the drawer'), esc(repFmt(s(inn))))}</table>`;
-}
 function reportDetails(d) {
   const payments = d.overview?.expense_entries || [];
   const m = (n) => esc(repFmt(n)),
@@ -164,13 +149,13 @@ function reportDetails(d) {
     ${d.tabs_owed.length ? ui`<h2>Still owed on tabs (today, all dates)</h2>${table([tr('Person'), tr('>Orders'), tr('>Owes')], [...d.tabs_owed.map((a) => reportRow([esc(a.name), [a.n], [m(a.amount)]])), reportRow([tr('Everyone'), [sum(d.tabs_owed, 'n')], [m(sum(d.tabs_owed, 'amount'))]], 1)], '')}` : ''}
     <h2>Shifts</h2>${table(
       [
-        'Shift',
+        tr('Shift'),
         tr('Cashier'),
         tr('Started'),
         tr('Ended'),
         tr('>Orders'),
         tr('>Takings'),
-        '>' + tr('Food cost'),
+        '>' + say('Cost of drinks & snacks', 'تكلفة المشروبات والسناكس'),
         '>' + tr('Gross profit'),
         tr('>Cash out'),
         tr('>Drawer'),
@@ -265,7 +250,7 @@ function reportDetails(d) {
       tr('Nobody clocked in.')
     )}
     ${d.hours.some((h) => h.flagged) ? ui('<p class="muted">⚠ includes a forgotten clock-out, counted as 16 hours until it is fixed on the Attendance page.</p>') : ''}
-    <h2>${cafeUI.t('Payments and cash out by payment date', 'المدفوعات والسحب حسب تاريخ السداد')}</h2>${table(
+    <h2>${say('Payments and cash out by payment date', 'المدفوعات والسحب حسب تاريخ السداد')}</h2>${table(
       [tr('Day'), tr('Category'), tr('Note'), tr('Paid from'), ExpenseUI.recorder(), tr('>Amount')],
       [
         ...payments.map((e) =>
@@ -287,7 +272,7 @@ function reportDetails(d) {
       ],
       tr('No expenses in these dates.')
     )}
-    <p class="muted">${cafeUI.t('This list includes stock payments, transfers, withdrawals and refunds. See Profit & loss for the costs charged to this period.', 'تشمل القائمة سداد المشتريات والتحويلات والسحوبات والمرتجعات. راجع الأرباح والخسائر لتكاليف الفترة.')}</p>
+    <p class="muted">${say('This list includes stock payments, transfers, withdrawals and refunds. See Profit & loss for the costs charged to this period.', 'تشمل القائمة سداد المشتريات والتحويلات والسحوبات والمرتجعات. راجع الأرباح والخسائر لتكاليف الفترة.')}</p>
     <h2>Stock deliveries</h2>${table(
       [tr('Day'), tr('Supplier'), tr('Items'), tr('Paid?'), tr('>Cost')],
       d.deliveries.map((p) =>
@@ -351,9 +336,6 @@ const METHOD_LABEL = {
   get other() {
     return transferLabel();
   },
-  talabat: tr('Delivery (collected by platform)'),
-  talabat_cash: tr('Delivery (cash)'),
-  talabat_online: tr('Delivery (online — bank transfer / wallet)'),
   payroll: tr('Staff tab (off salary)'),
   mixed: tr('Split (cash + card…)'),
 };

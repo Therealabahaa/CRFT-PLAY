@@ -3,28 +3,14 @@
 // Restore an order, request approval and serialize lines for edits and new orders.
 // ✏️ Edit order: the order's lines go into the POS cart; the cashier changes them (add, remove, more, fewer) and saves
 async function editOrder(o) {
-  if (
-    cafeUI.direct() &&
-    !(await confirmBox(
-      cafeUI.t(
-        'Discard the current delivery and edit this order?',
-        'هل تريد مسح طلب التوصيل الحالي وتعديل هذا الطلب؟'
-      ),
-      tr('Replace')
-    ))
-  )
-    return;
   await loadMenu(true);
   posReset();
   const paid = o.payment_status === 'paid' && o.payment_method !== 'payroll';
   Object.assign(pos, {
     type: o.type,
-    platformId: o.platform_id,
-    channel: o.channel === 'talabat' ? 'talabat' : 'store',
     staff: false,
     dtype: o.discount_type === 'percent' ? 'percent' : 'amount',
     dval: o.discount_value || 0,
-    offerItems: o.offer_items || null,
     note: o.note || '',
     q: '',
     cat: 'all',
@@ -32,8 +18,6 @@ async function editOrder(o) {
       rules: JSON.parse(o.promo_rules || '[]'),
       taxRate: o.tax_rate,
       taxIncl: o.tax_incl,
-      commissionRate: o.commission_rate,
-      platformName: o.platform_name,
       id: o.id,
       number: o.number,
       paid,
@@ -50,30 +34,24 @@ async function editOrder(o) {
           size: i.size,
           options: i.options.map((x) => x.name),
           note: i.note,
-          grams: i.grams,
         }),
         qty: i.qty,
       })),
     },
-    tpay: { talabat_cash: 'cash', talabat_online: 'online' }[o.payment_method] || 'card',
   });
   for (const i of o.items) {
     const it = state.menu.items.find((x) => x.id === i.item_id),
       opts = i.options.map((x) => x.name);
-    if (it && (!it.by_weight || i.grams)) {
+    if (it) {
       const size = it.sizes?.length ? (sizeOf(it, i.size) || it.sizes[0]).name : '';
-      pos.cart.push({
-        ...cartLine(it, opts, i.note || '', i.qty, size, it.by_weight ? i.grams : 0, !!i.staff),
-        to_go: !!i.to_go,
-      });
+      pos.cart.push(cartLine(it, opts, i.note || '', i.qty, size, !!i.staff));
       continue;
     }
     pos.cart.push({
-      key: [i.item_id, i.size || '', opts.join(','), i.note || '', i.grams || 0].join('|'),
+      key: [i.item_id, i.size || '', opts.join(','), i.note || ''].join('|'),
       item_id: i.item_id,
       name: i.name,
       size: i.size || '',
-      grams: i.grams || 0,
       options: opts,
       note: i.note || '',
       qty: i.qty,
@@ -130,10 +108,8 @@ async function approvalModal(text) {
 // Creation and editing send the same line fields. Omit staff for regular sales.
 const serializePosItem = (line) => ({
   item_id: line.item_id,
-  to_go: !!line.to_go,
   qty: line.qty,
   size: line.size || '',
-  grams: line.grams || 0,
   options: line.options,
   note: line.note,
   ...(line.staff ? { staff: true } : {}),
@@ -141,12 +117,12 @@ const serializePosItem = (line) => ({
 
 async function saveOrderEdit() {
   const e = pos.edit,
-    t = cartTotals(),
-    tal = pos.channel === 'talabat';
+    t = cartTotals();
   const body = {
     items: pos.cart.map(serializePosItem),
     note: pos.note,
-    ...(tal ? {} : { discount_type: pos.dtype, discount_value: pos.dval }),
+    discount_type: pos.dtype,
+    discount_value: pos.dval,
     ...(e.paid && e.method !== e.was ? { method: e.method } : {}),
   };
   const now = new Map();
@@ -156,7 +132,7 @@ async function saveOrderEdit() {
   if ((takenOff || lower) && !hasPerm('refunds') && !isWaiter()) {
     const a = await approvalModal(
       takenOff
-        ? ui`The barista has already started this order. Taking something off needs the owner or a manager — what was taken off is counted as waste.${lower ? ui` <b>${money(e.before - Math.max(0, t.total - e.loyalty))}</b> goes back to the customer.` : ''}`
+        ? ui`The buffet has already started this order. Taking something off needs the owner or a manager — what was taken off is counted as waste.${lower ? ui` <b>${money(e.before - Math.max(0, t.total - e.loyalty))}</b> goes back to the customer.` : ''}`
         : ui`The new total is lower, so <b>${money(e.before - Math.max(0, t.total - e.loyalty))}</b> goes back to the customer. The owner or a manager approves it with their password.`
     );
     if (!a) return;
@@ -164,35 +140,31 @@ async function saveOrderEdit() {
   }
   const r = await api(`/api/orders/${e.id}/items`, 'PUT', body);
   posReset();
-  pos.channel = 'store';
   drawItems();
   drawCart();
   await loadMenu(true);
   drawItems();
-  const held = r.prep === 'held'; // ⏸ still on hold: its ticket prints when it is sent
   if (isWaiter()) {
     toast(
-      held
-        ? ui`Order ${orderNo(r.number)} changed ✔ — still on hold`
-        : ui`Order ${orderNo(r.number)} changed ✔ — a new barista ticket was sent`
+      ui`Order ${orderNo(r.number)} changed ✔ — a new buffet ticket was sent`
     );
     return go('tables');
   }
   const d = r.difference,
-    cash = ['cash', 'talabat_cash'].includes(r.payment_method);
+    cash = r.payment_method === 'cash';
   if (cash && (d || e.method !== e.was)) kickDrawer(); // money changes hands, or it was switched to cash
   const m = modal({
     title: ui`Order ${orderNo(r.number)} changed ✔`,
     body: ui`<div style="text-align:center"><div style="font-size:44px">${d > 0 ? '💵' : d < 0 ? '↩' : '✏️'}</div>
       <h2 style="margin:6px 0">${d > 0 ? ui`Collect ${money(d)} more` : d < 0 ? ui`Give back ${money(-d)}` : tr('Nothing to pay')}</h2>
-      <p class="muted">${esc(r.items.map((i) => `${i.qty}× ${i.name}`).join(', '))}<br>New total ${money(r.payment_status === 'paid' ? r.paid_total : r.total)}${d ? ui` · was ${money(r.before)}` : ''}${d ? ` · ${esc({ cash: tr('cash'), card: tr('card'), instapay: tr('InstaPay'), vodafone: tr('Vodafone Cash'), other: transferLabel(), talabat: tr('Paid through platform'), talabat_cash: tr('Delivery cash'), talabat_online: tr('Delivery transfer') }[r.payment_method] || paymentName(r.payment_method) || '')}` : ''}</p>
-      ${held ? ui('<p class="muted">⏸ Still on hold — its ticket prints when you press 🔥 Send now on the table.</p>') : '<p class="muted">🖨 ' + cafeUI.t('Updated receipt sent to the printer', 'تم إرسال الإيصال المعدل للطابعة') + '</p>'}</div>`,
-    footer: ui`<button class="btn" data-close>Close</button>${e.tab ? '' : ui('<button class="btn" id="ed-pc">🖨 Customer receipt</button>')}<button class="btn primary" id="ed-pt">🖨 Barista ticket</button>`,
+      <p class="muted">${esc(r.items.map((i) => `${i.qty}× ${i.name}`).join(', '))}<br>New total ${money(r.payment_status === 'paid' ? r.paid_total : r.total)}${d ? ui` · was ${money(r.before)}` : ''}${d ? ` · ${esc({ cash: tr('cash'), card: tr('card'), instapay: tr('InstaPay'), vodafone: tr('Vodafone Cash'), other: transferLabel() }[r.payment_method] || paymentName(r.payment_method) || '')}` : ''}</p>
+      ${'<p class="muted">🖨 ' + say('Updated receipt sent to the printer', 'تم إرسال الإيصال المعدل للطابعة') + '</p>'}</div>`,
+    footer: ui`<button class="btn" data-close>Close</button>${e.tab ? '' : ui('<button class="btn" id="ed-pc">🖨 Customer receipt</button>')}<button class="btn primary" id="ed-pt">🖨 Buffet ticket</button>`,
   });
-  showCafePrinter(m.el, r.id);
+  showTillPrinter(m.el, r.id);
   const pr = (which) => safe(() => printSale({ ...r, edited: true }, which));
   if ($('#ed-pc', m.el)) $('#ed-pc', m.el).onclick = pr('customer');
   $('#ed-pt', m.el).onclick = pr('ticket');
-  cafeUI.checkChangePrinting(r);
+  checkChangePrinting(r);
   showStockWarnings(r);
 }

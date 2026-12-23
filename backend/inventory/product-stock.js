@@ -126,15 +126,13 @@ module.exports = function productStock({
         db.prepare('UPDATE ingredients SET product_id = ?, active = 1 WHERE id = ?').run(id, same.id);
         g = same;
       } else {
-        // ⚖️ sold by weight: the stock is in grams and bought by the kg ("bought" and the costs typed are per kg)
-        const kg = it.by_weight ? 1000 : 1,
-          pu = it.by_weight ? 'kg' : 'Piece';
+        const pu = 'Piece';
         const gid = Number(
           db
             .prepare(
               `INSERT INTO ingredients(name, unit, stock, min_stock, cost, purchase_unit, purchase_size, product_id) VALUES (?,?,0,?,0,?,?,?)`
             )
-            .run(it.name, it.by_weight ? 'g' : 'pcs', min * kg, pu, kg, id).lastInsertRowid
+            .run(it.name, 'pcs', min, pu, 1, id).lastInsertRowid
         );
         if (bought > 0 && totalPaid > 0) {
           recordPurchase(
@@ -145,7 +143,7 @@ module.exports = function productStock({
                   purchase_unit: pu,
                   expiry: body.expiry,
                   purchase_qty: bought,
-                  size: kg,
+                  size: 1,
                   total_cost: totalPaid,
                 },
               ],
@@ -157,7 +155,7 @@ module.exports = function productStock({
         } else if (bought > 0)
           moveStock({
             ingredient_id: gid,
-            change: bought * kg,
+            change: bought,
             expiry: body.expiry,
             type: 'initial',
             note: 'Opening stock',
@@ -166,27 +164,25 @@ module.exports = function productStock({
         g = { id: gid };
       }
     }
-    const kg = it.by_weight ? 1000 : 1; // ⚖️ a weight item: min stock and cost are typed per kg, kept per gram
     db.prepare('UPDATE ingredients SET name = ?, min_stock = ?, active = 1 WHERE id = ?').run(
       it.name,
-      min * kg,
+      min,
       g.id
     );
     if (!purchased) {
       // cost per item: total ÷ how many, or a cost typed directly when editing
-      const c0 = hasTotal
-          ? bought > 0
-            ? totalPaid / bought
-            : null
-          : body.cost !== undefined
-            ? num(body.cost)
-            : null,
-        c = c0 === null ? null : c0 / kg;
+      const c = hasTotal
+        ? bought > 0
+          ? totalPaid / bought
+          : null
+        : body.cost !== undefined
+          ? num(body.cost)
+          : null;
       if (c !== null)
         db.prepare('UPDATE ingredients SET cost = ? WHERE id = ?').run(Math.round(c * 1e6) / 1e6, g.id);
     }
     db.prepare('DELETE FROM recipes WHERE item_id = ?').run(id);
-    db.prepare('INSERT INTO recipes(item_id, ingredient_id, qty) VALUES (?,?,?)').run(id, g.id, kg);
+    db.prepare('INSERT INTO recipes(item_id, ingredient_id, qty) VALUES (?,?,?)').run(id, g.id, 1);
     db.prepare(`UPDATE items SET inventory_mode = 'simple' WHERE id = ?`).run(id);
     return g.id;
   }

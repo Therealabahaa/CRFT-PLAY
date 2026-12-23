@@ -42,9 +42,9 @@ module.exports = function createActivityReports({ db, inDays, currencyDigits, ro
   // Bind the reporting window here. The overview calls each query in response-field order.
   function activityFor(from, to) {
     // Free orders have a fulfilment time, but no payment or tax.
-    const completedOrders = `SELECT paid_at recorded_at, paid_total, tax FROM orders
+    const completedOrders = `SELECT paid_at recorded_at, paid_total, tax, EXISTS (SELECT 1 FROM play_sessions s WHERE s.order_id = orders.id) play FROM orders
     WHERE payment_status='paid' AND ${inDays('paid_at')}
-    UNION ALL SELECT created_at, 0, 0 FROM staff_drinks WHERE ${inDays('created_at')}`;
+    UNION ALL SELECT created_at, 0, 0, 0 FROM staff_drinks WHERE ${inDays('created_at')}`;
 
     return {
       staffDrinks() {
@@ -61,7 +61,7 @@ module.exports = function createActivityReports({ db, inDays, currencyDigits, ro
       byDay() {
         return db
           .prepare(
-            `SELECT date(o.recorded_at, 'localtime') d, COUNT(*) orders, ROUND(SUM(o.paid_total - o.tax), ${currencyDigits()}) sales FROM (${completedOrders}) o GROUP BY d ORDER BY d`
+            `SELECT date(o.recorded_at, 'localtime') d, COUNT(*) orders, ROUND(SUM(o.paid_total - o.tax), ${currencyDigits()}) sales, ROUND(SUM(CASE WHEN o.play THEN o.paid_total - o.tax ELSE 0 END), ${currencyDigits()}) play FROM (${completedOrders}) o GROUP BY d ORDER BY d`
           )
           .all(from, to, from, to);
       },
@@ -69,7 +69,7 @@ module.exports = function createActivityReports({ db, inDays, currencyDigits, ro
       byHour() {
         return db
           .prepare(
-            `SELECT CAST(strftime('%H', o.recorded_at, 'localtime') AS INTEGER) h, COUNT(*) orders, ROUND(SUM(o.paid_total - o.tax), ${currencyDigits()}) sales FROM (${completedOrders}) o GROUP BY h ORDER BY h`
+            `SELECT CAST(strftime('%H', o.recorded_at, 'localtime') AS INTEGER) h, COUNT(*) orders, ROUND(SUM(o.paid_total - o.tax), ${currencyDigits()}) sales, ROUND(SUM(CASE WHEN o.play THEN o.paid_total - o.tax ELSE 0 END), ${currencyDigits()}) play FROM (${completedOrders}) o GROUP BY h ORDER BY h`
           )
           .all(from, to, from, to);
       },
@@ -99,14 +99,6 @@ module.exports = function createActivityReports({ db, inDays, currencyDigits, ro
           }));
       },
 
-      heat() {
-        return db
-          .prepare(
-            `SELECT CAST(strftime('%w', o.recorded_at, 'localtime') AS INTEGER) dow, CAST(strftime('%H', o.recorded_at, 'localtime') AS INTEGER) h, COUNT(*) orders, ROUND(SUM(o.paid_total - o.tax), ${currencyDigits()}) sales, COUNT(DISTINCT date(o.recorded_at, 'localtime')) days_open
-      FROM (${completedOrders}) o GROUP BY dow, h`
-          )
-          .all(from, to, from, to);
-      },
     };
   }
 

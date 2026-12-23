@@ -8,19 +8,19 @@
 
   // t0 = GET /api/tables/:id — its .room says whether a clock is running there
   loungeUI.panel = t0 => {
-    const r = t0.room, s = r?.session, till = can(['cashier']);
+    const r = t0.room, s = r?.session, till = can(['cashier']), clock = able('rooms_clock');
     if (!r) return '';
     loungeUI.data.pricing = r.pricing;
     loungeUI.data.skew = r.now - Date.now();
     if (!s) return `<div class="lg-panel" data-status="bill"><div><b>${t('The clock is stopped', 'الوقت متوقف')}</b>${r.last ? `<small>${t('Played', 'لعبوا')} ${short(r.last.minutes)} · ${money(r.last.amount)}</small>` : `<small>${perHour(r.rate)}</small>`}</div>
-      <span class="row wrap">${r.last && till ? `<button class="btn small" id="lc-reopen">↩ ${t('Continue the clock', 'كمّل الوقت')}</button>` : ''}<button class="btn small" id="lc-start">▶ ${t('Start on this bill', 'ابدأ على نفس الفاتورة')}</button></span></div>`;
+      <span class="row wrap">${r.last && till ? `<button class="btn small" id="lc-reopen">↩ ${t('Continue the clock', 'كمّل الوقت')}</button>` : ''}${clock ? `<button class="btn small" id="lc-start">▶ ${t('Start on this bill', 'ابدأ على نفس الفاتورة')}</button>` : ''}</span></div>`;
     const p = price(s);
     return `<div class="lg-panel" data-status="${isUp(s) ? 'up' : s.status === 'paused' ? 'paused' : 'playing'}">
       <div><span class="lg-clock" data-clock="${t0.id}">${long(p.minutes)}</span><small>${s.status === 'paused' ? t('Paused', 'متوقف مؤقتًا') + ' · ' : ''}<span data-left="${t0.id}">${leftText(s)}</span> · ${t('from', 'من')} ${time(s.started_at)}${s.customer_name ? ' · ' + esc(s.customer_name) : ''}${s.package_name ? ' · ' + esc(s.package_name) : ''}</small></div>
       <div class="lg-money"><small>${t('Time', 'الوقت')}</small><b data-amount="${t0.id}">${money(p.amount)}</b></div>
       <div class="row wrap lg-acts">${till ? `<button class="btn primary" id="lc-stop">⏹ ${t('Stop & pay', 'اقفل وحصّل')}</button>` : ''}
-        ${s.status === 'paused' ? `<button class="btn" id="lc-resume">▶ ${t('Continue', 'كمّل')}</button>` : `<button class="btn" id="lc-pause">⏸ ${t('Pause', 'إيقاف مؤقت')}</button>`}
-        <button class="btn" id="lc-time">⏱ ${t('Change time', 'تغيير الوقت')}</button>
+        ${!clock ? '' : s.status === 'paused' ? `<button class="btn" id="lc-resume">▶ ${t('Continue', 'كمّل')}</button>` : `<button class="btn" id="lc-pause">⏸ ${t('Pause', 'إيقاف مؤقت')}</button>`}
+        ${clock ? `<button class="btn" id="lc-time">⏱ ${t('Change time', 'تغيير الوقت')}</button>` : ''}
         ${till && able('move_tables') ? `<button class="btn" id="lc-move">⇄ ${t('Another room', 'أوضة تانية')}</button>` : ''}
         ${till && able('cancel_orders') ? `<button class="btn danger" id="lc-cancel">${t('Cancel time', 'إلغاء الوقت')}</button>` : ''}</div></div>`;
   };
@@ -83,11 +83,13 @@
       body: `<p class="muted" style="margin-top:0">${t('Played', 'لعبوا')} ${short(played)}${planned ? ` · ${t('agreed', 'المتفق عليه')} ${short(planned)}` : ''}</p>
         <div class="chips" style="margin-bottom:12px">${[15, 30, 60].map(n => `<div class="chip" data-add="${n}">+ ${short(n)}</div>`).join('')}<div class="chip" data-add="open">${t('Open time', 'وقت مفتوح')}</div></div>
         <div class="field"><label>${t('Total minutes (0 = open time)', 'إجمالي الدقايق (٠ = وقت مفتوح)')}</label><input name="total" type="number" min="0" max="1440" step="5" value="${planned}" style="width:110px"></div>
-        <div class="field"><label>${t('Customer’s name', 'اسم العميل')}</label><input name="who" maxlength="60" value="${esc(s.customer_name)}"></div>`,
+        ${planOk('pro') && !s.customer_id ? loungeUI.guestFields(s.customer_name) : `<div class="field"><label>${t('Customer’s name', 'اسم العميل')}</label><input name="who" maxlength="60" value="${esc(s.customer_name)}"></div>`}`,
       footer: `<button class="btn" data-close>${tr('Cancel')}</button><button class="btn primary" id="lt-ok">${tr('Save')}</button>`,
     });
     m.el.addEventListener('click', e => { const c = e.target.closest('[data-add]'); if (c) $('[name=total]', m.el).value = c.dataset.add === 'open' ? 0 : (Number(val(m.el, 'total')) || Math.ceil(played)) + Number(c.dataset.add); });
-    $('#lt-ok', m.el).onclick = safe(async () => { await post(t0, 'change', { planned_minutes: val(m.el, 'total'), customer_name: val(m.el, 'who') }); m.close(); await loungeUI.watch(); await reopen(t0.id, parent); });
+    const phone = $('[name=phone]', m.el); // started without details: they can still be saved while they play
+    if (phone) loungeUI.guestSearch(m);
+    $('#lt-ok', m.el).onclick = safe(async () => { await post(t0, 'change', { planned_minutes: val(m.el, 'total'), customer_name: val(m.el, 'who'), ...(phone ? { customer_phone: phone.value } : {}) }); m.close(); await loungeUI.watch(); await reopen(t0.id, parent); });
   }
 
   // two ways to leave a room: the game goes on somewhere else, or it ends here and everything goes on another room's bill

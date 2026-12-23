@@ -26,7 +26,7 @@ ipcMain.handle('kur:pickFolder', async e => {
 // "Open a data file…" (Settings → Data & backup): the Windows "open a file" window, for a play.db or a backup brought to this PC.
 // Only the path goes back; the server checks the file (manager only) and switches to it after crft Play restarts.
 ipcMain.handle('kur:pickDatabase', async e => {
-  if (!fromCafeWindow(e)) return '';
+  if (!fromAppWindow(e)) return '';
   const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), { title: 'Choose the crft Play data file (play.db or a backup)', buttonLabel: 'Open this data',
     defaultPath: app.getPath('downloads'), properties: ['openFile'], filters: [{ name: 'crft Play data (*.db)', extensions: ['db'] }, { name: 'All files', extensions: ['*'] }] });
   return r.canceled ? '' : (r.filePaths[0] || '');
@@ -76,28 +76,28 @@ function recoveryIdentity() {
   return claims?.app === 'play' && claims.machine === machine && Number.isSafeInteger(claims.account) && claims.account > 0
     ? { accountId: claims.account, token, machine } : null;
 }
-function fromCafeWindow(e) {
+function fromAppWindow(e) {
   return !!win && !win.isDestroyed() && e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame
     && new URL(e.senderFrame.url).origin === `http://127.0.0.1:${PORT}`;
 }
 ipcMain.handle('kur:ownerRecoveryAvailable', e => {
-  if (!fromCafeWindow(e)) return false;
+  if (!fromAppWindow(e)) return false;
   const identity = recoveryIdentity();
   return !!identity && !!recoveryStore?.boundToAccount(identity.accountId);
 });
 ipcMain.handle('kur:recoverOwner', async (e, input) => {
-  if (!fromCafeWindow(e) || !recoveryStore) return 'unavailable';
+  if (!fromAppWindow(e) || !recoveryStore) return 'unavailable';
   if (recoveryBusy) return 'busy';
   recoveryBusy = true;
   try {
-    return await recoverOwner(input, () => fromCafeWindow(e) ? recoveryIdentity() : null,
+    return await recoverOwner(input, () => fromAppWindow(e) ? recoveryIdentity() : null,
       account.verifyCafeOwner, recoveryStore);
   } finally { recoveryBusy = false; }
 });
 ipcMain.handle('kur:licenseId', () => lic.machineId());
 ipcMain.handle('kur:licenseState', () => ({ ...licState(), packaged: app.isPackaged, version: app.getVersion() }));
 ipcMain.handle('kur:checkUpdates', async e => {
-  if (!fromCafeWindow(e) || !app.isPackaged || !licensed()) return;
+  if (!fromAppWindow(e) || !app.isPackaged || !licensed()) return;
   await startUpdater()?.check();
 });
 function fromActivationWindow(e) {

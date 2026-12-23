@@ -49,7 +49,7 @@ async function tgLogCard(card) {
 async function waCard(card) {
   const wa = await api('/api/whatsapp');
   card.innerHTML = ui`<h3 style="margin-bottom:6px">✈️ Telegram — alerts and the owners' bot</h3>
-    <p class="muted" style="font-size:13px;margin:0 0 12px">The café's Telegram bot sends the owners a message when stock runs low and when something important happens, answers questions (stock, shifts, reports, PDFs) and makes changes you confirm. Use your own chat with the bot, or a group with the owners in it.</p>
+    <p class="muted" style="font-size:13px;margin:0 0 12px">The lounge's Telegram bot sends the owners a message when stock runs low and when something important happens, answers questions (stock, shifts, reports, PDFs) and makes changes you confirm. Use your own chat with the bot, or a group with the owners in it.</p>
     ${waReadyUi(wa) ? '' : ui`<div class="existing" style="margin-bottom:12px;font-size:13px"><b>Set up (once, 3 minutes, free):</b> 1) In Telegram search for <b>@BotFather</b>, send <b>/newbot</b> and follow the steps — it gives you a <b>token</b>; paste it below. 2) Open your new bot and press <b>Start</b> — or, for a group, add the bot to the group, make it an <b>admin</b> and send <b>/start</b> there. 3) Press <b>Find my chat</b> — the chat id fills in by itself. 4) Save, then Send a test message.</div>`}
     <div class="field"><label>Bot token</label><input name="telegram_token" type="password" autocomplete="off" placeholder="${wa.telegram_token_set ? tr('Saved ✓ (type to replace)') : tr('123456789:AA...')}"></div>
     <div class="row" style="align-items:end;gap:8px"><div class="field grow"><label>Chat id <span class="muted">(a group's id starts with −)</span></label><input name="telegram_chat" autocomplete="off" value="${esc(wa.telegram_chat || '')}"></div><button class="btn" type="button" id="tg-find" style="margin-bottom:14px">Find my chat</button></div>
@@ -69,7 +69,7 @@ async function waCard(card) {
               (r) =>
                 `<div class="row spread" style="padding:4px 0;border-bottom:1px solid var(--line);font-size:13px;gap:10px"><span>${r.ok ? '✅' : '❌'} ${esc(
                   (r.text || '')
-                    .replace(/^☕ [^\n]*\n/, '')
+                    .replace(/^(?:☕|🎮) [^\n]*\n/, '')
                     .split('\n')[0]
                     .slice(0, 60)
                 )}${r.ok ? '' : `<br><small style="color:var(--bad)">${esc(r.error || '')}</small>`}</span><small class="muted nowrap">${esc(fmtDT(r.created_at))}</small></div>`

@@ -13,8 +13,6 @@ const core = [
   'clock',
   'attendance-pay',
   'revoke',
-  'delivery',
-  'cafe-service',
   'customers',
   'dashboard',
   'receipt-choice',
@@ -27,16 +25,19 @@ const core = [
   'waiters',
   'permissions',
   'recipes',
-  'restaurant',
-  'restaurant-fixes',
-  'weight-vat-shifts',
+  'service-charge',
+  'table-bills',
+  'vat-shifts',
   'devices',
   'roles',
-  'market',
   'continuity',
   'menu-sync',
+  'offers',
+  'order-integrity',
+  'payment-integrity',
+  'frontend-assets',
 ];
-const ui = ['settings-home', 'cafe-ui'];
+const ui = ['settings-home', 'till-ui', 'lounge-ui'];
 const mode = process.argv[2] || '--core';
 const groups = {
   '--core': core,

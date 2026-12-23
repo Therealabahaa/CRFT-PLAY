@@ -5,9 +5,6 @@ function salesMethodName(id) {
   return (
     {
       cash: tr('Cash'),
-      talabat: tr('Paid through platform'),
-      talabat_online: tr('Delivery transfer'),
-      talabat_cash: tr('Delivery cash'),
       payroll: tr('Staff tab (off salary)'),
     }[id] || paymentName(id)
   );
@@ -16,9 +13,6 @@ function salesMethodOptions(selected) {
   const ids = [
     'cash',
     ...state.settings.payment_methods.filter((m) => m.active || m.used || m.legacy).map((m) => m.id),
-    'talabat_cash',
-    'talabat_online',
-    'talabat',
     'payroll',
     ...(state.settings.shift_payments === '1' || state.settings.has_shift_payments ? ['shift'] : []),
   ];
@@ -56,13 +50,7 @@ const ordersUI = {
   shift: null,
 }; // shift: { id, user_name, opened_at, closed_at } when "Last shift" is chosen
 const orderKind = (o) =>
-  o.type === 'delivery'
-    ? cafeUI.own()
-    : o.channel === 'talabat'
-      ? tr('Delivery')
-      : o.type === 'dine_in'
-        ? tr('Dine in')
-        : tr(isSupermarket() ? 'In-store' : 'Takeaway');
+  tr(o.type === 'dine_in' ? 'Room' : 'Quick sale');
 // 👤 what the staff took in a period (Reports and Sales): item by item, how many, what they paid and how much less than a customer
 function staffTable(list) {
   const sum = (k) => list.reduce((a, x) => a + x[k], 0),
@@ -76,17 +64,12 @@ const staffPill = (o) => (o.staff_sale ? pill('unpaid', tr('👤 Staff sale')) +
 const kindPill = (o) =>
   o.staff_drink
     ? pill('new', tr('Employee') + ' · ' + o.guest_name)
-    : pill(o.type === 'dine_in' && o.channel !== 'talabat' ? 'new' : 'preparing', orderKind(o));
+    : pill(o.type === 'dine_in' ? 'new' : 'preparing', orderKind(o));
 const salesChannels = () => [
   ['all', tr('All sales')],
   ...(state.settings.staff_drinks_on === '0' ? [] : [['staff_drink', '☕ ' + tr('Free drinks')]]),
-  ['store', '☕ ' + tr('Dine in + Takeaway')],
-  ['dine_in', '🍽 ' + tr('Dine in')],
-  ['takeaway', '🥡 ' + tr('Takeaway')],
-  ['talabat', cafeUI.on('own_delivery_on') ? '🛵 ' + tr('Delivery platforms') : tr('🛵 Delivery')],
-  ...(cafeUI.on('own_delivery_on') || state.settings.delivery_pending
-    ? [['delivery', '🛵 ' + cafeUI.own()]]
-    : []),
+  ['dine_in', '🎮 ' + say('Rooms', 'الأوض')],
+  ['takeaway', '🛒 ' + tr('Quick sale')],
 ];
 const ymd = (d) => d.toLocaleDateString('sv');
 const SALES_PRESETS = [

@@ -19,7 +19,6 @@ module.exports = function refunds({
   can,
   returnLine,
   recalc,
-  getPlatform,
   reporting,
 }) {
   const approvers = () =>
@@ -103,13 +102,9 @@ module.exports = function refunds({
       loyalty = Math.min(o.loyalty_discount, n.total);
     const due = Math.min(roundMoney(n.total - loyalty), o.paid_total),
       amount = roundMoney(o.paid_total - due); // an offer that no longer applies never costs the customer more than they paid
-    const commission =
-      o.channel === 'talabat'
-        ? roundMoney((due * (o.commission_rate ?? getPlatform(o.platform_id).commission)) / 100)
-        : 0;
     db.prepare(
-      'UPDATE orders SET loyalty_discount = ?, paid_total = ?, tendered = ?, change_given = 0, commission = ? WHERE id = ?'
-    ).run(loyalty, due, roundMoney(due + o.tip), commission, id);
+      'UPDATE orders SET loyalty_discount = ?, paid_total = ?, tendered = ?, change_given = 0 WHERE id = ?'
+    ).run(loyalty, due, roundMoney(due + o.tip), id);
     if (o.customer_id)
       db.prepare('UPDATE customers SET total_spent = MAX(0, total_spent - ?) WHERE id = ?').run(
         amount,

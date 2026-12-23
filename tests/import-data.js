@@ -6,7 +6,7 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
 
 const ROOT = path.join(__dirname, '..');
-const TMP = path.join(__dirname, 'tmp', 'import-' + crypto.randomBytes(4).toString('hex'));
+const TMP = path.join(require('node:os').tmpdir(), 'crft-play-tests', 'import-' + crypto.randomBytes(4).toString('hex'));
 const OLD = path.join(TMP, 'old-pc'), NEW = path.join(TMP, 'new-pc'), DOWNLOADS = path.join(TMP, 'Downloads');
 const PORT = 41000 + Math.floor(Math.random() * 400), API = `http://127.0.0.1:${PORT}`;
 const RESTART = path.join(TMP, 'fake-restart.js'), RESTARTED = path.join(TMP, 'restarted');
@@ -36,9 +36,9 @@ async function main() {
 
   console.log('\nThe old PC');
   let T = await start(OLD, false);
-  await api('PUT', '/api/settings', { cafe_name: 'Old PC Café' }, T);
+  await api('PUT', '/api/settings', { cafe_name: 'Old PC Lounge' }, T);
   const item = await api('POST', '/api/items', { name: 'Old PC Latte', price: 50 }, T);
-  check('a café with its own name and menu', item.status === 200, JSON.stringify(item.data));
+  check('a lounge with its own name and menu', item.status === 200, JSON.stringify(item.data));
   server.kill('SIGKILL'); await sleep(500); // still open when copied: the latest changes are only in play.db-wal
   for (const f of ['play.db', 'play.db-wal']) if (fs.existsSync(path.join(OLD, f))) fs.copyFileSync(path.join(OLD, f), path.join(DOWNLOADS, f));
   const downloaded = path.join(DOWNLOADS, 'play.db'), before = fs.readFileSync(downloaded);
@@ -51,7 +51,7 @@ async function main() {
 
   console.log('\nThe new PC (desktop app)');
   T = await start(NEW, true);
-  await api('PUT', '/api/settings', { cafe_name: 'New PC Café' }, T);
+  await api('PUT', '/api/settings', { cafe_name: 'New PC Lounge' }, T);
   r = await api('POST', '/api/data/import', { file: downloaded });
   check('signed out: refused', r.status === 401 || r.status === 403, String(r.status));
   const text = path.join(DOWNLOADS, 'notes.db'); fs.writeFileSync(text, 'this is not a database, just some text that is long enough '.repeat(200));
@@ -65,10 +65,10 @@ async function main() {
   check('nothing chosen yet: "apply" is refused', r.status === 400, JSON.stringify(r.data));
 
   r = await api('POST', '/api/data/import', { file: downloaded }, T);
-  check('the downloaded play.db is checked and described', r.status === 200 && r.data?.theirs?.cafe_name === 'Old PC Café' && r.data?.theirs?.items >= 1, JSON.stringify(r.data));
-  check('…next to what is on this PC now', r.data?.ours?.cafe_name === 'New PC Café', JSON.stringify(r.data?.ours));
+  check('the downloaded play.db is checked and described', r.status === 200 && r.data?.theirs?.cafe_name === 'Old PC Lounge' && r.data?.theirs?.items >= 1, JSON.stringify(r.data));
+  check('…next to what is on this PC now', r.data?.ours?.cafe_name === 'New PC Lounge', JSON.stringify(r.data?.ours));
   check('…the downloaded file itself is untouched', fs.readFileSync(downloaded).equals(before) && !fs.existsSync(downloaded + '-shm'));
-  check('…and nothing is switched yet', !fs.existsSync(path.join(NEW, 'import-pending.db')) && (await api('GET', '/api/public/info')).data?.name === 'New PC Café');
+  check('…and nothing is switched yet', !fs.existsSync(path.join(NEW, 'import-pending.db')) && (await api('GET', '/api/public/info')).data?.name === 'New PC Lounge');
 
   r = await api('POST', '/api/data/import/apply', {}, T);
   check('"Open this data": what was here is saved as a before-import backup', r.status === 200 && /^before-import-/.test(r.data?.backup) && fs.existsSync(path.join(NEW, 'backups', r.data.backup)), JSON.stringify(r.data));
@@ -78,14 +78,14 @@ async function main() {
   console.log('\nAfter the restart');
   T = await start(NEW, true);
   check('the old PC\'s staff sign in', !!T);
-  check('the café is the old PC\'s', (await api('GET', '/api/public/info')).data?.name === 'Old PC Café');
+  check('the lounge is the old PC\'s', (await api('GET', '/api/public/info')).data?.name === 'Old PC Lounge');
   const menu = await api('GET', '/api/menu', undefined, T);
   check('…with its menu, including what was only in its -wal file', (menu.data?.items || []).some(i => i.name === 'Old PC Latte'), JSON.stringify(menu.data).slice(0, 200));
   check('no leftover import files', !['import-pending.db', 'import-staged.db', 'import-check.db'].some(f => fs.existsSync(path.join(NEW, f))));
   const backup = fs.readdirSync(path.join(NEW, 'backups')).find(f => f.startsWith('before-import-'));
   const { DatabaseSync } = require('node:sqlite');
   const b = new DatabaseSync(path.join(NEW, 'backups', backup), { readOnly: true });
-  check('the before-import backup really holds the new PC\'s earlier data', b.prepare(`SELECT value FROM settings WHERE key = 'cafe_name'`).get()?.value === 'New PC Café');
+  check('the before-import backup really holds the new PC\'s earlier data', b.prepare(`SELECT value FROM settings WHERE key = 'cafe_name'`).get()?.value === 'New PC Lounge');
   b.close();
 }
 

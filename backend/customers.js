@@ -2,7 +2,9 @@
 
 const { HttpError, num, str } = require('./validation');
 
-module.exports = function registerCustomers({ db, route, messageText, getSettings, can }) {
+module.exports = function registerCustomers({ db, route, messageText, getSettings, can, able, planAllows }) {
+  const isLounge = () => getSettings().business_type === 'lounge';
+  const say = (en, ar) => (getSettings().language === 'ar' ? ar : en);
   const digits = (value) => String(value ?? '').replace(/[٠-٩۰-۹]/g, (d) => String(d.charCodeAt(0) & 15));
   function phoneKey(value, currency) {
     let phone = digits(value).replace(/[\s()+.-]/g, '');
@@ -31,12 +33,30 @@ module.exports = function registerCustomers({ db, route, messageText, getSetting
     return legacy.get(currency, phone);
   }
 
-  route('POST', '/api/pos/customer-match', ['cashier'], ({ body }) => {
+  // 🎮 Everyone's visits: the days they played in a room or bought something at the counter. at = when, in UTC.
+  const VISITS = `SELECT customer_id, date(started_at / 1000, 'unixepoch', 'localtime') day, datetime(started_at / 1000, 'unixepoch') at, minutes
+      FROM play_sessions WHERE customer_id IS NOT NULL AND cancelled = ''
+    UNION ALL SELECT customer_id, date(created_at, 'localtime'), created_at, 0
+      FROM orders WHERE customer_id IS NOT NULL AND table_id IS NULL AND payment_status = 'paid' AND status <> 'cancelled'`;
+  const visitsOf = (id) =>
+    db
+      .prepare(
+        `SELECT COUNT(DISTINCT day) visits, COALESCE(SUM(minutes), 0) minutes, MAX(at) last_visit FROM (${VISITS}) WHERE customer_id = ?`
+      )
+      .get(id);
+
+  // At the counter the owner chooses whether to ask. Starting a room or booking one always looks the customer up.
+  route('POST', '/api/pos/customer-match', ['cashier', 'waiter'], ({ user, body }) => {
     const settings = getSettings();
-    if (settings.ask_customer_info !== '1')
+    const room = body.room === true && isLounge() && planAllows('pro');
+    if (room ? !able(user, 'rooms_clock') : user.role === 'waiter')
+      throw new HttpError(403, messageText('Not allowed for your role'));
+    if (!room && settings.ask_customer_info !== '1')
       throw new HttpError(403, messageText('Customer collection is off.'));
     const phone = phoneKey(body.phone, settings.currency);
-    const name = phone && find(phone, settings.currency)?.name;
+    const known = phone && find(phone, settings.currency);
+    const name = known?.name;
+    if (name && room) return { name, ...visitsOf(known.id) };
     if (name || !body.query) return { name: name || '' };
 
     const query = nameKey(str(body.query, 80));
@@ -60,14 +80,14 @@ module.exports = function registerCustomers({ db, route, messageText, getSetting
           WHEN instr(phone, NULLIF(?, '')) THEN 3
         END AS score FROM contacts WHERE phone <> '' AND folded <> ''
       )
-      SELECT c.name, c.phone, COUNT(o.id) purchases
+      SELECT c.name, c.phone, COUNT(o.id) purchases${room ? ', c.id' : ''}
       FROM ranked c LEFT JOIN orders o ON ${paidOrders}
       WHERE c.score IS NOT NULL
       GROUP BY c.id ORDER BY c.score, purchases DESC, c.folded, c.id LIMIT 8
     `
       )
       .all(settings.currency, query, prefix, query, prefix, query, number);
-    return { matches };
+    return { matches: room ? matches.map(({ id, ...m }) => ({ ...m, ...visitsOf(id) })) : matches };
   });
 
   route('GET', '/api/reports/customers/:id', [], ({ user, params, query }) => {
@@ -89,24 +109,15 @@ module.exports = function registerCustomers({ db, route, messageText, getSetting
         `
       SELECT l.name, COUNT(DISTINCT o.id) purchases, SUM(l.qty) qty, MAX(o.paid_at) latest
       ${paid} JOIN order_items l ON l.order_id = o.id
-      WHERE c.id = ? AND l.qty > 0 GROUP BY l.item_id, l.name
+      WHERE c.id = ? AND l.qty > 0 AND l.item_id IS NOT NULL GROUP BY l.item_id, l.name
       ORDER BY purchases DESC, qty DESC, latest DESC, l.name LIMIT 3`
-      )
-      .all(id);
-    // Only include deliveries linked to this profile. A shared phone number is not enough.
-    const addresses = db
-      .prepare(
-        `
-      SELECT d.zone, d.address FROM dispatches d JOIN orders o ON o.id = d.order_id
-      WHERE o.customer_id = ? AND o.status <> 'cancelled'
-      GROUP BY d.zone, d.address ORDER BY MAX(o.id) DESC LIMIT 12`
       )
       .all(id);
     const offset = Math.max(0, Math.trunc(num(query.offset)));
     const orders = db
       .prepare(
         `
-      SELECT o.id, o.number, o.paid_at, o.paid_total, o.type, o.channel
+      SELECT o.id, o.number, o.paid_at, o.paid_total, o.type
       ${paid} WHERE c.id = ? ORDER BY o.paid_at DESC, o.id DESC LIMIT 11 OFFSET ?`
       )
       .all(id, offset);
@@ -122,20 +133,30 @@ module.exports = function registerCustomers({ db, route, messageText, getSetting
         options: JSON.parse(line.options || '[]').map((o) => o.name),
       }));
     }
-    return { customer, favorites, addresses, orders, more };
+    if (isLounge()) Object.assign(customer, visitsOf(id));
+    return { customer, favorites, orders, more };
   });
 
   route('GET', '/api/reports/customers', [], ({ user, query }) => {
     if (!can(user, 'reports')) throw new HttpError(403, messageText('Not allowed for your role'));
     const q = digits(str(query.q, 80)).toLowerCase();
-    const order = query.sort === 'spent' ? 'spent DESC, purchases DESC' : 'purchases DESC, spent DESC';
+    const lounge = isLounge();
+    const order =
+      query.sort === 'spent'
+        ? 'spent DESC, purchases DESC'
+        : lounge && query.sort === 'hours'
+          ? 'minutes DESC, spent DESC'
+          : lounge
+            ? 'visits DESC, spent DESC'
+            : 'purchases DESC, spent DESC';
     const offset = Math.max(0, Math.trunc(num(query.offset)));
     const rows = db
       .prepare(
         `
       SELECT c.id, c.name, c.phone, COUNT(o.id) purchases, COALESCE(SUM(o.paid_total),0) spent,
-             MAX(o.paid_at) last_purchase
+             MAX(o.paid_at) last_purchase${lounge ? ', COALESCE(v.visits, 0) visits, COALESCE(v.minutes, 0) minutes, v.last_visit' : ''}
       FROM customers c LEFT JOIN orders o ON ${paidOrders}
+      ${lounge ? `LEFT JOIN (SELECT customer_id, COUNT(DISTINCT day) visits, SUM(minutes) minutes, MAX(at) last_visit FROM (${VISITS}) GROUP BY customer_id) v ON v.customer_id = c.id` : ''}
       WHERE instr(lower(c.name), ?) OR instr(c.phone, ?) OR c.phone = NULLIF(?, '')
       GROUP BY c.id ORDER BY ${order}, c.name COLLATE NOCASE, c.id LIMIT 51 OFFSET ?
     `
@@ -189,22 +210,27 @@ module.exports = function registerCustomers({ db, route, messageText, getSetting
     return { ok: true };
   });
 
-  // Runs inside the existing order transaction. A failed or cancelled checkout creates no profile.
-  // a room started for someone: their number finds them, a new number is saved with the name
-  customerForSale.byPhone = (name, given) => {
+  // A room started for someone: their number finds them, a new number is saved with the name. No number = nobody to save.
+  customerForSale.forRoom = (name, given) => {
+    if (!str(given)) return null;
     const currency = getSettings().currency,
       phone = phoneKey(given, currency);
-    if (!phone) return null;
+    if (!phone) throw new HttpError(400, say('Check the mobile number', 'راجع رقم الموبايل'));
     const match = find(phone, currency);
-    if (match) return match.id;
-    if (!str(name)) return null;
-    return Number(
+    if (match) return match;
+    if (!str(name)) throw new HttpError(400, say('A new number: write the customer’s name to save them', 'رقم جديد: اكتب اسم العميل عشان يتحفظ'));
+    const id = Number(
       db.prepare('INSERT INTO customers(name, phone) VALUES (?, ?)').run(str(name, 80), phone).lastInsertRowid
     );
+    return { id, name: str(name, 80) };
   };
+  // Runs inside the existing order transaction. A failed or cancelled checkout creates no profile.
   return customerForSale;
   function customerForSale(order, settings, source) {
     if (order.customer_declined === true) return null;
+    // drinks sent to a room belong to whoever is playing there: nobody is asked twice
+    if (order.table_id && isLounge())
+      return db.prepare("SELECT customer_id FROM play_sessions WHERE table_id = ? AND status <> 'ended'").get(Number(order.table_id))?.customer_id ?? null;
     if (
       order.customer_id &&
       db.prepare('SELECT 1 FROM customers WHERE id = ?').get(Number(order.customer_id))
@@ -212,7 +238,7 @@ module.exports = function registerCustomers({ db, route, messageText, getSetting
       return Number(order.customer_id);
     if (source !== 'pos' || settings.ask_customer_info !== '1') return null;
     if (Array.isArray(order.items) && order.items.every((line) => line?.staff === true)) return null;
-    const contact = order.type === 'delivery' ? order.delivery : order.customer_contact;
+    const contact = order.customer_contact;
     const name = typeof contact?.name === 'string' && str(contact.name, 80);
     const phone = typeof contact?.phone === 'string' && phoneKey(contact.phone, settings.currency);
     if (!name || !phone)
@@ -225,5 +251,5 @@ module.exports = function registerCustomers({ db, route, messageText, getSetting
     return Number(
       db.prepare('INSERT INTO customers(name, phone) VALUES (?, ?)').run(name, phone).lastInsertRowid
     );
-  };
+  }
 };

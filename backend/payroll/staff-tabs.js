@@ -28,7 +28,7 @@ module.exports = function staffTabs({
       db.prepare('UPDATE accounts SET user_id = ? WHERE id = ?').run(u.id, a.id);
     return a || null;
   }
-  // the open drinks on a tab, with what their ingredients cost the café when they were made (uncosted = a product without a recipe, costed as 0)
+  // the open drinks on a tab, with what their ingredients cost the lounge when they were made (uncosted = a product without a recipe, costed as 0)
   function tabDrinks(accountId) {
     return db
       .prepare(

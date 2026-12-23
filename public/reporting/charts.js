@@ -39,19 +39,36 @@ function bindTips(root) {
 
 // column chart: thin (≤24px) bars with a rounded data end, hairline grid, a few axis labels, and a tooltip + focus target per bar.
 // opt.avg: a solid hairline at the average with a small label ("typical day"), so above / below average reads at a glance
+// opt.series: names for stacked bars; each row then has parts, one number for each name, from the bottom up
+// opt.fmt: how a value is written (money when left out)
 function colChart(rows, opt = {}) {
-  const max = Math.max(0, ...rows.map((r) => r.value)),
+  const fmt = opt.fmt || repFmt,
+    max = Math.max(0, ...rows.map((r) => r.value)),
     top = niceMax(max);
   if (!top) return `<div class="empty">${opt.empty || tr('No sales in this period')}</div>`;
   const avg =
     opt.avg > 0
-      ? `<div class="avgl" style="bottom:${(opt.avg / top) * 100}%"><span>${esc(opt.avgLabel || 'average')} ${esc(repShort(opt.avg))}</span></div>`
+      ? `<div class="avgl" style="bottom:${(opt.avg / top) * 100}%"><span>${esc(opt.avgLabel || 'average')} ${esc(opt.fmt ? fmt(opt.avg) : repShort(opt.avg))}</span></div>`
       : '';
   const every = Math.max(1, Math.ceil(rows.length / 8));
+  const legend = opt.series
+    ? `<div class="legend">${opt.series.map((name, i) => `<span><i class="s${i + 1}"></i>${esc(name)}</span>`).join('')}</div>`
+    : '';
+  const parts = (r) =>
+    opt.series
+      ? r.parts.map((v, i) => (v > 0 ? `<b class="s${i + 1}" style="flex:${v}"></b>` : '')).join('')
+      : '';
+  const detail = (r) =>
+    [
+      opt.series && r.value ? opt.series.map((name, i) => name + ' ' + fmt(r.parts[i])).join(' · ') : '',
+      r.sub,
+    ]
+      .filter(Boolean)
+      .join(' · ');
   const bars = rows
     .map(
       (r) =>
-        `<div class="colw" tabindex="0" data-tip="1" data-v="${esc(repFmt(r.value))}" data-t="${esc(r.title)}" data-s="${esc(r.sub || '')}"><i class="bar" style="height:${(r.value / top) * 100}%"></i></div>`
+        `<div class="colw" tabindex="0" data-tip="1" data-v="${esc(fmt(r.value))}" data-t="${esc(r.title)}" data-s="${esc(detail(r))}"><i class="bar ${opt.series ? 'stack' : ''}" style="height:${(r.value / top) * 100}%">${parts(r)}</i></div>`
     )
     .join('');
   const xl = rows
@@ -60,11 +77,12 @@ function colChart(rows, opt = {}) {
         `<div class="xl">${i % every === 0 || (i === rows.length - 1 && (rows.length - 1) % every > every / 2) ? `<span>${esc(r.label)}</span>` : ''}</div>`
     )
     .join('');
-  return `<div class="plot"><div class="yaxis">${[1, 0.5, 0].map((f) => `<span style="bottom:${f * 100}%">${repShort(top * f)}</span>`).join('')}</div>
+  const tick = (n) => (top < 5 ? String(Math.round(n * 100) / 100) : repShort(n));
+  return `${legend}<div class="plot"><div class="yaxis">${[1, 0.5, 0].map((f) => `<span style="bottom:${f * 100}%">${tick(top * f)}</span>`).join('')}</div>
     <div class="grid"><u style="bottom:50%"></u><u style="bottom:100%"></u></div><div class="cols">${bars}</div>${avg}</div><div class="xaxis">${xl}</div>`;
 }
 // horizontal bars: one series, one colour, value (+ share) at the tip
-function hBars(rows, { total, dim } = {}) {
+function hBars(rows, { total } = {}) {
   if (!rows.length) return ui('<div class="empty" style="padding:18px">Nothing in this period</div>');
   const max = Math.max(...rows.map((r) => r.value), 1),
     sum = total ?? rows.reduce((a, r) => a + r.value, 0);
@@ -72,25 +90,13 @@ function hBars(rows, { total, dim } = {}) {
     .map(
       (
         r
-      ) => `<div class="hb"><span class="hn" title="${esc(r.label)}">${esc(r.label)}</span><span class="ht"><i style="width:${Math.max(1.5, (r.value / max) * 100)}%;${r.dim ? 'background:var(--chart-dim)' : ''}"></i></span>
+      ) => `<div class="hb"><span class="hn" title="${esc(r.label)}">${esc(r.label)}</span><span class="ht"><i style="width:${Math.max(1.5, (r.value / max) * 100)}%"></i></span>
     <span class="hv"><b>${esc(repFmt(r.value))}</b>${sum > 0 ? `<small>${pct(r.value, sum)}%</small>` : ''}</span></div>`
     )
     .join('');
 }
-function sparkline(vals) {
-  if (vals.length < 2 || !vals.some((v) => v > 0)) return '';
-  const w = 130,
-    h = 40,
-    max = Math.max(...vals),
-    pts = vals.map((v, i) => [
-      4 + (i * (w - 8)) / (vals.length - 1),
-      h - 5 - (max ? (v / max) * (h - 12) : 0),
-    ]);
-  const last = pts[pts.length - 1];
-  return `<svg class="rp-spark" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true"><polyline points="${pts.map((p) => p.map((n) => n.toFixed(1)).join(',')).join(' ')}" fill="none" stroke="var(--chart-dim)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="${last[0]}" cy="${last[1]}" r="4.5" fill="var(--chart)" stroke="var(--card)" stroke-width="2"/></svg>`;
-}
-function fillDays(from, to, byDay) {
+// every day of the period, the quiet ones too, with its income and the minutes played
+function fillDays(from, to, byDay, minutes = {}) {
   const map = new Map(byDay.map((d) => [d.d, d])),
     out = [];
   for (
@@ -98,6 +104,6 @@ function fillDays(from, to, byDay) {
     d <= to;
     d = new Date(new Date(d + 'T12:00:00Z').getTime() + 864e5).toISOString().slice(0, 10)
   )
-    out.push({ d, orders: map.get(d)?.orders || 0, sales: map.get(d)?.sales || 0 });
+    out.push({ d, sales: map.get(d)?.sales || 0, play: map.get(d)?.play || 0, minutes: minutes[d] || 0 });
   return out;
 }

@@ -8,13 +8,12 @@ const { HttpError, str } = require('../validation');
 module.exports = function employees({
   db,
   tx,
-  broadcast,
-  getSettings,
   messageText,
   hashPin,
   savePay,
   syncStaffTabs,
   customRole,
+  roleTitle,
   validPin,
 }) {
   const listStaff = () => db.prepare('SELECT id, name, role FROM users WHERE active = 1 ORDER BY name').all();
@@ -25,7 +24,8 @@ module.exports = function employees({
         `SELECT u.id, u.name, u.role, u.active, COALESCE(p.pay_type, 'monthly') AS pay_type, COALESCE(p.rate, 0) AS rate, u.custom_role_id, r.name AS role_name
   FROM users u LEFT JOIN payroll_profiles p ON p.user_id = u.id LEFT JOIN custom_roles r ON r.id = u.custom_role_id ORDER BY u.name`
       )
-      .all();
+      .all()
+      .map((u) => ({ ...u, role_name: u.role_name && roleTitle(u.role_name) }));
 
   // a role as the Staff screen sends it: a built-in one ('cashier'…) or one the owner made ('c<id>' → its base and its id). Only the owner gives out
   // the roles they made (a manager keeps whatever such role someone already has).
@@ -93,7 +93,6 @@ module.exports = function employees({
       return id;
     });
     syncStaffTabs();
-    if (getSettings().captains_on === '1') broadcast('settings');
     return { id };
   }
 
@@ -154,7 +153,6 @@ module.exports = function employees({
       );
     }
     if (!active || body.pin) db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
-    if (getSettings().captains_on === '1') broadcast('settings');
     return { ok: true };
   }
 

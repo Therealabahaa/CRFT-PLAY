@@ -1,3 +1,4 @@
+'use strict';
 // Shared session pricing — used by the server (require) and the browser (window.Pricing)
 // so the live timer on the screen always matches what is charged at checkout.
 (function (root, factory) {

@@ -15,11 +15,6 @@ module.exports = function settlements({
   broadcast,
   expenseBook,
   AR_EXPENSE,
-  getPlatform,
-  talabatAccount,
-  isDate,
-  payoutSchedules,
-  periodStart,
   moneyFlows,
   moneyOffset,
   moneyPosition,
@@ -85,8 +80,7 @@ module.exports = function settlements({
       ),
     ];
     if (!ids.length) throw new HttpError(400, messageText('Choose which bills are being paid'));
-    const method = body.method === 'transfer' ? 'bank / wallet transfer' : 'cash',
-      today = new Date().toLocaleDateString('sv');
+    const today = new Date().toLocaleDateString('sv');
     const out = tx(() => {
       let total = 0;
       const names = new Set();
@@ -190,56 +184,6 @@ module.exports = function settlements({
     return { ok: true };
   }
 
-  function recordPayout({ body, user }) {
-    const platform = getPlatform(body.platform_id ?? 1);
-    const amount = roundMoney(num(body.amount));
-    if (!(amount > 0 && amount <= 1e9)) throw new HttpError(400, messageText('Enter the payout amount'));
-    const ref = str(body.client_ref, 60) || null;
-    const prior =
-      ref && db.prepare('SELECT id, amount, platform_id FROM talabat_payouts WHERE client_ref=?').get(ref);
-    if (prior) {
-      if (prior.platform_id !== platform.id || prior.amount !== amount)
-        throw new HttpError(409, messageText('This payout was already recorded'));
-      return { id: prior.id, balance: talabatAccount(platform.id).total.balance };
-    }
-    const date = isDate(body.date) ? body.date : new Date().toLocaleDateString('sv');
-    const forMonth = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(body.for_month || ''))
-      ? String(body.for_month)
-      : null;
-    const schedule = body.payout_schedule ?? (forMonth ? 'monthly' : platform.payout_schedule);
-    if (!payoutSchedules.includes(schedule))
-      throw new HttpError(400, messageText('Choose a valid payout schedule'));
-    if (body.date !== undefined) periodStart(String(body.date), 'daily');
-    const start = periodStart(body.period_start ?? (forMonth ? forMonth + '-01' : date), schedule);
-    if (body.period_start && start !== body.period_start)
-      throw new HttpError(400, messageText('Choose the start of the sales period'));
-    if (
-      schedule !== platform.payout_schedule &&
-      !talabatAccount(platform.id).periods.some((r) => r.start === start && r.schedule === schedule)
-    )
-      throw new HttpError(400, messageText('Choose a sales period for this platform'));
-    const how = body.method === 'cash' ? 'cash' : 'online';
-    const id = Number(
-      db
-        .prepare(
-          'INSERT INTO talabat_payouts(date, for_month, amount, method, note, user_id, platform_id, client_ref, payout_schedule, period_start) VALUES (?,?,?,?,?,?,?,?,?,?)'
-        )
-        .run(date, forMonth, amount, how, str(body.note, 200), user.id, platform.id, ref, schedule, start)
-        .lastInsertRowid
-    );
-    waNotify(
-      'important',
-      `🛵 دفعة من ${platform.name} — ${arMoney(amount)} (${how === 'cash' ? 'كاش' : 'بنك / أونلاين'})${forMonth ? ' عن شهر ' + forMonth : ''}\nالباقي على ${platform.name}: ${arMoney(talabatAccount(platform.id).total.balance)}\nسجّلها ${user.name} · ${waWhen()}`
-    );
-    return { id, balance: talabatAccount(platform.id).total.balance };
-  }
-
-  function removePayout({ params }) {
-    // a payment recorded by mistake
-    db.prepare('DELETE FROM talabat_payouts WHERE id = ?').run(Number(params.id));
-    return { ok: true, balance: talabatAccount().total.balance };
-  }
-
   function reconcileBalances({ body, user }) {
     // "I counted X" — corrects the figure; the gap is kept as an adjustment and logged
     // FIN-003: validate the whole count before writing either offset or its audit record.
@@ -287,8 +231,6 @@ module.exports = function settlements({
     paySuppliers,
     recordExpense,
     removeExpense,
-    recordPayout,
-    removePayout,
     reconcileBalances,
   };
 };

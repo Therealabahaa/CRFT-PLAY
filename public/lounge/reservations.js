@@ -31,7 +31,7 @@ views.reservations = {
   },
   async refresh(type) {
     if (!$('#rv-list') || (type && type !== 'tables')) return;
-    const { t, time, icon, short } = loungeUI, lang = document.documentElement.lang === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB', DAY = 86400000;
+    const { t, time, icon, short } = loungeUI, lang = document.documentElement.lang === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB';
     const next = new Date(this.day); next.setDate(next.getDate() + 1);
     const list = (this.list = await api(`/api/reservations?from=${this.day}&to=${next.getTime()}`)), today = new Date().setHours(0, 0, 0, 0);
     if (!$('#rv-list')) return;
@@ -53,12 +53,13 @@ views.reservations = {
     const LENGTHS = [...new Set([30, 60, 90, 120, 180, 240, 300, 360, 480, length])].sort((a, b) => a - b);
     const m = modal({
       title: r ? t('Change the reservation', 'تعديل الحجز') : t('New reservation', 'حجز جديد'),
-      body: `<div class="grid2"><div class="field"><label>${t('Customer’s name', 'اسم العميل')}</label><input name="who" maxlength="60" value="${esc(r?.customer_name || '')}"></div><div class="field"><label>${t('Mobile', 'الموبايل')}</label><input name="phone" maxlength="30" inputmode="tel" value="${esc(r?.phone || '')}"></div>
+      body: `${loungeUI.guestFields(r?.customer_name, r?.phone)}<div class="grid2">
         <div class="field"><label>${t('Room', 'الأوضة')}</label><select name="room">${rooms.map(x => `<option value="${x.id}" ${x.id === r?.table_id ? 'selected' : ''}>${icon(x.kind)} ${esc(x.name)}</option>`).join('')}</select></div><div class="field"><label>${t('How long', 'المدة')}</label><select name="len">${LENGTHS.map(n => `<option value="${n}" ${n === length ? 'selected' : ''}>${short(n)}</option>`).join('')}</select></div>
         <div class="field"><label>${t('Day', 'اليوم')}</label><input name="day" type="date" value="${start.toLocaleDateString('sv')}"></div><div class="field"><label>${t('Time', 'الوقت')}</label><input name="time" type="time" value="${start.toTimeString().slice(0, 5)}"></div></div>
         <div class="field"><label>${t('Note (optional)', 'ملاحظة (اختياري)')}</label><input name="notes" maxlength="200" value="${esc(r?.notes || '')}"></div>`,
       footer: `<button class="btn" data-close>${tr('Cancel')}</button><button class="btn primary" id="rv-ok">${tr('Save')}</button>`,
     });
+    loungeUI.guestSearch(m);
     $('#rv-ok', m.el).onclick = safe(async () => {
       const at = new Date(val(m.el, 'day') + 'T' + val(m.el, 'time')).getTime();
       if (!at) throw new Error(t('Choose the day and time', 'اختار اليوم والوقت'));

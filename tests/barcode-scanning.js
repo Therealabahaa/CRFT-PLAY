@@ -90,9 +90,9 @@ async function observe(app) {
   await win.loadURL(url);
   await run("sessionStorage.setItem('kurToken'," + JSON.stringify(TEST_TOKEN) + ')');
   await win.loadURL(url + '/?test=en#pos');
-  for (let n = 0; n < 100 && !(await run("!!document.querySelector('#mk-hold')")); n++) await delay(50);
+  for (let n = 0; n < 100 && !(await run("!!document.querySelector('#pos-items .tile')")); n++) await delay(50);
   assert.ok(
-    await run("!!document.querySelector('#mk-hold')"),
+    await run("!!document.querySelector('#pos-items .tile')"),
     await run('document.body.innerText.slice(-180)')
   );
 
@@ -170,7 +170,7 @@ if (process.versions.electron) {
         ')',
       async (t) => {
         const { request, token, port } = await require('./test-cafe')(t);
-        await request('PUT', '/api/settings', { business_type: 'supermarket', language });
+        await request('PUT', '/api/settings', { barcode_sales: '1', language });
         await request('POST', '/api/shifts/open', {});
         for (const name of ['Water', 'Soda'])
           await request('POST', '/api/items', {

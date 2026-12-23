@@ -19,8 +19,6 @@ views.inventory = {
     const tabs = isAdmin() ? TABS_ADMIN : TABS_CASHIER;
     if (!tabs.some((t) => t[0] === inv.tab)) inv.tab = 'stock';
     el.innerHTML = ui`<div class="page-head"><h2>Inventory</h2></div>${tabs.length > 1 ? `<div class="cats" id="i-tabs" style="margin-bottom:12px">${tabs.map(([k, l]) => `<div class="cat" data-t="${k}">${l}</div>`).join('')}</div>` : ''}<div id="inv"></div>`;
-    if ((isSupermarket() || state.settings.business_type === 'bakery') && hasPerm('inventory'))
-      marketInventory(el);
     if (tabs.length > 1)
       $('#i-tabs').onclick = (e) => {
         const c = e.target.closest('.cat');

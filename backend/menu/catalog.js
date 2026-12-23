@@ -8,7 +8,7 @@ function buildMenuQuery(STOCKED_SQL) {
   (SELECT hash FROM item_photos WHERE item_id = i.id) AS photo,
   CASE WHEN i.barcode<>'' AND i.inventory_mode='simple' THEN (SELECT g.stock FROM ingredients g WHERE g.product_id=i.id LIMIT 1) END barcode_stock,
   (i.barcode<>'' AND (i.inventory_mode='none' OR NOT EXISTS(SELECT 1 FROM recipes r JOIN ingredients g ON g.id=r.ingredient_id WHERE r.item_id=i.id AND (${STOCKED_SQL()} OR (g.is_prepared AND g.on_demand)) AND r.qty>0))) AS barcode_untracked,
-  (i.inventory_mode != 'none' AND EXISTS(SELECT 1 FROM recipes r JOIN ingredients g ON g.id = r.ingredient_id WHERE r.item_id = i.id AND ${STOCKED_SQL()} AND g.stock < CASE WHEN i.by_weight AND i.barcode<>'' THEN r.qty / 1000.0 ELSE r.qty END * 100.0 / g.yield_pct)) AS out_of_stock FROM items i`;
+  (i.inventory_mode != 'none' AND EXISTS(SELECT 1 FROM recipes r JOIN ingredients g ON g.id = r.ingredient_id WHERE r.item_id = i.id AND ${STOCKED_SQL()} AND g.stock < r.qty * 100.0 / g.yield_pct)) AS out_of_stock FROM items i`;
 }
 
 function createCatalog({
@@ -19,33 +19,20 @@ function createCatalog({
   messageText,
   menuQuery,
   useCost,
-  cleanStations,
   itemSizes,
 }) {
-  function platformPrices() {
-    const byItem = new Map();
-    for (const row of db.prepare('SELECT * FROM delivery_prices').all()) {
-      if (!byItem.has(row.item_id)) byItem.set(row.item_id, {});
-      byItem.get(row.item_id)[row.platform_id] = row.price;
-    }
-    return byItem;
-  }
-
-  function menuData(all, includePacking, cafe) {
+  function menuData(all) {
     const categories = db.prepare('SELECT * FROM categories ORDER BY sort, id').all();
     const items = db
       .prepare(menuQuery + (all ? '' : ' WHERE i.active = 1') + ' ORDER BY i.sort, i.name')
       .all()
       .map((i) => ({
         ...i,
-        market_rule: i.market_rule ? JSON.parse(i.market_rule) : null,
         more_barcodes: JSON.parse(i.more_barcodes),
         options: JSON.parse(i.options || '[]'),
         sizes: itemSizes(i),
         out_of_stock: !!i.barcode_untracked || !!i.out_of_stock,
       }));
-    const prices = platformPrices();
-    for (const item of items) item.delivery_prices = prices.get(item.id) || {};
     if (all) {
       const rec = db
         .prepare(
@@ -70,18 +57,15 @@ function createCatalog({
       staff_drinks:
         getSettings().staff_drinks_on === '1' &&
         !!db.prepare('SELECT 1 FROM staff_drink_rules LIMIT 1').get(),
-      ...cafe.menu(items, includePacking),
     };
   }
-
-  const categoryStation = (v) => (cleanStations(getSettings().stations).some((x) => x.id === v) ? v : '');
 
   function addCategory({ body }) {
     if (!str(body.name)) throw new HttpError(400, messageText('Name required'));
     const id = Number(
       db
-        .prepare('INSERT INTO categories(name, sort, station) VALUES (?,?,?)')
-        .run(str(body.name, 60), num(body.sort), categoryStation(body.station)).lastInsertRowid
+        .prepare('INSERT INTO categories(name, sort) VALUES (?,?)')
+        .run(str(body.name, 60), num(body.sort)).lastInsertRowid
     );
     broadcast('menu');
     return { id };
@@ -93,11 +77,6 @@ function createCatalog({
       num(body.sort),
       Number(params.id)
     );
-    if (body.station !== undefined)
-      db.prepare('UPDATE categories SET station = ? WHERE id = ?').run(
-        categoryStation(body.station),
-        Number(params.id)
-      );
     broadcast('menu');
     return { ok: true };
   }
@@ -110,7 +89,7 @@ function createCatalog({
     return { ok: true };
   }
 
-  // 📋 Duplicate: a copy of an item with its price, category, sizes, choices, delivery prices and recipe, hidden until it is checked
+  // 📋 Duplicate: a copy of an item with its price, category, sizes, choices and recipe, hidden until it is checked
   // ("Chicken burger" → "Spicy chicken burger": copy it, then change one line). A ready-made product's own stock is not copied.
   function duplicateItem({ params, body }) {
     const it = db.prepare('SELECT * FROM items WHERE id = ?').get(Number(params.id));
@@ -139,9 +118,6 @@ function createCatalog({
           'INSERT INTO recipes(item_id, ingredient_id, qty) SELECT ?, ingredient_id, qty FROM recipes WHERE item_id = ?'
         ).run(nid, it.id);
       db.prepare(
-        'INSERT INTO delivery_prices(item_id, platform_id, price) SELECT ?, platform_id, price FROM delivery_prices WHERE item_id = ?'
-      ).run(nid, it.id);
-      db.prepare(
         'INSERT INTO item_photos(item_id, hash, data) SELECT ?, hash, data FROM item_photos WHERE item_id = ?'
       ).run(nid, it.id);
       return nid;
@@ -150,7 +126,7 @@ function createCatalog({
     return { id, name };
   }
 
-  return { menuData, platformPrices, addCategory, editCategory, deleteCategory, duplicateItem };
+  return { menuData, addCategory, editCategory, deleteCategory, duplicateItem };
 }
 
 module.exports = { buildMenuQuery, createCatalog };

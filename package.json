@@ -11,9 +11,10 @@
     "test": "node tests/run.js",
     "predist": "node tests/local-release.js && npm test",
     "dist": "electron-builder --win nsis",
+    "demo": "node tests/demo-data.js --new",
     "test:ui": "node tests/run.js --ui",
     "test:full": "node tests/run.js --full",
-    "format:check": "prettier --check \"public/{admin,app,cafe-service,checkout,delivery,order-slips,orders,pos,printing,reports,settings,settings-home,staff,workbook}.js\" \"public/{cafe-service,delivery}.css\" cafe-service.js order-printing.js \"tests/{cafe-ui,local-release,run,settings-home}.js\""
+    "format:check": "prettier --check \"public/{admin,app,checkout,order-slips,orders,pos,printing,reports,settings,settings-home,staff,workbook}.js\" \"public/reporting/{analysis,breakdown,charts,dashboard,detail,overview,print}.js\" order-printing.js \"tests/{demo-data,local-release,lounge-ui,run,settings-home,till-ui}.js\""
   },
   "build": {
     "appId": "com.pscyber.manager",
@@ -39,8 +40,6 @@
       "remote-link.js",
       "order-printing.js",
       "staff-drinks.js",
-      "cafe-service.js",
-      "cafe-reports.js",
       "expenses.js",
       "qr.js",
       "phone.js",

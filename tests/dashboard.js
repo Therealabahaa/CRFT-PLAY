@@ -68,12 +68,12 @@ test('Owner totals match Reports and the checker separates past costs from curre
     await request('GET', '/api/reports/' + path, undefined, 403, { Authorization: 'Bearer ' + token });
 });
 
-test('Profit check uses the recipe per size, costs by kilogram and prices excluding tax', async (t) => {
+test('Profit check uses the recipe per size and prices excluding tax', async (t) => {
   const { request } = await cafe(t);
   const post = (key, body) => request('POST', '/api/' + key, body);
   await request('PUT', '/api/settings', { language: 'en', tax_rate: '15', tax_inclusive: '1' });
   const beans = await post('ingredients', { name: 'Beans', unit: 'g', cost: 0.5, stock: 2000 });
-  const blend = await post('items', { name: 'Blend', price: 690, by_weight: true });
+  const blend = await post('items', { name: 'Blend', price: 690 });
   const coffee = await post('items', {
     name: 'Coffee',
     price: 23,
@@ -95,7 +95,7 @@ test('Profit check uses the recipe per size, costs by kilogram and prices exclud
   assert.deepEqual(
     menu.map((p) => [p.name, p.sales, p.cost, p.margin, p.issue]),
     [
-      ['Blend (1 kg)', 600, 500, 16.7, ''],
+      ['Blend', 600, 500, 16.7, ''],
       ['Coffee (Small)', 20, 10, 50, ''],
       ['Coffee (Large)', 30, 32.5, -8.3, ''],
       ['Coffee (Extra)', 40, 0, null, 'empty'],

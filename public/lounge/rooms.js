@@ -8,8 +8,8 @@ const loungeUI = (() => {
     PS5: ['🎮', 'PlayStation 5', 'بلايستيشن 5'], PS4: ['🎮', 'PlayStation 4', 'بلايستيشن 4'], xbox: ['🎮', 'Xbox', 'إكس بوكس'], pc: ['🖥', 'PC', 'كمبيوتر'], vr: ['🥽', 'VR', 'واقع افتراضي'],
     billiards: ['🎱', 'Billiards', 'بلياردو'], pingpong: ['🏓', 'Ping-pong', 'بينج بونج'], foosball: ['⚽', 'Foosball', 'بيبي فوت'], airhockey: ['🏒', 'Air hockey', 'إير هوكي'], other: ['🕹', 'Other', 'حاجة تانية'],
   };
-  const icon = k => (k ? KINDS[k] || KINDS.other : ['🍽'])[0];
-  const kindName = k => (k ? t(...(KINDS[k] || KINDS.other).slice(1)) : t('Table (no clock)', 'ترابيزة (من غير وقت)'));
+  const icon = k => (k ? KINDS[k] || KINDS.other : ['🪑'])[0];
+  const kindName = k => (k ? t(...(KINDS[k] || KINDS.other).slice(1)) : t('No clock (drinks only)', 'من غير وقت (مشروبات بس)'));
   const pad = n => String(n).padStart(2, '0');
   const long = m => { const s = Math.max(0, Math.floor(m * 60)); return `${Math.floor(s / 3600)}:${pad(Math.floor((s % 3600) / 60))}:${pad(s % 60)}`; };
   const short = m => { const n = Math.max(0, Math.round(m)); return n < 60 ? t(`${n} min`, `${n} د`) : t(`${Math.floor(n / 60)}h${n % 60 ? ' ' + pad(n % 60) + 'm' : ''}`, `${Math.floor(n / 60)} س${n % 60 ? ' ' + (n % 60) + ' د' : ''}`); };
@@ -75,23 +75,52 @@ const loungeUI = (() => {
       ${r.reservation ? `<span class="lg-res">📅 ${time(r.reservation.start_at)} · ${esc(r.reservation.customer_name)}</span>` : ''}</button>`;
   }
 
+  // ---- who is playing: a name or number finds a saved customer; a new number is saved with the name ----
+  const ago = s => {
+    const d = Math.round((new Date().setHours(0, 0, 0, 0) - utc(s).setHours(0, 0, 0, 0)) / 86400000);
+    return d <= 0 ? t('today', 'النهارده') : d === 1 ? t('yesterday', 'امبارح') : d < 30 ? t(`${d} days ago`, `من ${d} يوم`)
+      : utc(s).toLocaleDateString(document.documentElement.lang === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  };
+  const visits = c => (c.visits ? `${t(`${c.visits} visit${c.visits > 1 ? 's' : ''}`, `${c.visits} ${c.visits > 1 && c.visits < 11 ? 'زيارات' : 'زيارة'}`)} · ${t('last', 'آخرها')} ${ago(c.last_visit)}` : t('No visits yet', 'مزارش لسه'));
+  const guestFields = (name = '', phone = '') => `<div class="lg-who"><div class="grid2">
+      <div class="field"><label for="lg-name">${t('Customer’s name', 'اسم العميل')}</label><input id="lg-name" name="who" maxlength="60" dir="auto" autocomplete="off" value="${esc(name)}"></div>
+      <div class="field"><label for="lg-phone">${t('Mobile', 'الموبايل')}</label><input id="lg-phone" name="phone" maxlength="30" type="tel" inputmode="tel" dir="ltr" autocomplete="off" value="${esc(phone)}"></div></div>
+      <div id="lg-found" class="customer-options" role="listbox" aria-label="${t('Saved customers', 'العملاء المحفوظين')}" hidden></div>
+      <small id="lg-known" role="status"></small></div>`;
+  function guestSearch(m, onPick = () => {}) {
+    const name = $('[name=who]', m.el), phone = $('[name=phone]', m.el), known = $('#lg-known', m.el);
+    const hint = () => {
+      known.className = '';
+      known.textContent = phone.value.trim() ? t('A new number is saved for next time.', 'الرقم الجديد بيتحفظ للمرة الجاية.')
+        : name.value.trim() ? t('Add the mobile to save this customer for next time.', 'اكتب الموبايل عشان العميل يتحفظ للمرة الجاية.')
+          : t('Type a name or mobile and saved customers show up.', 'اكتب الاسم أو الموبايل والعملاء المحفوظين هيظهروا.');
+    };
+    phone.addEventListener('input', () => { phone.value = phone.value.replace(/[٠-٩۰-۹]/g, d => String(d.charCodeAt(0) & 15)); });
+    for (const x of [name, phone]) x.addEventListener('input', hint);
+    hint();
+    customerInfo.suggest({ phone, name, list: $('#lg-found', m.el), room: true, autoFill: true, onPick: c => {
+      known.className = 'ok';
+      known.textContent = '✔ ' + t('Saved customer', 'عميل محفوظ') + ' · ' + visits(c);
+      onPick(c);
+    } });
+  }
+
   // ---- starting a room ----
   function startModal(r, { unpaid = false } = {}) {
     const booked = r.reservation && r.reservation.start_at - now() < 45 * 60000 ? r.reservation : null;
     const packs = data.packages.filter(p => !p.kind || p.kind === r.kind);
     let mode = 'open', minutes = 60, pack = packs[0]?.id;
+    const pro = planOk('pro'); // saved customers come with Pro; below it a room has only a name
     const m = modal({
       title: `${icon(r.kind)} ${r.name}`,
       returnTo: () => $(`[data-room="${r.id}"]`),
       body: `<div class="row spread" style="margin-bottom:12px"><span class="muted">${kindName(r.kind)}</span><b>${perHour(r.rate)}</b></div>
         ${booked ? `<div class="existing" style="margin-bottom:12px">📅 ${t('Reserved for', 'محجوزة لـ')} <b>${esc(booked.customer_name)}</b> · ${time(booked.start_at)}–${time(booked.end_at)}</div>`
           : r.reservation ? `<div class="existing" style="margin-bottom:12px">📅 ${t('Reserved from', 'محجوزة من')} <b>${time(r.reservation.start_at)}</b> (${esc(r.reservation.customer_name)})</div>` : ''}
+        ${pro ? guestFields(booked?.customer_name, booked?.phone) : `<div class="field"><label>${t('Name (optional)', 'الاسم (اختياري)')}</label><input name="who" maxlength="60" autocomplete="off"></div>`}
         <div class="seg" id="lg-mode" style="margin-bottom:12px"><button data-m="open" class="on">${t('Open time', 'وقت مفتوح')}</button><button data-m="fixed">${t('Set time', 'وقت محدد')}</button>${packs.length ? `<button data-m="pack">${t('Package', 'باقة')}</button>` : ''}</div>
-        <div id="lg-what"></div>
-        ${planOk('pro') ? `<div class="grid2"><div class="field"><label>${t('Customer’s name', 'اسم العميل')}</label><input name="who" maxlength="60" autocomplete="off" value="${esc(booked?.customer_name || '')}"></div>
-          <div class="field"><label>${t('Mobile', 'الموبايل')}</label><input name="phone" maxlength="30" inputmode="tel" autocomplete="off" value="${esc(booked?.phone || '')}"></div></div>`
-          : `<div class="field"><label>${t('Name (optional)', 'الاسم (اختياري)')}</label><input name="who" maxlength="60" autocomplete="off"></div>`}`,
-      footer: `<button class="btn" data-close>${tr('Cancel')}</button><button class="btn primary big" id="lg-start">▶ ${t('Start', 'ابدأ')}</button>`,
+        <div id="lg-what"></div>`,
+      footer: `<button class="btn" data-close>${tr('Cancel')}</button>${pro ? `<button class="btn" id="lg-anon">${t('Start without details', 'ابدأ بدون بيانات')}</button>` : ''}<button class="btn primary big" id="lg-start">▶ ${t('Start', 'ابدأ')}</button>`,
     });
     const draw = () => {
       $$('#lg-mode button', m.el).forEach(b => b.classList.toggle('on', b.dataset.m === mode));
@@ -117,25 +146,34 @@ const loungeUI = (() => {
       $$('[data-min]', m.el).forEach(c => c.classList.toggle('on', +c.dataset.min === minutes));
       $('#lg-sum', m.el).textContent = sum();
     });
-    if (!TOUCH()) $('#lg-start', m.el).focus();
-    $('#lg-start', m.el).onclick = safe(async () => {
+    if (pro) guestSearch(m, () => $('#lg-start', m.el).focus());
+    if (!TOUCH()) $(pro && !booked ? '[name=who]' : '#lg-start', m.el).focus();
+    for (const x of $$('[name=who],[name=phone]', m.el))
+      x.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('#lg-start', m.el).click(); } });
+    const start = async anonymous => {
+      if (pro && !anonymous && !val(m.el, 'who').trim() && !val(m.el, 'phone').trim()) {
+        $('[name=who]', m.el).focus();
+        throw new Error(t('Write the customer’s name or mobile, or press “Start without details”.', 'اكتب اسم العميل أو موبايله، أو اضغط «ابدأ بدون بيانات».'));
+      }
       if (mode === 'fixed' && minutes < 1) throw new Error(t('Enter how many minutes', 'اكتب عدد الدقايق'));
-      const body = { customer_name: val(m.el, 'who'), customer_phone: val(m.el, 'phone'), ...(mode === 'fixed' ? { planned_minutes: minutes } : mode === 'pack' ? { package_id: pack } : {}), ...(booked ? { reservation_id: booked.id } : {}), ...(unpaid ? { same_bill: true } : {}) };
+      const body = { ...(anonymous ? { customer_declined: true } : { customer_name: val(m.el, 'who'), ...(pro ? { customer_phone: val(m.el, 'phone') } : {}) }), ...(mode === 'fixed' ? { planned_minutes: minutes } : mode === 'pack' ? { package_id: pack } : {}), ...(booked ? { reservation_id: booked.id } : {}), ...(unpaid ? { same_bill: true } : {}) };
       await api(`/api/rooms/${r.id}/start`, 'POST', body);
       m.close();
       toast(t(`${r.name} started ✔`, `${r.name} بدأت ✔`));
       await watch();
-    });
+    };
+    $('#lg-start', m.el).onclick = safe(() => start(false));
+    if (pro) $('#lg-anon', m.el).onclick = safe(() => start(true));
   }
 
   function open(id) {
     const r = byId(id);
     if (!r) return;
     if (r.status === 'maintenance') return toast(t('This room is under maintenance (Set up rooms)', 'الأوضة دي في الصيانة (إعداد الأوض)'), 'err');
-    if (r.kind && !r.session && !r.open_orders) return startModal(r);
+    if (r.kind && !r.session && !r.open_orders && able('rooms_clock')) return startModal(r);
     return tableModal(id);
   }
-  return { t, KINDS, icon, kindName, long, short, time, perHour, data, now, price, left, isUp, leftText, watch, card, status, STATUS, startModal, open, byId };
+  return { t, KINDS, icon, kindName, long, short, time, perHour, data, now, price, left, isUp, leftText, watch, card, status, STATUS, visits, guestFields, guestSearch, startModal, open, byId };
 })();
 
 // the Tables screen of the till becomes the floor: the rooms first, then any plain tables
@@ -174,9 +212,12 @@ Object.assign(views.tables, {
     if (!filters.some(([f]) => f === this.filter)) this.filter = 'all';
     $('#lg-filters').innerHTML = list.length > 4 ? filters.map(([f, l]) => `<div class="chip ${f === this.filter ? 'on' : ''}" data-f="${esc(f)}">${l} <small>${count(f)}</small></div>`).join('') : '';
     const shown = list.filter(match(this.filter)), focus = document.activeElement?.dataset?.room;
-    box.innerHTML = !list.length ? `<div class="card empty"><b>${t('No rooms yet', 'مفيش أوض لسه')}</b><br><br>${hasPerm('settings') ? `<button class="btn primary" id="lg-first">＋ ${t('Add your rooms', 'ضيف الأوض')}</button>` : tr('Ask the manager to set up the tables.')}</div>`
+    box.innerHTML = !list.length ? `<div class="card empty"><b>${t('No rooms yet', 'مفيش أوض لسه')}</b><br><br>${hasPerm('settings') ? `<button class="btn primary" id="lg-first">＋ ${t('Add your rooms', 'ضيف الأوض')}</button>` : t('Ask the manager to add the rooms.', 'اطلب من المدير يضيف الأوض.')}</div>`
       : shown.length ? `<div class="lg-grid">${shown.map(card).join('')}</div>` : `<div class="card empty">${t('Nothing here right now', 'مفيش حاجة هنا دلوقتي')}</div>`;
     if (focus) $(`[data-room="${focus}"]`, box)?.focus({ preventScroll: true });
   },
 });
 Object.defineProperty(views.tables, 'title', { get: () => loungeUI.t('Rooms', 'الأوض') });
+// …and the till's selling screen is for whoever is not in a room (an attendant takes no money, so theirs is always an order for a room)
+Object.defineProperty(views.pos, 'title', { get: () => (!isLounge() ? tr('POS') : isWaiter() ? loungeUI.t('New order', 'طلب جديد') : loungeUI.t('Quick sale', 'بيع سريع')) });
+Object.defineProperty(views.pos, 'icon', { get: () => (isLounge() ? '🛒' : '🧾') });

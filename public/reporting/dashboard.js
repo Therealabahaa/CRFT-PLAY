@@ -1,7 +1,7 @@
 'use strict';
 
 const ownerTools = (() => {
-  const t = cafeUI.t;
+  const t = say;
   const marginGoal = 20;
   const period = (from, to) => (from === to ? dLong(from) : dShort(from) + ' – ' + dLong(to));
   const amount = (n) => `<bdi dir="ltr">${money(n)}</bdi>`;
@@ -79,8 +79,8 @@ const ownerTools = (() => {
         b.setAttribute('aria-pressed', String(b.classList.toggle('on', b.dataset.scope === scope)));
       $('#check-note', root).textContent = menu
         ? t(
-            'Base price before tax versus current recipe cost per size. Extras and packaging are excluded. Changes apply to future sales.',
-            'سعر كل حجم قبل الضريبة مقابل تكلفة الوصفة الحالية، بدون إضافات أو تغليف. التعديلات تنطبق على المبيعات القادمة.'
+            'Base price before tax versus current cost per size, without extras. Changes apply to future sales.',
+            'سعر كل حجم قبل الضريبة مقابل التكلفة الحالية، بدون إضافات. التعديلات تنطبق على المبيعات القادمة.'
           )
         : period(from, to) +
           ' · ' +
@@ -229,10 +229,10 @@ const ownerTools = (() => {
         ),
     ].filter(Boolean);
     return `${loungeReports.now()}<div class="dash-kpis">
-      ${kpi(t('Net sales', 'صافي المبيعات'), amount(c.sales), change(c.sales, prev.sales), 'dash-lead')}
+      ${kpi(t('Total income', 'إجمالي الإيراد'), amount(c.sales), change(c.sales, prev.sales), 'dash-lead')}
       ${kpi(t('Net profit', 'صافي الربح'), amount(c.net), alert ? t('Costs incomplete · check profit', 'تكاليف ناقصة · راجع الربح') : change(c.net, prev.net), alert ? 'dash-warning' : c.net < 0 ? 'dash-loss' : '')}
-      ${kpi(tr('Paid orders'), c.paid_orders, t('Average order', 'متوسط الطلب') + ' ' + amount(c.avg))}
-      ${kpi(t('Waste cost', 'تكلفة الهالك'), amount(c.waste), change(c.waste, prev.waste))}
+      ${kpi(t('Playtime', 'وقت اللعب'), amount(d.play.revenue), t(`${loungeUI.short(d.play.minutes)} played · ${d.play.sessions} group${d.play.sessions === 1 ? '' : 's'}`, `لعبوا ${loungeUI.short(d.play.minutes)} · ${d.play.sessions} مجموعة`))}
+      ${kpi(t('Drinks & snacks', 'المشروبات والسناكس'), amount(d.play.drinks), change(d.play.drinks, d.previous_play.drinks))}
     </div>
     <div class="dash-grid">
       <section class="card dash-watch">
@@ -243,12 +243,12 @@ const ownerTools = (() => {
       </section>
       <div class="rp-stack">
         <section class="card dash-peak">
-          <div class="row spread wrap"><h3>${day ? t('Best sales hour', 'أعلى ساعة مبيعات') : t('Best sales day', 'أعلى يوم مبيعات')}</h3>
-          <button class="btn small" data-jump="reports">${t('Sales trend', 'اتجاه المبيعات')}</button></div>
+          <div class="row spread wrap"><h3>${day ? t('Best hour', 'أعلى ساعة دخل') : t('Best day', 'أعلى يوم دخل')}</h3>
+          <button class="btn small" data-jump="reports">${t('Full report', 'التقرير الكامل')}</button></div>
           ${peakTime ? `<div class="row spread wrap"><strong>${peakTime}</strong>${amount(peak.sales)}</div>` : span(tr('No sales in this period'))}
         </section>
         <section class="card dash-best">
-          <div class="row spread wrap"><h3>${t('Top products by sales', 'الأصناف الأعلى مبيعًا بالقيمة')}</h3>
+          <div class="row spread wrap"><h3>${t('Top drinks & snacks', 'أكتر مشروبات وسناكس اتباعت')}</h3>
           <button class="btn small" data-jump="products">${t('All products', 'كل الأصناف')}</button></div>
           ${d.best.map((p) => `<div class="dash-rank"><bdi>${esc(p.name)}</bdi>${span('× ' + numFmt(p.qty))}<b>${amount(p.sales)}</b></div>`).join('') || `<p class="muted">${tr('No sales in this period')}</p>`}
         </section>
@@ -339,7 +339,7 @@ const ownerTools = (() => {
         })
       );
       this.refresh = (event) => {
-        if (['prep', 'phone', 'tables', 'attendance'].includes(event)) return;
+        if (['prep', 'phone', 'attendance'].includes(event)) return;
         clearTimeout(timer);
         timer = setTimeout(load, 500);
       };

@@ -3,37 +3,39 @@
 // server.js calls this once at start-up, handing over the shared pieces it needs (the database, route(), settings…), and gets back the few
 // things the rest of crft Play uses: the receipt QR, the customer pages (guestHandler) and the menu customers see.
 //
-// The customer pages live on crft.live: crft.live/m/<café> (the menu, and ordering), crft.live/m/<café>/t/<code> (an order's progress).
+// The customer pages live on crft.live: crft.live/m/<lounge> (the menu, and ordering), crft.live/m/<lounge>/t/<code> (an order's progress).
 // crft.live passes each customer request down the live connection this PC keeps open to it (remote-link.js), marked as a guest's,
 // and server.js hands it to guestHandler — nothing else on this PC can be reached that way. No internet = no phone menu, orders or tracking;
 // the till itself never needs it.
 const crypto = require('node:crypto');
 const { qrDataUri } = require('./qr.js');
 
-module.exports = function phonePages({ currencyDigits, db, route, getSettings, HttpError, str, roundMoney, addCol, broadcast, orderFull, currentShift, logError, menuQuery, cafe, booking }) {
+const placeWords = require('./public/i18n.js').words; // a lounge says "lounge", not "lounge"
+
+module.exports = function phonePages({ currencyDigits, db, route, getSettings, HttpError, str, roundMoney, addCol, broadcast, orderFull, currentShift, logError, menuQuery, needBoard, boardOn, offers, booking }) {
 /* ---------- 📱 QR order tracking ----------
-   The customer's receipt carries a QR code. Scanned, it opens crft.live/m/<café>/t/<code> on their phone: received → being made → ready.
-   The barista moves each order along on the 🔔 Orders board (orders.prep: waiting → preparing → ready → done).
+   The customer's receipt carries a QR code. Scanned, it opens crft.live/m/<lounge>/t/<code> on their phone: received → being made → ready.
+   The buffet moves each order along on the 🔔 Orders board (orders.prep: waiting → preparing → ready → done).
    The page shows one order's progress, found by its secret code (orders.token, 16 random characters). No sign-in, no prices, nothing else.
-   It needs the online menu's address (crft.live/m/<café>): that is how crft.live knows which café the code belongs to.
-   Talabat orders (the receipt goes in the bag) and staff tabs get no QR. Orders made before this existed are marked done (the board starts empty). */
+   It needs the online menu's address (crft.live/m/<lounge>): that is how crft.live knows which lounge the code belongs to.
+   Staff tabs get no QR. Orders made before this existed are marked done (the board starts empty). */
 if (!db.prepare('PRAGMA table_info(orders)').all().some(c => c.name === 'prep')) {
   db.exec(`ALTER TABLE orders ADD COLUMN prep TEXT NOT NULL DEFAULT 'waiting'`); // every new order starts "waiting" by itself
   db.exec(`UPDATE orders SET prep = 'done'`);
 }
 addCol('orders', 'prep_at', 'TEXT');       // when it was last moved on the board
 addCol('orders', 'prep_ready_at', 'TEXT'); // when it was marked ready
-addCol('orders', 'prep_started_at', 'TEXT'); // when the barista started making it (the customer's page shows each step's time)
+addCol('orders', 'prep_started_at', 'TEXT'); // when the buffet started making it (the customer's page shows each step's time)
 db.exec('CREATE INDEX IF NOT EXISTS idx_orders_token ON orders(token); CREATE INDEX IF NOT EXISTS idx_orders_prep ON orders(prep)');
 const PREP_STEPS = ['waiting', 'preparing', 'ready', 'done'];
 // (plain functions and `var`: orderFull uses these, and may run before this part of the file has been reached)
-// the café's address on crft.live — the online menu's (Settings → Online menu); '' while it isn't online
+// the lounge's address on crft.live — the online menu's (Settings → Online menu); '' while it isn't online
 function guestBase() { const s = getSettings(), slug = s.online_slug; return s.online_menu === '1' && /^[a-z0-9-]{3,40}$/.test(slug || '') ? `https://crft.live/m/${slug}` : ''; }
 function trackOn() { return getSettings().qr_tracking === '1' && !!guestBase(); }
 // 🧾 with the e-invoice on, the same page shows the customer their tax invoice (the receipt's second QR), tracking on or off
 function invoiceLinkOn() { return getSettings().zatca_on === '1' && !!guestBase(); }
 function trackUrl(o) { // o.zatca: set by orderFull when the order is a paid tax invoice
-  if (!o || !o.token || o.channel === 'talabat' || o.account_id || !(trackOn() || (o.zatca && invoiceLinkOn()))) return '';
+  if (!o || !o.token || o.account_id || !(trackOn() || (o.zatca && invoiceLinkOn()))) return '';
   return `${guestBase()}/t/${o.token}`;
 }
 var trackQrCache = null;
@@ -45,16 +47,19 @@ function trackQr(url) {
 }
 
 // the 🔔 Orders board: what is waiting, being made, and ready (ready ones drop off by themselves after an hour)
-route('GET', '/api/prep', ['cashier'], () => db.prepare(`SELECT id FROM orders WHERE prep IN ('waiting', 'preparing', 'ready') AND status != 'cancelled'
+// the cashier, and in a lounge the attendant or whoever makes the drinks (👑 Who can do what → Orders board)
+const BOARD = ['cashier', 'waiter'];
+route('GET', '/api/prep', BOARD, ({ user }) => { needBoard(user); return db.prepare(`SELECT id FROM orders WHERE prep IN ('waiting', 'preparing', 'ready') AND status != 'cancelled'
     AND payment_status != 'refunded' AND created_at >= datetime('now', '-12 hours') AND NOT (prep = 'ready' AND prep_ready_at < datetime('now', '-60 minutes')) ORDER BY id`).all()
-  .map(r => { const o = orderFull(r.id); delete o.track_qr; return o; }));
-route('POST', '/api/orders/:id/prep', ['cashier'], ({ params, body }) => {
+  .map(r => { const o = orderFull(r.id); delete o.track_qr; return o; }); });
+route('POST', '/api/orders/:id/prep', BOARD, ({ params, body, user }) => {
+  needBoard(user);
   const id = Number(params.id), step = String(body.prep || ''), o = db.prepare('SELECT status, payment_status, account_id, table_id, type FROM orders WHERE id = ?').get(id);
   if (!o) throw new HttpError(404, 'Order not found');
   if (!PREP_STEPS.includes(step)) throw new HttpError(400, 'Unknown step');
   if (o.status === 'cancelled' || o.payment_status === 'refunded') throw new HttpError(400, 'This order was cancelled or refunded');
   // 🍽 a table's round is served now and paid with the bill later (it stays on the table); a counter / online order is paid before it is handed over
-  if (step === 'done' && o.payment_status === 'unpaid' && !o.account_id && !o.table_id && o.type !== 'delivery') throw new HttpError(400, 'Take the payment first — this order isn’t paid yet');
+  if (step === 'done' && o.payment_status === 'unpaid' && !o.account_id && !o.table_id) throw new HttpError(400, 'Take the payment first — this order isn’t paid yet');
   db.prepare(`UPDATE orders SET prep = ?, prep_at = datetime('now'), prep_ready_at = CASE WHEN ? = 'ready' THEN datetime('now') WHEN ? = 'done' THEN prep_ready_at ELSE NULL END,
     prep_started_at = CASE WHEN ? = 'preparing' THEN datetime('now') WHEN ? = 'waiting' THEN NULL ELSE prep_started_at END WHERE id = ?`).run(step, step, step, step, step, id);
   broadcast('prep'); return { ok: true };
@@ -62,25 +67,26 @@ route('POST', '/api/orders/:id/prep', ['cashier'], ({ params, body }) => {
 // "Clear the board": every ready order handed over (which: 'ready'), or everything on it (which: 'all' — e.g. the board was not used for a while)
 route('POST', '/api/prep/clear', ['cashier'], ({ body }) => {
   const r = db.prepare(`UPDATE orders SET prep = 'done', prep_at = datetime('now') WHERE prep IN (${body.which === 'all' ? `'waiting', 'preparing', 'ready'` : `'ready'`})
-    AND NOT (type!='delivery' AND payment_status = 'unpaid' AND COALESCE(account_id, 0) = 0 AND table_id IS NULL AND status != 'cancelled')`).run(); // an order still to be paid at the counter stays on the board (a table pays with its bill)
+    AND NOT (payment_status = 'unpaid' AND COALESCE(account_id, 0) = 0 AND table_id IS NULL AND status != 'cancelled')`).run(); // an order still to be paid at the counter stays on the board (a table pays with its bill)
   broadcast('prep'); return { cleared: Number(r.changes) };
 });
-// Settings: the phone menu's address and QR (crft.live/m/<café>), and whether each part is on
+// Settings: the phone menu's address and QR (crft.live/m/<lounge>), and whether each part is on
 route('GET', '/api/track-info', [], () => ({ on: trackOn(), menu_on: menuOn(), orders_on: phoneOrdersOn(), shift_open: !!currentShift(),
   ...(guestBase() ? { menu_url: guestBase(), menu_qr: trackQr(guestBase()) } : {}) }));
 
 // one order as the customer sees it (null = no such code, older than a day, or not a customer's order)
 // Tracking: the last 24 hours. The 🧾 invoice (e-invoice on): a year — the customer may need it for their expenses long after the visit.
-function trackState(token) {
+// asked = the customer's own phone order: they may follow it even when receipts carry no tracking QR
+function trackState(token, asked = false) {
   const inv = invoiceLinkOn();
-  const o = db.prepare(`SELECT id, number, status, payment_status, prep, created_at, prep_started_at, prep_ready_at, prep_at, channel, account_id,
+  const o = db.prepare(`SELECT id, number, status, payment_status, prep, created_at, prep_started_at, prep_ready_at, prep_at, account_id, table_id,
     created_at >= datetime('now', '-24 hours') AS fresh FROM orders WHERE token = ? AND created_at >= datetime('now', ?)`).get(token, inv ? '-366 days' : '-24 hours');
-  if (!o || o.channel === 'talabat' || o.account_id) return null;
-  const tracking = trackOn() && !!o.fresh, z = inv ? orderFull(o.id) : null, invoice = z?.zatca ? invoiceOf(z) : null;
+  if (!o || o.account_id) return null;
+  const tracking = (asked || trackOn()) && !!o.fresh, z = inv ? orderFull(o.id) : null, invoice = z?.zatca ? invoiceOf(z) : null;
   if (!tracking && !invoice) return null;
   const opts = j => { try { return JSON.parse(j || '[]').map(x => String(x.name || '')).filter(Boolean); } catch { return []; } };
   if (!tracking) return { number: o.number, step: 'invoice', invoice };
-  return { number: o.number, step: o.status === 'cancelled' || o.payment_status === 'refunded' ? 'cancelled' : o.prep, at: o.created_at,
+  return { number: o.number, room: roomName(o.table_id), step: o.status === 'cancelled' || o.payment_status === 'refunded' ? 'cancelled' : o.prep === 'waiting' && !boardOn() ? 'accepted' : o.prep, at: o.created_at,
     started_at: o.prep_started_at, ready_at: o.prep_ready_at, done_at: o.prep === 'done' ? o.prep_at : null,
     items: db.prepare('SELECT name, qty, options, note FROM order_items WHERE order_id = ? AND qty > 0 ORDER BY id').all(o.id).map(i => ({ name: i.name, qty: i.qty, options: opts(i.options), note: i.note || '' })),
     ...(invoice ? { invoice } : {}) };
@@ -88,9 +94,9 @@ function trackState(token) {
 // what the phone shows of a simplified tax invoice: the same as the printed one (seller, VAT number, lines, VAT, the tax QR)
 function invoiceOf(o) {
   const z = o.zatca;
-  return { kind: o.type==='delivery' || o.channel === 'talabat' ? 'delivery' : o.type === 'dine_in' ? 'dine_in' : 'takeaway', no: z.invoice_no, seller: z.seller_name, address: z.address, vat_number: z.vat_number, cr_number: z.cr_number, at: z.issued_at,
+  return { kind: o.type === 'dine_in' ? 'dine_in' : 'takeaway', no: z.invoice_no, seller: z.seller_name, address: z.address, vat_number: z.vat_number, cr_number: z.cr_number, at: z.issued_at,
     lines: o.items.filter(i => i.qty > 0).map(i => ({ qty: i.qty, name: i.name, amount: roundMoney(i.unit_price * i.qty), options: (i.options || []).map(x => String(x.name || '')).filter(Boolean) })),
-    delivery_fee: Number(o.delivery_fee) || 0, discount: Number(o.discount) || 0, service: Number(o.service) || 0, service_rate: Number(o.service_rate) || 0,
+    discount: Number(o.discount) || 0, service: Number(o.service) || 0, service_rate: Number(o.service_rate) || 0,
     net: z.net, vat: z.vat, rate: Number(o.tax_rate) || 0, total: z.total, method: ['cash', 'card', 'instapay', 'vodafone', 'other', 'mixed'].includes(o.payment_method) ? o.payment_method : '', method_name: o.payment_method?.startsWith('pm_') ? getSettings().payment_methods.find(m => m.id === o.payment_method)?.name : undefined, table: o.table_name || '', qr: z.qr };
 }
 var trackHits = null; // a customer's phone (its internet address, from crft.live) → [minute, requests in it]
@@ -101,9 +107,9 @@ function trackRateOk(ip) {
   return ++h[1] <= 120;
 }
 /* ---------- 📋 phone menu + 🛒 phone orders (Settings → Online menu) ----------
-   A QR on the tables / counter opens crft.live/m/<café> on the customer's phone: the menu read live from crft Play: a new price or an item marked sold out
+   A QR on the tables / counter opens crft.live/m/<lounge> on the customer's phone: the menu read live from crft Play: a new price or an item marked sold out
    shows straight away. With phone orders on (and a shift open), the customer picks items, types their name and sends the order. It does NOT go
-   to the barista: it waits for the cashier (📱 button on every screen, with a sound). The cashier loads it into the POS and charges it as a normal
+   to the buffet: it waits for the cashier (📱 button on every screen, with a sound). The cashier loads it into the POS and charges it as a normal
    sale when the customer pays at the counter — or rejects it. Only then is it a real order (ticket, stock, board); the customer's phone follows
    it on the tracking page. Abuse limits: 2 waiting orders per phone, 8 an hour, 30 waiting in all. While this PC is offline, crft.live shows the
    menu it was last sent (online-menu.js), without ordering. */
@@ -116,10 +122,21 @@ db.exec(`CREATE TABLE IF NOT EXISTS phone_orders (id INTEGER PRIMARY KEY, token 
   CREATE INDEX IF NOT EXISTS idx_phone_status ON phone_orders(status, created_at);`);
 addCol('phone_orders', 'type', "TEXT NOT NULL DEFAULT ''");
 addCol('phone_orders', 'device', "TEXT NOT NULL DEFAULT ''"); // the phone's own random ID (see LIMITS)
-addCol('phone_orders', 'phone', "TEXT NOT NULL DEFAULT ''");  // the customer's phone number (required to order), so the café can call them
+addCol('phone_orders', 'phone', "TEXT NOT NULL DEFAULT ''");  // the customer's phone number (required to order), so the lounge can call them
 addCol('orders', 'guest_phone', "TEXT NOT NULL DEFAULT ''");  // an online order's customer's number, copied from their phone order
+addCol('phone_orders', 'table_id', 'INTEGER'); // 🎮 the room they are sitting in, chosen from the list: the order joins its bill
+// the rooms and tables a customer may order to. A lounge only: elsewhere a table still comes from its own QR
+function guestRooms() {
+  const s = getSettings();
+  return s.business_type === 'lounge' && s.tables_on === '1' ? db.prepare("SELECT id, name FROM cafe_tables WHERE active = 1 AND status = 'active' ORDER BY kind = '', sort, id").all() : [];
+}
+const roomName = id => (id && getSettings().business_type === 'lounge' && db.prepare('SELECT name FROM cafe_tables WHERE id = ?').get(id)?.name) || undefined;
+function liveMenu() { // publicMenu + what only this PC can answer
+  const rooms = guestRooms();
+  return { ...publicMenu(), booking: booking().enabled(), ...(rooms.length ? { rooms } : {}) };
+}
 // the menu as customers see it: only items on the menu, no costs or stock numbers
-const phonePricing=require('./public/cafe-pricing');
+const phonePricing=require('./public/catalog/offer-pricing');
 function publicPhoto(hash) {
   if (!menuOn() || !/^[a-f0-9]{32}$/.test(hash)) return;
   return db.prepare(`SELECT p.data FROM item_photos p JOIN items i ON i.id = p.item_id
@@ -127,16 +144,14 @@ function publicPhoto(hash) {
 }
 function publicMenu() {
   const s = getSettings();
-  const items = db.prepare(menuQuery + ' WHERE i.active = 1 ORDER BY i.sort, i.name').all().map(i => ({ id: i.id, name: i.by_weight ? `${i.name} (${s.language === 'ar' ? '1 كجم' : '1 kg'})` : i.name, description: i.description || '', price: roundMoney(i.price), // ⚖️ sold by weight: ordered online by the kg
+  const items = db.prepare(menuQuery + ' WHERE i.active = 1 ORDER BY i.sort, i.name').all().map(i => ({ id: i.id, name: i.name, description: i.description || '', price: roundMoney(i.price),
     photo: i.photo || undefined,
     category_id: i.category_id || 0, sold_out: !!i.barcode_untracked || (!!i.out_of_stock && s.block_when_out === '1'), // the till would refuse it: show it as sold out
     options: JSON.parse(i.options || '[]').map(o => ({ name: String(o.name), price: roundMoney(o.price || 0), pick: !!o.pick, multi: !!o.multi })),
     sizes: sizesOf(i).map(z => ({ name: String(z.name), price: roundMoney(z.price) })) }));
-  const {offers=[]}=cafe.menu(items,false);
-  const promotions=offers.filter(r=>r.types.some(k=>k!=='delivery'));
+  const promotions = offers.live(s);
   for (const i of items) {
     const labels=promotions.filter(r=>r.items.includes(i.id)).map(r=>r.name);
-    if (i.takeaway_price!=null && i.takeaway_price!==i.price) labels.push((s.language==='ar'?'سفري ':'Takeaway ')+i.takeaway_price+' '+s.currency);
     if (labels.length) i.description=[i.description,...labels].filter(Boolean).join(' · ');
   }
   const cats = db.prepare('SELECT id, name FROM categories ORDER BY sort, id').all().filter(c => items.some(i => i.category_id === c.id));
@@ -160,18 +175,18 @@ function phoneLines(raw,type,s) {
     const sizes = sizesOf(it), size = sizes.find(z => z.name === l.size); // an item with sizes needs one (the till asks for it again when loading the order)
     if (sizes.length && !size) throw new HttpError(400, `${guestText('اختار الحجم لـ')} ${it.name}`);
     const extras=opts.filter(o=>want.includes(o.name)).reduce((a,o)=>a+(o.price||0),0);
-    const price=type==='takeaway' && s.packaging_on==='1' ? cafe.packing(it.id)?.price??it.price : it.price;
+    const price=it.price;
     const unit=roundMoney(Math.max(0,price+(size?size.price-it.price:0))+extras);
-    out.push({ item_id: it.id, ...(it.by_weight ? { grams: 1000 } : {}), name: it.by_weight ? `${it.name} (${getSettings().language === 'ar' ? '1 كجم' : '1 kg'})` : size ? `${it.name} (${size.name})` : it.name, ...(size ? { size: size.name } : {}), qty, options: want, note: str(l.note, 100), unit, extras }); total += unit * qty;
+    out.push({ item_id: it.id, name: size ? `${it.name} (${size.name})` : it.name, ...(size ? { size: size.name } : {}), qty, options: want, note: str(l.note, 100), unit, extras }); total += unit * qty;
   }
-  const promo=phonePricing.evaluate(cafe.live(s),out,type,roundMoney);
+  const promo=phonePricing.evaluate(offers.live(s),out,type,roundMoney);
   return { lines: out.map(({extras,...line})=>line), total: roundMoney(total-promo.saving) };
 }
 /* How much one phone may order. On mobile data many phones can share one internet address (the carrier's), so each phone also has its own
    random ID (kept in its browser, sent with each order) and the limits per address are looser:
      per phone (ID):   1 order waiting for the cashier at a time, 4 an hour
      per address:      4 waiting at a time, 12 an hour
-     the whole café:   20 waiting at a time, 60 an hour
+     the whole lounge:   20 waiting at a time, 60 an hour
    crft.live limits before this too (worker/index.js), so a flood never reaches this PC. */
 const LIMITS = { devWaiting: 1, devHour: 4, ipWaiting: 4, ipHour: 12, allWaiting: 20, allHour: 60 };
 var phoneHits = null; // key → times it sent an order in the last hour
@@ -199,7 +214,7 @@ async function phoneOrder(req) {
     req.sentBody = sent;
   }
   if (!phoneOrdersOn()) return [403, { error: guestText('الطلب من الموبايل مقفول دلوقتي — اطلب من الكاشير') }];
-  if (!currentShift()) return [403, { error: guestText('الكافيه مش بياخد طلبات من الموبايل دلوقتي — اطلب من الكاشير') }];
+  if (!currentShift()) return [403, { error: guestText('المحل مش بياخد طلبات من الموبايل دلوقتي — اطلب من الكاشير') }];
   if (!/^application\/json/i.test(req.headers['content-type'] || '')) return [415, { error: 'bad request' }]; // a plain form from another site can't send this
   const ip = guestIp(req); // crft.live already checked the page sending it is its own (Origin)
   let b = req.sentBody; if (!b) try { b = JSON.parse(await phoneReadBody(req, 16384)); } catch { return [400, { error: 'bad request' }]; }
@@ -213,7 +228,11 @@ async function phoneOrder(req) {
   if (db.prepare(`SELECT COUNT(*) c FROM phone_orders WHERE (device = ? OR phone = ?) AND ${waiting}`).get(device, phone).c >= LIMITS.devWaiting) return [429, { error: guestText('طلبك لسه مستني الكاشير — استنى لما يتقبل قبل ما تطلب تاني') }];
   if (db.prepare(`SELECT COUNT(*) c FROM phone_orders WHERE ip = ? AND ${waiting}`).get(ip).c >= LIMITS.ipWaiting) return [429, { error: guestText('في طلبات كتير مستنية من نفس الشبكة — اطلب من الكاشير') }];
   if (db.prepare(`SELECT COUNT(*) c FROM phone_orders WHERE ${waiting}`).get().c >= LIMITS.allWaiting) return [429, { error: guestText('في طلبات كتير دلوقتي — اطلب من الكاشير على طول') }];
-  const s = getSettings(), table = str(b.table, 10);
+  const s = getSettings(), rooms = guestRooms();
+  // in a lounge they say which room they are in; '0' = not in a room: they collect it and pay at the counter
+  const room = rooms.find(r => r.id === Number(b.room)) || null;
+  if (rooms.length && !room && String(b.room ?? '') !== '0') return [400, { error: guestText('اختار الأوضة اللي انت فيها') }];
+  const table = room ? room.name : rooms.length ? '' : str(b.table, 10);
   const type = table || (s.tables_on !== '1' && b.type === 'dine_in') ? 'dine_in' : 'takeaway';
   let pl; try { pl = phoneLines(b.items,type,s); } catch (e) { return [400, { error: e.message }]; }
   if (pl.lines.reduce((a, l) => a + l.qty, 0) > 30) return [400, { error: guestText('أصناف كتير قوي في طلب واحد') }];
@@ -222,8 +241,8 @@ async function phoneOrder(req) {
   const service = type === 'dine_in' ? roundMoney(pl.total * Number(s.service_charge) / 100) : 0;
   const base = roundMoney(pl.total + service);
   const total = s.tax_inclusive === '1' ? base : roundMoney(base + roundMoney(base * Number(s.tax_rate) / 100));
-  const id = Number(db.prepare('INSERT INTO phone_orders(token, name, tbl, note, items, total, ip, device, phone, type) VALUES (?,?,?,?,?,?,?,?,?,?)')
-    .run(token, name, table, str(b.note, 200), JSON.stringify(pl.lines), total, ip, device, phone, type).lastInsertRowid);
+  const id = Number(db.prepare('INSERT INTO phone_orders(token, name, tbl, note, items, total, ip, device, phone, type, table_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+    .run(token, name, table, str(b.note, 200), JSON.stringify(pl.lines), total, ip, device, phone, type, room?.id ?? null).lastInsertRowid);
   broadcast('phone', { id });
   return [200, { token }];
 }
@@ -231,12 +250,13 @@ async function phoneOrder(req) {
 function phoneState(token) {
   const p = db.prepare(`SELECT * FROM phone_orders WHERE token = ? AND created_at >= datetime('now', '-24 hours')`).get(token);
   if (!p) return null;
-  if (p.order_id) { const t = db.prepare('SELECT token FROM orders WHERE id = ?').get(p.order_id)?.token, st = t && trackState(t); if (st) return { ...st, phone: p.id, name: p.name }; }
-  return { phone: p.id, name: p.name, table: p.tbl, number: 0, step: p.status === 'rejected' ? 'rejected' : 'pending', at: p.created_at, total: p.total,
+  if (p.order_id) { const t = db.prepare('SELECT token FROM orders WHERE id = ?').get(p.order_id)?.token, st = t && trackState(t, true); if (st) return { ...st, phone: p.id, name: p.name }; }
+  return { phone: p.id, name: p.name, table: p.tbl, room: p.table_id ? p.tbl : undefined, number: 0, step: p.status === 'rejected' ? 'rejected' : p.order_id ? 'done' : 'pending', at: p.created_at, total: p.total,
     items: JSON.parse(p.items || '[]').map(l => ({ name: l.name, qty: l.qty, options: l.options || [], note: l.note || '' })) };
 }
 // the cashier: phone orders waiting (📱 button), and rejecting one. Charging one goes through POST /api/orders with phone_order_id.
-route('GET', '/api/phone-orders', ['cashier'], () => db.prepare(`SELECT id, name, phone, tbl, type, note, items, total, created_at FROM phone_orders
+route('GET', '/api/phone-orders', ['cashier'], () => db.prepare(`SELECT id, name, phone, tbl, table_id, type, note, items, total, created_at,
+    (SELECT t.kind != '' AND NOT EXISTS (SELECT 1 FROM play_sessions s WHERE s.table_id = t.id AND s.status != 'ended') FROM cafe_tables t WHERE t.id = phone_orders.table_id) AS clock_off FROM phone_orders
   WHERE status = 'pending' AND created_at >= datetime('now', '-6 hours') ORDER BY id`).all().map(p => ({ ...p, items: JSON.parse(p.items || '[]') })));
 route('POST', '/api/phone-orders/:id/reject', ['cashier'], ({ params, user }) => {
   const r = db.prepare(`UPDATE phone_orders SET status = 'rejected', handled_by = ?, handled_at = datetime('now') WHERE id = ? AND status = 'pending'`).run(user.id, Number(params.id));
@@ -246,11 +266,11 @@ route('POST', '/api/phone-orders/:id/reject', ['cashier'], ({ params, user }) =>
 
 // the customer's internet address, as crft.live saw it (remote-link.js puts it in x-crft-guest) — for the per-phone limits
 function guestIp(req) { return String(req.headers['x-crft-guest'] || '').replace(/[^0-9a-fA-F:.]/g, '').slice(0, 45) || 'unknown'; }
-// A customer's request from crft.live/m/<café>/… — p is the part after it ('/', '/menu.json', '/order', '/t/<code>', '/p/<code>', + '.json')
+// A customer's request from crft.live/m/<lounge>/… — p is the part after it ('/', '/menu.json', '/order', '/t/<code>', '/p/<code>', + '.json')
 async function guestHandler(req, res, p, query) {
   const head = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer' };
   const json = (code, o) => { res.writeHead(code, { ...head, 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
-  const base = new URL(guestBase() || 'https://crft.live/m/x').pathname; // the pages' own links: /m/<café>/…
+  const base = new URL(guestBase() || 'https://crft.live/m/x').pathname; // the pages' own links: /m/<lounge>/…
   const html = (code, page) => { // page(nonce) → the HTML; its scripts run only with this response's nonce
     const nonce = crypto.randomBytes(12).toString('base64');
     res.writeHead(code, { ...head, 'Content-Type': 'text/html; charset=utf-8',
@@ -270,8 +290,8 @@ async function guestHandler(req, res, p, query) {
     }
     const book = booking();
     if (p === '/' && book.enabled() && (query.has('book') || !phoneOrdersOn())) return html(200, book.bookingPage(base, db));
-    if (p === '/' || p === '/menu') return menuOn() ? html(200, n => menuPage(n, str(query.get('t'), 10), base).replace('</style></head><body><div class="wrap" id="w">', x => x + (book.enabled() ? `<p class="note"><a href="${base}/?book=1">📅 ${book.bookLabel()}</a></p>` : ''))) : json(404, { error: 'off' });
-    if (p === '/menu.json') return menuOn() ? json(200, { ...publicMenu(), booking: book.enabled() }) : json(404, { error: 'off' });
+    if (p === '/' || p === '/menu') return menuOn() ? html(200, n => menuPage(n, str(query.get('t'), 40), base).replace('</style></head><body><div class="wrap" id="w">', x => x + (book.enabled() ? `<p class="note"><a href="${base}/?book=1">📅 ${book.bookLabel()}</a></p>` : ''))) : json(404, { error: 'off' });
+    if (p === '/menu.json') return menuOn() ? json(200, liveMenu()) : json(404, { error: 'off' });
     const booked = /^\/t\/([0-9a-f]{16})(\.json)?$/.exec(p), request = booked && book.track(booked[1]);
     if (request) return booked[2] ? json(200, request) : html(200, book.trackingPage(request));
     const m = /^\/(t|p)\/([0-9a-f]{16})(\.json)?$/.exec(p); // t = an order (receipt QR), p = a phone order
@@ -285,11 +305,21 @@ async function guestHandler(req, res, p, query) {
 }
 // the customer's page: Arabic first, English underneath; it asks for news every few seconds, and buzzes + beeps when the order is ready
 function guestPage(parts, ...values) {
-  if (getSettings().language === 'ar') return parts.reduce((out, part, i) => out + (i ? values[i - 1] : '') + part, '');
-  return parts.reduce((out, part, i) => out + (i ? values[i - 1] : '') + part.replace(guestPattern, key => guestEnglish[key]), '');
+  const { language, business_type } = getSettings(), en = language !== 'ar';
+  return parts.reduce((out, part, i) => out + (i ? values[i - 1] : '') + placeWords(en ? part.replace(guestPattern, key => guestEnglish[key]) : part, language, business_type), '');
 }
-function guestText(arabic) { return getSettings().language === 'ar' ? arabic : guestEnglish[arabic] ?? arabic; }
+function guestText(arabic) { const s = getSettings(); return placeWords(s.language === 'ar' ? arabic : guestEnglish[arabic] ?? arabic, s.language, s.business_type); }
 const guestEnglish = {
+  "اختار الأوضة اللي انت فيها": "Choose the room you are in",
+  "انت في أنهي أوضة؟": "Which room are you in?",
+  "اختار أوضتك…": "Choose your room…",
+  "مش في أوضة — هستلم من الكاونتر": "Not in a room — I’ll collect at the counter",
+  "اختار أوضتك الأول": "Choose your room first",
+  "اختار طلبك وابعته من أوضتك — ويتضاف على حسابها": "Order from your room — it goes on the room’s bill.",
+  "بعد ما تبعت، الكاشير هيقبل طلبك ويجيلك الأوضة — وبيتضاف على حساب": "Once you send it, the cashier accepts it and it is brought to you — it goes on the bill of",
+  "الكاشير هيقبل طلبك ويجيلك الأوضة — وبيتضاف على حسابها": "The cashier will accept it and it is brought to your room — it goes on the room’s bill.",
+  "خليك مكانك — طلبك جاي لك": "Stay where you are — it’s on its way to you.",
+  "الأوضة:": "Room:",
   "اختار نوع الطلب": "Choose order type",
   "داخل المكان": "Dine in",
   "سفري": "Takeaway",
@@ -313,28 +343,30 @@ const guestEnglish = {
   "واحد": "one",
   "لـ": "for",
   "الطلب من الموبايل مقفول دلوقتي — اطلب من الكاشير": "Mobile ordering is closed. Please order at the counter.",
-  "الكافيه مش بياخد طلبات من الموبايل دلوقتي — اطلب من الكاشير": "The café is currently taking orders at the counter only.",
+  "المحل مش بياخد طلبات من الموبايل دلوقتي — اطلب من الكاشير": "The lounge is currently taking orders at the counter only.",
   "اكتب اسمك علشان الكاشير ينادي عليك": "Enter the name the cashier should call.",
   "عندك طلبات لسه مستنية الكاشير — اتفضل ادفع الأول": "You already have orders waiting at the counter. Please pay for those first.",
-  "في طلبات كتير دلوقتي — اطلب من الكاشير على طول": "The café is busy. Please order at the counter.",
+  "في طلبات كتير دلوقتي — اطلب من الكاشير على طول": "The lounge is busy. Please order at the counter.",
   "طلبات كتير من الموبايل ده — اطلب من الكاشير": "Please place your next order at the counter.",
   "طلبك": "Your order",
-  "مش واصلين للكافيه — اتأكد إنك متوصل بالواي فاي بتاعه": "Cannot reach the café. Please check your Wi-Fi connection.",
+  "مش واصلين للمحل — اتأكد إنك متوصل بالواي فاي بتاعه": "Cannot reach the lounge. Please check your Wi-Fi connection.",
   "طلبك وصل للكاشير": "Order sent to the counter",
   "اتفضل على الكاشير ادفع، وقول اسمك": "Give the cashier your name and pay at the counter.",
   "الكاشير مقدرش ياخد الطلب ده": "Order not accepted",
   "ممكن صنف يكون خلص — كلّم الكاشير": "An item may have sold out. Please speak to the cashier.",
   "استلمنا طلبك": "Order received",
   "طلبك في الدور — هنبدأ فيه حالًا": "Your order is in the queue.",
+  "طلبك اتقبل": "Your order is accepted",
+  "هنجهّزه ونجيبه حالًا": "We’re getting it ready now.",
   "بنحضّر طلبك دلوقتي": "Preparing your order",
-  "الباريستا شغال عليه": "The barista is working on it.",
+  "البوفيه شغال عليه": "The buffet is working on it.",
   "طلبك جاهز": "Your order is ready",
   "اتفضل على الكاونتر وقول رقم طلبك": "Collect it at the counter using your order number.",
   "بالهنا والشفا": "Enjoy!",
   "استلمت طلبك — نورتنا": "Thanks for visiting.",
   "الطلب ده اتلغى": "Order cancelled",
   "لو في حاجة مش مظبوطة كلّم الكاشير": "Please speak to the cashier if you need help.",
-  "الموبايل وصل للكافيه": "Connected to the café",
+  "الموبايل وصل للمحل": "Connected to the lounge",
   "تتبع الطلبات شغال على الموبايل ده": "Order tracking is available on this phone.",
   "الكود ده مش شغال": "This code is unavailable",
   "ممكن يكون الطلب قديم — اسأل الكاشير": "The order may have expired. Ask the cashier.",
@@ -388,7 +420,7 @@ const guestEnglish = {
   "بعد ما تبعت، اتفضل على الكاشير وادفع — وهنبدأ نحضّر طلبك": "After sending your order, pay at the counter so we can start preparing it.",
   "بيتبعت": "Sending",
   "حصل خطأ": "Something went wrong",
-  "مش واصلين للكافيه — اتأكد إنك على الواي فاي بتاعه وجرّب تاني": "Cannot reach the café. Check the Wi-Fi and try again.",
+  "مش واصلين للمحل — اتأكد إنك على الواي فاي بتاعه وجرّب تاني": "Cannot reach the lounge. Check the Wi-Fi and try again.",
   "جرّب تاني": "Try again",
   "شكرًا لزيارتك — دي نسخة من فاتورتك": "Thanks for visiting. Here is a copy of your invoice.",
   "فاتورتك": "Your invoice"
@@ -397,11 +429,11 @@ const guestPattern = new RegExp(Object.keys(guestEnglish).sort((a,b) => b.length
 function trackPage(o, nonce, base = '') {
   const s = getSettings(), cafe = s.cafe_name || 'crft';
   const logo = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(s.receipt_logo || '') && s.receipt_logo.length < 400000 ? s.receipt_logo : '';
-  const data = JSON.stringify(o || { step: 'gone' }).replace(/</g, '\\u003c'), cafeJs = JSON.stringify(cafe).replace(/</g, '\\u003c');
+  const data = JSON.stringify(o || { step: 'gone' }).replace(/</g, '\\u003c'), placeJs = JSON.stringify(cafe).replace(/</g, '\\u003c');
   // the invoice's labels: Arabic + English always, like the printed invoice (passed as a value, so the page's English switch leaves them whole)
-  const invJs = JSON.stringify({ kind: ['نوع الطلب','Order type'], delivery: ['توصيل','Delivery'], dine_in: ['داخل المكان','Dine in'], takeaway: ['سفري','Takeaway'], title: ['فاتورة ضريبية مبسطة', 'Simplified Tax Invoice'], vat_no: ['الرقم الضريبي', 'VAT No.'], cr: ['السجل التجاري', 'CR No.'],
-    no: ['رقم الفاتورة', 'Invoice No.'], date: ['التاريخ', 'Date'], order: ['رقم الطلب', 'Order'], table: ['الطاولة', 'Table'], discount: ['الخصم', 'Discount'],
-    delivery_fee: ['رسوم التوصيل', 'Delivery fee'], service: ['الخدمة', 'Service'], net: ['الإجمالي غير شامل الضريبة', 'Total excl. VAT'], vat: ['ضريبة القيمة المضافة', 'VAT'], total: ['الإجمالي شامل الضريبة', 'Total incl. VAT'],
+  const invJs = JSON.stringify({ kind: ['نوع الطلب','Order type'], dine_in: ['أوضة','Room'], takeaway: ['بيع سريع','Quick sale'], title: ['فاتورة ضريبية مبسطة', 'Simplified Tax Invoice'], vat_no: ['الرقم الضريبي', 'VAT No.'], cr: ['السجل التجاري', 'CR No.'],
+    no: ['رقم الفاتورة', 'Invoice No.'], date: ['التاريخ', 'Date'], order: ['رقم الطلب', 'Order'], table: ['الأوضة', 'Room'], discount: ['الخصم', 'Discount'],
+    service: ['الخدمة', 'Service'], net: ['الإجمالي غير شامل الضريبة', 'Total excl. VAT'], vat: ['ضريبة القيمة المضافة', 'VAT'], total: ['الإجمالي شامل الضريبة', 'Total incl. VAT'],
     paid: ['طريقة الدفع', 'Paid by'], cash: ['نقدي', 'Cash'], card: ['بطاقة', 'Card'], instapay: ['إنستا باي', 'InstaPay'], vodafone: ['فودافون كاش', 'Vodafone Cash'], mixed: ['دفع مقسّم', 'Split payment'], other: ['تحويل', 'Transfer'], qr: ['رمز الفاتورة الضريبية', 'Tax invoice QR code'],
     print: ['حفظ أو طباعة الفاتورة', 'Save or print the invoice'], cur: [s.currency || '', ''], digits: [currencyDigits(), 0] }).replace(/</g, '\\u003c');
   return guestPage`<!doctype html><html lang="${getSettings().language}" dir="${getSettings().language === 'ar' ? 'rtl' : 'ltr'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -460,20 +492,21 @@ h2{font-size:14px;color:var(--mute);font-weight:700;margin-bottom:8px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.steam path{opacity:.8}}
 </style></head><body><div class="wrap" id="w">
 <div class="top">${logo ? `<div class="logo"><img src="${logo}" alt=""></div>` : ''}<div class="cafe">${trackEsc(cafe)}</div></div>
-<div class="net" id="net">⚠️ مش واصلين للكافيه — اتأكد إنك متوصل بالواي فاي بتاعه<br><small dir="ltr">Can’t reach the café — check you’re on its Wi-Fi.</small></div>
+<div class="net" id="net">⚠️ مش واصلين للمحل — اتأكد إنك متوصل بالواي فاي بتاعه<br><small dir="ltr">Can’t reach the lounge — check you’re on its Wi-Fi.</small></div>
 <div id="main"></div>
 <div class="foot" id="foot"></div></div>
 <script nonce="${nonce}">
-var CAFE=${cafeJs},INV=${invJs},o=${data},last=o.step,ctx=null,fails=0,flash=null,rings=0,ringT=null;
+var CAFE=${placeJs},INV=${invJs},o=${data},last=o.step,ctx=null,fails=0,flash=null,rings=0,ringT=null;
 var T={
 pending:['طلبك وصل للكاشير','Sent to the counter','الكاشير هيقبل طلبك ونبدأ نحضّره — تدفع لما تستلم'],
 rejected:['الكاشير مقدرش ياخد الطلب ده','Order not accepted','ممكن صنف يكون خلص — كلّم الكاشير'],
+accepted:['طلبك اتقبل','Order accepted','هنجهّزه ونجيبه حالًا'],
 waiting:['استلمنا طلبك','Order received','طلبك في الدور — هنبدأ فيه حالًا'],
-preparing:['بنحضّر طلبك دلوقتي','Being prepared','الباريستا شغال عليه'],
+preparing:['بنحضّر طلبك دلوقتي','Being prepared','البوفيه شغال عليه'],
 ready:['طلبك جاهز!','Ready for pickup','اتفضل على الكاونتر وقول رقم طلبك'],
 done:['بالهنا والشفا','Enjoy!','استلمت طلبك — نورتنا'],
 cancelled:['الطلب ده اتلغى','Order cancelled','لو في حاجة مش مظبوطة كلّم الكاشير'],
-test:['الموبايل وصل للكافيه','Connected','تتبع الطلبات شغال على الموبايل ده'],
+test:['الموبايل وصل للمحل','Connected','تتبع الطلبات شغال على الموبايل ده'],
 gone:['الكود ده مش شغال','Code expired','ممكن يكون الطلب قديم — اسأل الكاشير'],
 invoice:['فاتورتك','Your invoice','شكرًا لزيارتك — دي نسخة من فاتورتك']};
 var I={
@@ -498,7 +531,8 @@ var h='<div class="card hero"><div class="ic">'+(I[s]||(s==='cancelled'||s==='go
 if(o.number&&s!=='ready')h+='<div class="pill">طلب رقم <b>'+num()+'</b></div>';else if(o.phone&&!o.number)h+='<div class="pill">طلب موبايل <b>📱 '+o.phone+'</b></div>';
 h+='<h1>'+t[0]+'</h1>';
 if(s==='ready')h+='<div class="bignum">'+num()+'</div>';
-h+='<div class="sub">'+t[2]+(s==='pending'&&o.name?': <b>'+e(o.name)+'</b>':'')+'</div>';
+h+='<div class="sub">'+(o.room&&s==='pending'?'الكاشير هيقبل طلبك ويجيلك الأوضة — وبيتضاف على حسابها':o.room&&s==='ready'?'خليك مكانك — طلبك جاي لك':t[2])+(s==='pending'&&o.name&&!o.room?': <b>'+e(o.name)+'</b>':'')+'</div>';
+if(o.room)h+='<div class="ago">الأوضة: <b>'+e(o.room)+'</b></div>';
 if(s==='pending'&&o.total)h+='<div class="total">الحساب <b>'+Number(o.total).toFixed(${currencyDigits()})+' ${getSettings().currency}</b></div>';
 if(o.name&&o.number&&s!=='pending')h+='<div class="ago">باسم '+e(o.name)+'</div>';
 if(live&&o.at)h+='<div class="ago">طلبته '+ago(o.at)+'</div>';
@@ -524,7 +558,6 @@ var h='<div class="card inv"><div class="it"><b>'+e(v.seller)+'</b>'+(v.address?
 h+=ir(L('vat_no'),e(v.vat_number))+(v.cr_number?ir(L('cr'),e(v.cr_number)):'')+ir(L('no'),e(v.no))+ir(L('date'),e(when))+(o.number?ir(L('order'),num()):'')+(v.kind?ir(L('kind'),L(v.kind)):'')+(v.table?ir(L('table'),e(v.table)):'');
 h+='<hr>'+v.lines.map(function(i){return '<div class="ir ln"><span>'+i.qty+' × '+e(i.name)+(i.options.length?'<small>+ '+e(i.options.join('، '))+'</small>':'')+'</span><b dir="ltr">'+m(i.amount)+'</b></div>'}).join('')+'<hr>';
 if(v.discount)h+=ir(L('discount'),'-'+m(v.discount));
-if(v.delivery_fee)h+=ir(L('delivery_fee'),m(v.delivery_fee));
 if(v.service)h+=ir(L('service',' <bdi dir="ltr">'+v.service_rate+'%</bdi>'),m(v.service));
 h+=ir(L('net'),m(v.net))+ir(L('vat',' <bdi dir="ltr">'+v.rate+'%</bdi>'),m(v.vat))+ir(L('total'),m(v.total),1);
 if(v.method_name)h+=ir(L('paid'),e(v.method_name));else if(v.method)h+=ir(L('paid'),L(v.method));
@@ -547,6 +580,8 @@ document.addEventListener('click',function(ev){if(o.step==='ready'&&!(ev.target&
 // the menu on the customer's phone (📋 phone menu): live prices from crft Play, and — with phone orders on — a cart that sends the order to the cashier
 function menuPage(nonce, table, base = '') {
   const s = getSettings(), cafe = s.cafe_name || 'crft';
+  const M = liveMenu(), room = M.rooms?.find(r => r.name === table) || M.rooms?.find(r => String(r.id) === table); // a link with ?t=<room> has it chosen already
+  if (M.rooms) table = '';
   const logo = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(s.receipt_logo || '') && s.receipt_logo.length < 400000 ? s.receipt_logo : '';
   const js = v => JSON.stringify(v).replace(/</g, '\\u003c');
   return guestPage`<!doctype html><html lang="${getSettings().language}" dir="${getSettings().language === 'ar' ? 'rtl' : 'ltr'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -604,7 +639,8 @@ section{margin-top:14px}h2{font-size:18px;font-weight:800;margin:6px 2px 10px}
 <div class="ov" id="ov"><div class="sheet" id="sheet" role="dialog" aria-modal="true"></div></div><div class="toast" id="toast"></div>
 <script nonce="${nonce}">
 var evaluatePromo=${phonePricing.evaluate.toString()};
-var M=${js(publicMenu())},TABLE=${js(table || '')},BASE=${js(base)},cart=[],cur=null,sending=false,sig=JSON.stringify(M);
+var M=${js(M)},ROOM=${js(room ? String(room.id) : '')},TABLE=${js(table || '')},BASE=${js(base)},cart=[],cur=null,sending=false,sig=JSON.stringify(M);
+if(M.rooms&&!ROOM)try{ROOM=sessionStorage.getItem('crftRoom')||''}catch(x){}
 try{cart=JSON.parse(sessionStorage.getItem('crftCart')||'[]')||[]}catch(x){cart=[]}
 function $(id){return document.getElementById(id)}
 function e(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
@@ -612,6 +648,7 @@ function money(n){return Number(n).toFixed(${currencyDigits()})+' ${getSettings(
 function can(){return M.ordering&&M.open}
 function save(){try{sessionStorage.setItem('crftCart',JSON.stringify(cart))}catch(x){}}
 function deviceId(){var d='';try{d=localStorage.getItem('crftDevice')||''}catch(x){}if(!/^[0-9a-f]{32}$/.test(d)){var a=new Uint8Array(16);crypto.getRandomValues(a);d=Array.prototype.map.call(a,function(n){return('0'+n.toString(16)).slice(-2)}).join('');try{localStorage.setItem('crftDevice',d)}catch(x){}}return d}
+function roomIn(){var r=null;(M.rooms||[]).forEach(function(x){if(String(x.id)===ROOM)r=x});return r}
 function find(id){for(var i=0;i<M.items.length;i++)if(M.items[i].id===id)return M.items[i];return null}
 function szOf(it,n){var z=null;(it.sizes||[]).forEach(function(x){if(x.name===n)z=x});return z}
 function lineName(it,n){return n?it.name+' ('+n+')':it.name}
@@ -620,9 +657,9 @@ function unitOf(it,opts,sz){var z=szOf(it,sz);return (z?z.price:it.price)+it.opt
 function reprice(){cart=cart.filter(function(l){var it=find(l.item_id);if(!it||it.sold_out)return false;if((it.sizes||[]).length?!szOf(it,l.size):l.size)return false;l.name=lineName(it,l.size);l.options=l.options.filter(function(n){return it.options.some(function(o){return o.name===n})});l.unit=unitOf(it,l.options,l.size);return true});save()}
 function inCart(id){return cart.filter(function(l){return l.item_id===id}).reduce(function(a,l){return a+l.qty},0)}
 function toast(t){var el=$('toast');el.textContent=t;el.className='toast show';clearTimeout(toast.t);toast.t=setTimeout(function(){el.className='toast'},1600)}
-function head(){var h='';if(TABLE)h+='<div class="tbl">طاولة '+e(TABLE)+'</div>';
+function head(){var h='';if(TABLE)h+='<div class="tbl">طاولة '+e(TABLE)+'</div>';if(roomIn()&&can())h+='<div class="tbl">🎮 '+e(roomIn().name)+'</div>';
 if(M.ordering&&!M.open)h+='<div class="note">الطلب من الموبايل مش متاح دلوقتي — تقدر تتفرج على المنيو واطلب من الكاشير</div>';
-else if(M.ordering)h+='<div class="note">اختار طلبك من هنا وابعته — والدفع لما تستلم</div>';
+else if(M.ordering)h+='<div class="note">'+(M.rooms?'اختار طلبك وابعته من أوضتك — ويتضاف على حسابها':'اختار طلبك من هنا وابعته — والدفع لما تستلم')+'</div>';
 var last=null;try{last=JSON.parse(localStorage.getItem('crftLast')||'null')}catch(x){}
 if(last&&Date.now()-last.at<3*3600e3)h+='<div class="note">📦 <a href="'+BASE+'/p/'+e(last.token)+'">تابع طلبك الأخير</a></div>';
 $('hd').innerHTML=h}
@@ -662,25 +699,26 @@ function addLine(it,opts,note,qty,sz){sz=sz||'';var key=[it.id,sz,opts.slice().s
 for(var i=0;i<cart.length;i++)if(cart[i].key===key)l=cart[i];
 if(l)l.qty=Math.min(20,l.qty+qty);else cart.push({key:key,item_id:it.id,name:lineName(it,sz),size:sz,options:opts,note:note,qty:qty,unit:unitOf(it,opts,sz)});
 save();render();toast('اتضاف ✓ '+lineName(it,sz))}
-var orderKind=TABLE?'dine_in':M.tables?'takeaway':'';
-function openCart(){if(!cart.length)return close();var t=cart.reduce(function(a,l){return a+l.unit*l.qty},0),name='',phone='';try{name=localStorage.getItem('crftName')||'';phone=localStorage.getItem('crftPhone')||''}catch(x){}
+function kindNow(){return M.rooms?(roomIn()?'dine_in':ROOM==='0'?'takeaway':''):TABLE?'dine_in':M.tables?'takeaway':''}
+var orderKind=kindNow();
+function payText(){return M.rooms&&!orderKind?'':roomIn()?'بعد ما تبعت، الكاشير هيقبل طلبك ويجيلك الأوضة — وبيتضاف على حساب '+e(roomIn().name):'بعد ما تبعت، الكاشير هيقبل طلبك ونبدأ نحضّره — والدفع لما تستلم'+(TABLE?' · طاولة '+e(TABLE):'')}
+function openCart(){if(!cart.length)return close();if(M.rooms)orderKind=kindNow();var t=cart.reduce(function(a,l){return a+l.unit*l.qty},0),name='',phone='';try{name=localStorage.getItem('crftName')||'';phone=localStorage.getItem('crftPhone')||''}catch(x){}
 var h='<div class="sh-h"><b>طلبك</b><button class="x" data-close aria-label="قفل">✕</button></div><ul class="lines">'+cart.map(function(l,i){
 return '<li><div class="tx"><b>'+e(l.name)+'</b>'+(l.options.length?'<small>+ '+e(l.options.join('، '))+'</small>':'')+(l.note?'<small>“'+e(l.note)+'”</small>':'')+'<small>'+money(l.unit*l.qty)+'</small></div>'+
 '<div class="qty"><button type="button" data-l="'+i+'" data-d="-1" aria-label="أقل">−</button><span>'+l.qty+'</span><button type="button" data-l="'+i+'" data-d="1" aria-label="أكتر">+</button></div></li>'}).join('')+'</ul>'+
-(TABLE?'<h3>داخل المكان</h3>':M.tables?'<h3>سفري</h3>':'<select class="in" id="ckind" aria-label="اختار نوع الطلب"><option value="">اختار نوع الطلب</option><option value="dine_in">داخل المكان</option><option value="takeaway">سفري</option></select>')+
+(M.rooms?'<h3>انت في أنهي أوضة؟ <span class="req">*</span></h3><select class="in" id="croom" aria-label="انت في أنهي أوضة؟"><option value="">اختار أوضتك…</option>'+M.rooms.map(function(r){return '<option value="'+r.id+'">'+e(r.name)+'</option>'}).join('')+'<option value="0">مش في أوضة — هستلم من الكاونتر</option></select>':TABLE?'<h3>داخل المكان</h3>':M.tables?'<h3>سفري</h3>':'<select class="in" id="ckind" aria-label="اختار نوع الطلب"><option value="">اختار نوع الطلب</option><option value="dine_in">داخل المكان</option><option value="takeaway">سفري</option></select>')+
 '<div id="cfees"></div><div class="sum"><span>الإجمالي</span><span id="camount"></span></div>'+
 '<h3>اسمك <span class="req">*</span></h3><input class="in" id="cname" maxlength="30" autocomplete="given-name" placeholder="علشان الكاشير ينادي عليك" value="'+e(name)+'">'+
 '<h3>رقم موبايلك <span class="req">*</span></h3><input class="in" id="cphone" type="tel" inputmode="tel" maxlength="20" autocomplete="tel" dir="ltr" placeholder="علشان نكلمك لو احتجنا" value="'+e(phone)+'">'+
 '<h3>ملاحظة للطلب</h3><input class="in" id="cnote" maxlength="200" placeholder="اختياري">'+
 '<div class="err" id="cerr"></div><div class="row"><button class="btn" id="csend" type="button">ابعت الطلب — '+money(t)+'</button></div>'+
-'<div class="pay">بعد ما تبعت، الكاشير هيقبل طلبك ونبدأ نحضّره — والدفع لما تستلم'+(TABLE?' · طاولة '+e(TABLE):'')+'</div>';
+'<div class="pay" id="cpay">'+payText()+'</div>';
 open(h);
 function price(){
   var scale=Math.pow(10,${currencyDigits()});
   function rounded(n){return Math.round((n+Number.EPSILON)*scale)/scale}
   var units=cart.map(function(l){
     var it=find(l.item_id),z=szOf(it,l.size),base=z?z.price:it.price,extras=rounded(l.unit-base);
-    if(orderKind==='takeaway' && it.takeaway_price!=null)base=Math.max(0,base+it.takeaway_price-it.price);
     return {item_id:l.item_id,unit:rounded(base+extras),qty:l.qty,extras:extras};
   });
   var deal=evaluatePromo(M.promotions||[],units,orderKind,rounded);
@@ -690,8 +728,9 @@ function price(){
     (deal.saving?'<div class="sum"><span>'+e(Array.from(new Set(deal.lines.filter(function(d){return d.saving}).map(function(d){return d.name}))).join(' · '))+'</span><span>−'+money(deal.saving)+'</span></div>':'')+(service?'<div class="sum"><span>رسوم الخدمة ('+M.service+'%)</span><span>'+money(service)+'</span></div>':'')+(tax?'<div class="sum"><span>الضريبة الإضافية</span><span>'+money(tax)+'</span></div>':'');
   $('camount').textContent=money(rounded(base+tax));
   $('csend').disabled=!orderKind;
-  $('csend').textContent=orderKind?'ابعت الطلب — '+money(rounded(base+tax)):'اختار نوع الطلب';
+  $('csend').textContent=orderKind?'ابعت الطلب — '+money(rounded(base+tax)):M.rooms?'اختار أوضتك الأول':'اختار نوع الطلب';
 }
+if($('croom')){$('croom').value=orderKind?ROOM:'';$('croom').onchange=function(){ROOM=this.value;try{sessionStorage.setItem('crftRoom',ROOM)}catch(x){}orderKind=kindNow();$('cpay').innerHTML=payText();head();price()}}
 if($('ckind')){$('ckind').value=orderKind;$('ckind').onchange=function(){orderKind=this.value;price()}}
 price()}
 function send(){if(sending||!orderKind)return;var name=($('cname').value||'').trim(),err=$('cerr');err.className='err';
@@ -700,10 +739,10 @@ var phone=($('cphone').value||'').replace(/[^0-9+]/g,'').replace(/^00/,'+');
 if(!/^[+]?[0-9]{8,15}$/.test(phone)){err.textContent='اكتب رقم موبايل صحيح';err.className='err show';$('cphone').focus();return}
 try{localStorage.setItem('crftName',name);localStorage.setItem('crftPhone',phone)}catch(x){}
 sending=true;$('csend').disabled=true;$('csend').textContent='بيتبعت…';
-fetch(BASE+'/order',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({device:deviceId(),name:name,phone:phone,note:$('cnote').value,table:TABLE,type:orderKind,items:cart.map(function(l){return{item_id:l.item_id,qty:l.qty,size:l.size||'',options:l.options,note:l.note}})})})
+fetch(BASE+'/order',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({device:deviceId(),name:name,phone:phone,note:$('cnote').value,table:TABLE,room:M.rooms?ROOM:undefined,type:orderKind,items:cart.map(function(l){return{item_id:l.item_id,qty:l.qty,size:l.size||'',options:l.options,note:l.note}})})})
 .then(function(r){return r.json().then(function(j){return{ok:r.ok,j:j}})}).then(function(x){
 if(!x.ok)throw new Error(x.j.error||'حصل خطأ');cart=[];save();try{localStorage.setItem('crftLast',JSON.stringify({token:x.j.token,at:Date.now()}))}catch(y){}location.href=BASE+'/p/'+x.j.token})
-.catch(function(ex){sending=false;err.textContent=ex.message&&ex.message!=='Failed to fetch'?ex.message:'مش واصلين للكافيه — اتأكد إنك على الواي فاي بتاعه وجرّب تاني';err.className='err show';$('csend').disabled=false;$('csend').textContent='جرّب تاني'})}
+.catch(function(ex){sending=false;err.textContent=ex.message&&ex.message!=='Failed to fetch'?ex.message:'مش واصلين للمحل — اتأكد إنك على الواي فاي بتاعه وجرّب تاني';err.className='err show';$('csend').disabled=false;$('csend').textContent='جرّب تاني'})}
 document.addEventListener('click',function(ev){var t=ev.target;
 if(t.closest('[data-close]')||t===$('ov'))return close();
 if(t.closest('#barbtn'))return openCart();

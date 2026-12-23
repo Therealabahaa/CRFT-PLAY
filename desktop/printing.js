@@ -4,7 +4,7 @@ const path = require('node:path');
 const { app, BrowserWindow, shell, ipcMain } = require('electron');
 const { receiptPrinter, drawerSend } = require('./printer-transport');
 // ---------- printing ----------
-// The page sends finished HTML "jobs" (customer receipt, barista ticketâ€¦). Each one is rendered in a hidden window and sent to the printer â€”
+// The page sends finished HTML "jobs" (customer receipt, buffet ticketâ€¦). Each one is rendered in a hidden window and sent to the printer â€”
 // silently to the chosen printer (or the Windows default), or with the print window if the user picked "Ask each time".
 // If KUR_PRINT_PDF_DIR is set (testing), jobs are saved there as PDFs instead of being printed.
 function registerPrinting() {
@@ -93,7 +93,7 @@ async function printOne(job, opts) {
       return { ok: true, file };
     }
     if (opts.a4) {
-      // reports and payslips: saved as an A4 PDF in Documents\crft Play Reports and opened. The café's only printer is the receipt printer
+      // reports and payslips: saved as an A4 PDF in Documents\crft Play Reports and opened. The lounge's only printer is the receipt printer
       // (usually the Windows default), and an A4 page sent through its driver came out as a slip of nonsense. From the PDF it can be kept, sent, or printed on a real printer.
       const pdf = await w.webContents.printToPDF({ pageSize: 'A4', printBackground: true });
       const dir = path.join(app.getPath('documents'), 'crft Play Reports');

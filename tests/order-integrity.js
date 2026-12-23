@@ -81,16 +81,6 @@ test('Injected order, payment, inventory and print failures roll back complete r
       post(url + '/remake', { reason: 'spilled', lines: [{ order_item_id: order.items[0].id, qty: 1 }] }, 500)
     );
     assert.equal((await get(url)).paid_total, 46);
-    const delivered = {
-      type: 'delivery',
-      delivery: { name: 'Test', phone: '01000000000', address: 'Test street', fee: 5 },
-      items: lines(1),
-    };
-    await db.abortAt('INSERT ON dispatches', () => post('orders', delivered, 500));
-    const open = await post('orders', delivered);
-    await post('orders/' + open.id + '/prep', { prep: 'ready' });
-    await db.abortAt('UPDATE OF prep ON orders', () => post('dispatch/' + open.id, { action: 'send' }, 500));
-    assert.equal((await get('orders/' + open.id)).delivery.stage, 'kitchen');
   } finally {
     db.close();
   }
@@ -244,18 +234,18 @@ test('Paid changes, cancellations and remakes queue real documents and simulated
   }
 });
 
-test('Weighted takeaway, unpaid edit and historical sale costs', async (t) => {
+test('Unpaid edit, percent discount and historical sale costs', async (t) => {
   const { post, put, get, stock, ing } = await setup(t);
-  const weighted = await post('items', { name: 'Ground', price: 200, by_weight: true });
+  const ground = await post('items', { name: 'Ground', price: 5 });
   const recipe = (qty) =>
-    put('items/' + weighted.id + '/recipe', { mode: 'recipe', lines: [{ ingredient_id: ing.id, qty }] });
-  await recipe(1000);
-  const items = (grams) => [{ item_id: weighted.id, grams, qty: 1 }];
+    put('items/' + ground.id + '/recipe', { mode: 'recipe', lines: [{ ingredient_id: ing.id, qty }] });
+  await recipe(25);
+  const items = (qty) => [{ item_id: ground.id, qty }];
   await put('settings', { tax_rate: '15', tax_inclusive: '0' });
-  const open = await post('orders', { type: 'takeaway', items: items(75) });
+  const open = await post('orders', { type: 'takeaway', items: items(3) });
   assert.equal(open.type, 'takeaway');
   const edited = await put('orders/' + open.id + '/items', {
-    items: items(125),
+    items: items(5),
     discount_type: 'percent',
     discount_value: 10,
   });
@@ -263,7 +253,7 @@ test('Weighted takeaway, unpaid edit and historical sale costs', async (t) => {
   assert.equal(await stock(), 875);
   const paid = await post('orders/' + open.id + '/pay', pay);
   assert.equal(paid.paid_total, 25.88);
-  await recipe(500);
+  await recipe(12);
   const report = await get('reports/overview');
   assert.equal(report.current.cogs, 31.25);
   assert.equal(report.current.tax, 3.38);

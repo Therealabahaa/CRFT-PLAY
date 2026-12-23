@@ -1,8 +1,8 @@
 'use strict';
 
 // Table overview, open checks and adding another round.
-/* crft Play — 🍽 table service (switched on in Settings → Sales → Tables).
-   In the POS an order is sent to a table: it goes to the barista at once (ticket, stock, Orders board) and is not paid yet. Each round the
+/* crft Play — 🎮 table service (switched on in Settings → Sales → Tables).
+   In the POS an order is sent to a table: it goes to the buffet at once (ticket, stock, Orders board) and is not paid yet. Each round the
    table orders is its own order. Here every table shows whether it is free or has a bill; open one to print the bill, take the payment
    (all of it, or only the orders ticked — e.g. two friends paying separately), add another order, or move the guests to another table. */
 
@@ -13,13 +13,13 @@ const tableAge = (since) => {
 
 views.tables = {
   title: tr('Tables'),
-  icon: '🍽',
+  icon: '🎮',
   roles: ['cashier', 'waiter'],
   hidden: () => !tablesOn(),
   async render(el) {
-    el.innerHTML = ui`<div class="page-head"><div><h2>🍽 Tables</h2><div class="muted" id="tb-sum"></div></div>
+    el.innerHTML = ui`<div class="page-head"><div><h2>🎮 Tables</h2><div class="muted" id="tb-sum"></div></div>
       ${hasPerm('settings') ? ui('<button class="btn" id="tb-manage">⚙️ Set up tables</button>') : ''}</div><div id="tb-grid"><div class="empty">Loading…</div></div>`;
-    if ($('#tb-manage', el)) $('#tb-manage', el).onclick = () => tablesSetupModal();
+    if ($('#tb-manage', el)) $('#tb-manage', el).onclick = () => roomSetup.open();
     $('#tb-grid', el).onclick = (e) => {
       const c = e.target.closest('[data-table]');
       if (c) tableModal(Number(c.dataset.table));
@@ -57,7 +57,7 @@ views.tables = {
         ${
           t.open_orders
             ? `<div style="font-size:18px;font-weight:700;color:var(--maroon);margin-top:6px">${money(t.total)}</div>
-          <small class="muted">${ui`${t.open_orders} order${t.open_orders > 1 ? 's' : ''}`} · ${tableAge(t.since)}${t.guests ? ' · 👥 ' + t.guests : ''}</small>${t.held ? `<div><span class="pill unpaid" style="margin-top:4px">${esc(tr('⏸ On hold'))}${t.held > 1 ? ' × ' + t.held : ''}</span></div>` : ''}`
+          <small class="muted">${ui`${t.open_orders} order${t.open_orders > 1 ? 's' : ''}`} · ${tableAge(t.since)}</small>`
             : `<small class="muted">${t.seats} ${tr('seats')}</small>`
         }</button>`
           )
@@ -67,8 +67,6 @@ views.tables = {
 };
 
 // one table: its open orders, the bill, and what can be done with it
-// a waiter changes their own order only until the barista starts making it (☕ Start on the 🔔 Orders board); after that the cashier does
-const mineToChange = (o) => isWaiter() && o.user_id === state.user?.id && o.prep === 'held'; // once sent to the barista, only the cashier changes it
 async function tableModal(id, notice = '') {
   const t = await api('/api/tables/' + id);
   const draft = draftCount(t.id);
@@ -81,7 +79,7 @@ async function tableModal(id, notice = '') {
     body: `
     ${loungeUI.panel(t)}
     ${notice ? `<div class="existing" role="alert" style="border:2px solid var(--maroon);margin:0 0 12px">⚠ ${esc(notice)}</div>` : ''}
-    <div class="row wrap spread" style="margin-bottom:12px"><div><span style="font-size:30px;font-weight:800;color:${t.orders.length ? 'var(--bad)' : 'var(--ok)'}">${t.orders.length ? money(t.total) : tr('Free')}</span>${t.orders.length ? ` <span class="muted">${ui`${t.orders.length} order${t.orders.length > 1 ? 's' : ''}`} · ${tableAge(t.orders[0].created_at)}${t.guests ? ' · 👥 ' + t.guests + (t.total ? ' · ' + ui`${money(t.total / t.guests)} each` : '') : ''}</span>` : ''}</div>
+    <div class="row wrap spread" style="margin-bottom:12px"><div><span style="font-size:30px;font-weight:800;color:${t.orders.length ? 'var(--bad)' : 'var(--ok)'}">${t.orders.length ? money(t.total) : tr('Free')}</span>${t.orders.length ? ` <span class="muted">${ui`${t.orders.length} order${t.orders.length > 1 ? 's' : ''}`} · ${tableAge(t.orders[0].created_at)}</span>` : ''}</div>
       <div class="row wrap">${t.orders.length && cashier ? ui('<button class="btn" id="tm-bill">🖨 Print bill</button>') : ''}${t.orders.length && able('move_tables') ? ui('<button class="btn" id="tm-move">↔ Move table</button>') : ''}${draft ? ui`<button class="btn" id="tm-add">📝 Continue the unsent order (${draft})</button>` : ui('<button class="btn" id="tm-add">＋ Add order</button>')}</div></div>
     ${
       t.orders.length
@@ -91,11 +89,11 @@ async function tableModal(id, notice = '') {
         .map(
           (
             o
-          ) => `<tr>${cashier ? `<td><input type="checkbox" data-o="${o.id}" checked aria-label="${esc(ui`Pay order ${orderNo(o.number)} (${money(o.total)})`)}"></td><td><a href="#" data-open="${o.id}"><b>${orderNo(o.number)}</b></a></td>` : `<td><b>${orderNo(o.number)}</b></td>`}<td class="nowrap">${fmtTime(o.created_at)}</td><td class="nowrap">${esc(o.staff_name || '—')}${o.captain_name ? '<br>' + cafeUI.captain() + ' · ' + esc(o.captain_name) : ''}</td>
-        <td>${prepPill(o)} ${esc(o.items.map((i) => `${i.qty}× ${i.name}`).join(', '))}${o.note ? `<br><small>📝 ${esc(o.note)}</small>` : ''}${mineToChange(o) ? ui`<br><button class="btn small" data-change="${o.id}" style="margin-top:4px">✏️ Change</button>` : ''}${o.prep === 'held' ? ui`<br><button class="btn small primary" data-fire="${o.id}" style="margin-top:4px" title="Send this course to the barista now">🔥 Send now</button>` : ''}${cashier && !o.promo_saving && !o.paid_so_far && o.items.reduce((a, i) => a + i.qty, 0) > 1 ? ui`<br><button class="btn small" data-split="${o.id}" style="margin-top:4px" title="Put some of its items on a separate bill">✂ Split</button>` : ''}</td><td class="right nowrap">${money(o.total)}${o.paid_so_far ? ui`<br><small class="muted">paid ${money(o.paid_so_far)} · left ${money(o.owed)}</small>` : ''}</td></tr>`
+          ) => `<tr>${cashier ? `<td><input type="checkbox" data-o="${o.id}" checked aria-label="${esc(ui`Pay order ${orderNo(o.number)} (${money(o.total)})`)}"></td><td><a href="#" data-open="${o.id}"><b>${orderNo(o.number)}</b></a></td>` : `<td><b>${orderNo(o.number)}</b></td>`}<td class="nowrap">${fmtTime(o.created_at)}</td><td class="nowrap">${esc(o.staff_name || '—')}</td>
+        <td>${prepPill(o)} ${esc(o.items.map((i) => `${i.qty}× ${i.name}`).join(', '))}${o.note ? `<br><small>📝 ${esc(o.note)}</small>` : ''}${cashier && !o.promo_saving && !o.paid_so_far && o.items.reduce((a, i) => a + i.qty, 0) > 1 ? ui`<br><button class="btn small" data-split="${o.id}" style="margin-top:4px" title="Put some of its items on a separate bill">✂ Split</button>` : ''}</td><td class="right nowrap">${money(o.total)}${o.paid_so_far ? ui`<br><small class="muted">paid ${money(o.paid_so_far)} · left ${money(o.owed)}</small>` : ''}</td></tr>`
         )
         .join('')}</tbody></table></div>
-      ${cashier ? '<div id="tm-paying" class="existing" style="margin-top:12px"></div>' : ui('<p class="muted" style="margin:10px 0 0;font-size:13px">The cashier prints the bill and takes the payment. You can change your own order until the barista starts making it.</p>')}`
+      ${cashier ? '<div id="tm-paying" class="existing" style="margin-top:12px"></div>' : ui('<p class="muted" style="margin:10px 0 0;font-size:13px">The cashier prints the bill and takes the payment.</p>')}`
         : ui(
             '<div class="empty" style="padding:14px">No open orders. Press <b>＋ Add order</b> to start one for this table.</div>'
           )
@@ -135,23 +133,6 @@ async function tableModal(id, notice = '') {
       m.close();
       orderModal(a.dataset.open);
     }
-    const c = e.target.closest('[data-change]');
-    if (c) {
-      m.close();
-      editOrder(t.orders.find((o) => o.id === +c.dataset.change));
-    }
-    const f = e.target.closest('[data-fire]');
-    if (f) {
-      f.disabled = true;
-      safe(async () => {
-        await fireOrder(t.orders.find((o) => o.id === +f.dataset.fire));
-        m.close();
-        tableModal(t.id);
-        views.tables.refresh?.();
-      })().finally(() => {
-        f.disabled = false;
-      });
-    }
     const sp = e.target.closest('[data-split]');
     if (sp) {
       m.close();
@@ -174,7 +155,7 @@ async function tableModal(id, notice = '') {
 // back to the POS with this table chosen. An unsent order rung up for ANOTHER table is put aside for that table (never sent here by mistake);
 // a pay-now order on the screen is moved here only if the cashier says so
 async function tableAddOrder(t) {
-  if (pos.edit || pos.phone || cafeUI.direct() || pos.channel === 'talabat') {
+  if (pos.edit || pos.phone) {
     if (
       !(await confirmBox(
         tr('The POS is busy with another order. Empty it and start an order for this table?'),
@@ -183,7 +164,6 @@ async function tableAddOrder(t) {
     )
       return;
     posReset();
-    pos.channel = 'store';
   }
   if (pos.table !== t.id) {
     if (pos.cart.length && !pos.table) {

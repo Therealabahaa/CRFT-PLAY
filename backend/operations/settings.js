@@ -52,60 +52,13 @@ module.exports = function operationalSettings({ db, getSettings, messageText }) 
   const shiftLabelAr = (l) =>
     l === 'morning' ? 'وردية الصبح' : l === 'night' ? 'وردية الليل' : l ? `وردية «${l}»` : '';
 
-  function cleanStations(raw) {
-    // [{id, name, printer}] — at most 6, names unique, ids kept so the categories stay assigned when a station is renamed
-    let a = raw;
-    if (typeof a === 'string') {
-      try {
-        a = a ? JSON.parse(a) : [];
-      } catch {
-        throw new HttpError(400, messageText('The printer stations could not be read'));
-      }
-    }
-    if (!Array.isArray(a)) a = [];
-    const out = [],
-      names = new Set();
-    for (const x of a.slice(0, 6)) {
-      const name = str(x?.name, 30);
-      if (!name) continue;
-      if (names.has(name.toLowerCase()))
-        throw new HttpError(
-          400,
-          messageText`Two printer stations are called “${name}” — give each its own name`
-        );
-      names.add(name.toLowerCase());
-      const id =
-        /^s\d{1,6}$/.test(String(x.id || '')) && !out.some((o) => o.id === x.id)
-          ? x.id
-          : 's' +
-            (Math.max(
-              0,
-              ...out.map((o) => +o.id.slice(1)),
-              ...a.map((o) => (/^s\d+$/.test(String(o?.id || '')) ? +String(o.id).slice(1) : 0))
-            ) +
-              1);
-      out.push({ id, name, printer: str(x.printer, 200) });
-    }
-    return out;
-  }
-
-  function saveStations(value, up) {
-    const list = cleanStations(value);
-    up.run('stations', list.length ? JSON.stringify(list) : '');
-    db.prepare(
-      `UPDATE categories SET station = '' WHERE station != '' AND station NOT IN (${list.map(() => '?').join(',') || "''"})`
-    ).run(...list.map((x) => x.id)); // a station taken away: its categories print on the main ticket printer again
-  }
   function checkWorkDisplay(value) {
     if (!['hours', 'shifts', 'days'].includes(value))
       throw new HttpError(400, messageText('Choose hours, shifts or days.'));
   }
-  function checkScalePrefix(value) {
-    if (value !== '' && !/^\d{2}$/.test(value)) throw new HttpError(400, messageText('Enter two digits.'));
-  }
   function counterType(value) {
     if (!['ask', 'takeaway', 'dine_in'].includes(value))
-      throw new HttpError(400, messageText('Choose Dine in or Takeaway'));
+      throw new HttpError(400, messageText('Choose Room or Quick sale'));
     return value;
   }
   function shiftNaming(value) {
@@ -146,10 +99,7 @@ module.exports = function operationalSettings({ db, getSettings, messageText }) 
     newShiftLabel,
     shiftLabelText,
     shiftLabelAr,
-    cleanStations,
-    saveStations,
     checkWorkDisplay,
-    checkScalePrefix,
     counterType,
     shiftNaming,
     numberReset,

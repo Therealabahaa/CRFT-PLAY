@@ -1,7 +1,7 @@
 'use strict';
 
 // Coordinate payroll periods, staff totals and payslip selection.
-/* crft Play Café — payroll (manager only): hours worked from shifts, pay settings, bonuses & deductions, payslips. */
+/* crft Play — payroll (manager only): hours worked from shifts, pay settings, bonuses & deductions, payslips. */
 
 const pay = { month: new Date().toLocaleDateString('sv').slice(0, 7) };
 const payHrs = (m) => ui`${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;

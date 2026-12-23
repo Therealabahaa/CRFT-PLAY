@@ -1,8 +1,7 @@
 'use strict';
 
 // Report periods, shared filters and localized metrics.
-// One filter row scopes everything below it. Leads with one hero figure (net sales), then a short KPI row with change vs the previous period of
-// the same length, a profit & loss, and only the charts a café acts on. One chart colour (brand maroon), thin rounded bars, hover tooltips.
+// One filter row scopes everything below it: every figure is for these dates, compared with the same number of days before them.
 const shiftDay = (n) => {
   const d = new Date();
   d.setDate(d.getDate() - n);

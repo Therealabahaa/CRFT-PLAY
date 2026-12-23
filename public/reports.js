@@ -11,14 +11,14 @@ views.reports = {
       rep.day = today();
       if (rep.preset !== 'custom') [rep.from, rep.to] = presetRange(rep.preset);
     } // a new day: Today / Last 7 days move with the calendar
-    const t = cafeUI.t;
+    const t = say;
     const sections = [
-      ['overview', t('Overview', 'نظرة عامة')],
-      ['rooms', t('Rooms', 'الأوض')],
-      ['products', t('Products', 'الأصناف')],
+      ['overview', t('Summary', 'الملخص')],
+      ['rooms', t('Rooms & time', 'الأوض والوقت')],
+      ['products', t('Drinks & snacks', 'المشروبات والسناكس')],
+      ['customers', t('Customers', 'العملاء')],
+      ['payments', t('Money', 'الفلوس')],
       ['profit', t('Profit & costs', 'الربح والتكاليف')],
-      ['payments', t('Payments', 'المدفوعات')],
-      ['stock', tr('Stock')],
       ['staff', t('Staff', 'الموظفون')],
     ];
     rep.section = this.openSection || 'overview';
@@ -66,14 +66,6 @@ views.reports = {
     exports.onclick = (e) => {
       if (e.target.closest('button')) exports.open = false;
     };
-    if (isSupermarket()) {
-      const b = document.createElement('button');
-      b.className = 'btn';
-      b.id = 'mk-report';
-      b.textContent = mt('Supermarket report', 'تقرير السوبر ماركت');
-      b.onclick = safe(marketReport);
-      check.before(b);
-    }
     const method = $('#rp-method', el),
       compact = $('#rp-compact-period', el);
     const mark = () => {
@@ -141,8 +133,8 @@ views.reports = {
       const snapshot = rep.data;
       const x = await api(`/api/reports/export?from=${rep.from}&to=${rep.to}&format=json&details=1`);
       downloadBlob(
-        xlsxBlob(x.headers, x.rows, CafeReports.sheets(x.overview, x.lines)),
-        `crft-play-sales-${snapshot.from}_${snapshot.to}.xlsx`
+        xlsxBlob(x.headers, x.rows, SalesBreakdown.sheets(x.overview, x.lines)),
+        `crft-play-report-${snapshot.from}_${snapshot.to}.xlsx`
       );
     });
     $('#rp-print').onclick = safe(() =>

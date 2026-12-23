@@ -10,6 +10,7 @@ module.exports = function dashboard({
   activityFor,
   reportTotals,
   reporting,
+  playtime,
   addDays,
   dayDiff,
   getSettings,
@@ -57,10 +58,10 @@ module.exports = function dashboard({
     const rows = [];
     for (const item of db
       .prepare(
-        'SELECT id, name, price, sizes, by_weight, inventory_mode FROM items WHERE active=1 ORDER BY name'
+        'SELECT id, name, price, sizes, inventory_mode FROM items WHERE active=1 ORDER BY name'
       )
       .all()) {
-      const sizes = item.by_weight ? [] : itemSizes(item);
+      const sizes = itemSizes(item);
       const recipe = item.inventory_mode === 'none' ? [] : recipes.get(item.id) || [];
       for (const size of sizes.length ? sizes : [null]) {
         const uses = sizeUses(recipe, size);
@@ -91,7 +92,7 @@ module.exports = function dashboard({
               : '';
         rows.push({
           id: item.id,
-          name: size ? `${item.name} (${size.name})` : item.by_weight ? `${item.name} (1 kg)` : item.name,
+          name: size ? `${item.name} (${size.name})` : item.name,
           sales,
           cost: roundMoney(cost),
           margin: issue ? null : margin(sales, cost),
@@ -138,6 +139,8 @@ module.exports = function dashboard({
       prev_to,
       current,
       previous,
+      play: playtime.totals(from, to),
+      previous_play: playtime.totals(prev_from, prev_to),
       stock,
       trend: days === 1 ? activity.byHour() : activity.byDay(),
       best: sales.slice(0, 5),

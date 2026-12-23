@@ -4,7 +4,7 @@
 // server.js calls this once at start-up, handing over the shared pieces it needs, and gets back the four things the rest of crft Play uses.
 // The Arabic formatting helpers (arMoney, waWhen, arQ…) and reading the bot's settings (waConfig) stay in server.js — the whole app uses them.
 
-module.exports = function telegramBot({ playing, expenseBook, reporting, arabicCurrency, currencyDigits, db, route, routes, getSettings, HttpError, str, roundMoney, q4, logError, currentShift, ing, shiftSummary, reportTotals, todayMinutes, fmtMin, inDays, utcMs, REMAKE_REASONS, waConfig, waReady, arMoney, waWhen, arQ, AR_UNIT, AR_WASTE, AR_REMAKE, AR_EXPENSE, AR_METHOD }) {
+module.exports = function telegramBot({ playing, playtime, expenseBook, reporting, arabicCurrency, currencyDigits, db, route, routes, getSettings, HttpError, str, roundMoney, q4, logError, currentShift, ing, shiftSummary, reportTotals, todayMinutes, inDays, utcMs, REMAKE_REASONS, waConfig, waReady, arMoney, waWhen, arQ, AR_UNIT, AR_WASTE, AR_REMAKE, AR_EXPENSE, AR_METHOD }) {
 async function waSend(cfg, text) {
   if (!waReady(cfg)) throw new Error('Telegram bot token and chat id are not set');
   const send = chat => fetch(`https://api.telegram.org/bot${cfg.telegram_token}/sendMessage`, { method: 'POST', signal: AbortSignal.timeout(15000), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: chat, text }) });
@@ -37,7 +37,7 @@ function waNotify(kind, text, minGapMs = 0, key = '') { // kind: 'low_stock' | '
     const cfg = waConfig();
     if (!waReady(cfg) || !cfg[kind]) return;
     if (minGapMs) { const k = key || text, last = waLastSent.get(k) || 0; if (Date.now() - last < minGapMs) return; waLastSent.set(k, Date.now()); }
-    waChain = waChain.then(() => waDeliver(cfg, '☕ ' + (getSettings().cafe_name || 'crft Play') + '\n' + text, kind)).catch(e => logError('alert queue', e));
+    waChain = waChain.then(() => waDeliver(cfg, '🎮 ' + (getSettings().cafe_name || 'crft Play') + '\n' + text, kind)).catch(e => logError('alert queue', e));
   } catch (e) { logError('waNotify', e); }
 }
 // Stock alerts: announce each drop once (ok → low → out) and stay quiet until the item is restocked and drops again.
@@ -99,10 +99,10 @@ function tgShift() {
     const t = s.totals, closed = !!s.closed_at;
     const count = (label, exp, got, d) => got === null || got === undefined ? `${label}: المتوقع ${arMoney(exp)} — لم يتم العد` : `${label}: المتوقع ${arMoney(exp)}، المعدود ${arMoney(got)} — ${!d ? 'مظبوط ✓' : (d < 0 ? 'عجز ' : 'زيادة ') + arMoney(Math.abs(d))}`;
     return `${title} #${s.id} — ${s.name_ar || s.user_name}\n${waWhen(new Date(utcMs(s.opened_at)))} ← ${closed ? waWhen(new Date(utcMs(s.closed_at))) : 'لسه مفتوحة'}\n` +
-      `المبيعات: ${arMoney(t.revenue)} (${t.orders} طلب)\nصافي المبيعات: ${arMoney(t.sales)}\nتكلفة البضاعة: ${arMoney(t.cogs)}\nإجمالي الربح: ${arMoney(t.gross)}${t.missing_costs ? ' (تكلفة بعض الأصناف غير مسجلة)' : ''}\n• كاش: ${arMoney(t.cash)}\n• فيزا: ${arMoney(t.card)}\n• التحويلات والمحافظ: ${arMoney(t.other)}` + (t.talabat ? `\n• منصات التوصيل: ${arMoney(t.talabat)}` : '') +
+      `المبيعات: ${arMoney(t.revenue)} (${t.orders} طلب)\nصافي المبيعات: ${arMoney(t.sales)}\nتكلفة البضاعة: ${arMoney(t.cogs)}\nإجمالي الربح: ${arMoney(t.gross)}${t.missing_costs ? ' (تكلفة بعض الأصناف غير مسجلة)' : ''}\n• كاش: ${arMoney(t.cash)}\n• فيزا: ${arMoney(t.card)}\n• التحويلات والمحافظ: ${arMoney(t.other)}` +
       (s.needs_tenders ? '\nلم تتوزع بعد: '+arMoney(t.deferred) : s.tenders.length ? '\n'+s.tenders.map(m=>(m.method==='cash'?'كاش':getSettings().payment_methods.find(x=>x.id===m.method)?.name || m.method)+' '+arMoney(m.amount)).join(' · ')+'\nفرق المدفوعات: '+arMoney(s.payment_difference) : '') +
       (t.refunds ? `\nمرتجعات: ${t.refunds} (${arMoney(t.refunds_amount)})` : '') + (s.cash_out ? `\nكاش اتسحب من الدرج: ${arMoney(s.cash_out)}` : '') + (s.cash_in ? `\nكاش اتحط في الدرج: ${arMoney(s.cash_in)}` : '') +
-      (s.opening_cash ? `\nكاش البداية: ${arMoney(s.opening_cash)}` : '') + '\n' + (closed ? `${count('الدرج', s.expected_cash, s.counted_cash, s.difference)}\n${s.expected_card !== null && s.expected_card !== undefined ? `${count('الفيزا', s.expected_card, s.counted_card, s.card_difference)}\n${count('الأونلاين', s.expected_other, s.counted_other, s.other_difference)}` : count('الالبطاقات والتحويلات', s.expected_online ?? s.expected_online_now, s.counted_online, s.online_difference)}` : `المفروض في الدرج دلوقتي: ${arMoney(s.expected_now)}`);
+      (s.opening_cash ? `\nكاش البداية: ${arMoney(s.opening_cash)}` : '') + '\n' + (closed ? `${count('الدرج', s.expected_cash, s.counted_cash, s.difference)}\n${s.expected_card !== null && s.expected_card !== undefined ? `${count('الفيزا', s.expected_card, s.counted_card, s.card_difference)}\n${count('الأونلاين', s.expected_other, s.counted_other, s.other_difference)}` : count('البطاقات والتحويلات', s.expected_online ?? s.expected_online_now, s.counted_online, s.online_difference)}` : `المفروض في الدرج دلوقتي: ${arMoney(s.expected_now)}`);
   };
   const last = db.prepare('SELECT id FROM shifts WHERE closed_at IS NOT NULL ORDER BY closed_at DESC, id DESC LIMIT 1').get(), open = currentShift();
   const parts = [];
@@ -110,9 +110,11 @@ function tgShift() {
   if (open) parts.push(fmtShift(shiftSummary(open.id, true), '▶️ الوردية المفتوحة'));
   return parts.length ? parts.join('\n\n') : 'مفيش ورديات لسه.';
 }
+// a length of time the way the owners read it: "2 س 15 د"
+const mins = m => (m >= 60 ? `${Math.floor(m / 60)} س ${Math.floor(m % 60)} د` : `${Math.floor(m)} د`);
 // 🎮 "الأوض": who is playing right now, how long, and how much is on the clock
 function tgRooms() {
-  const p = playing(), mins = m => (m >= 60 ? `${Math.floor(m / 60)} س ${Math.floor(m % 60)} د` : `${Math.floor(m)} د`);
+  const p = playing();
   return `🎮 الأوض — ${waWhen()}\n\n` + (p.live.length ? p.live.map(r => `• ${r.name}${r.status === 'paused' ? ' (متوقفة)' : ''} — ${mins(r.minutes)} · ${arMoney(r.amount)}${r.owed ? ` + مشروبات ${arMoney(r.owed)}` : ''}${r.left === null || r.left === undefined ? '' : r.left > 0 ? ` · باقي ${mins(r.left)}` : ' · ⏰ الوقت خلص'}`).join('\n') : 'مفيش حد بيلعب دلوقتي.') +
     `\n\nشغالة ${p.live.length} من ${p.rooms} · فاضية ${p.free}`;
 }
@@ -121,7 +123,7 @@ function tgAttendance() {
   const today = db.prepare(`SELECT DISTINCT u.id, u.name FROM attendance a JOIN users u ON u.id = a.user_id WHERE a.clock_out IS NULL OR a.clock_out >= kur_day_start(?) ORDER BY u.name`).all(new Date().toLocaleDateString('sv'));
   const t = d => new Date(utcMs(d)).toLocaleTimeString('ar-u-nu-latn', { hour: '2-digit', minute: '2-digit', hour12: true });
   return `⏰ الحضور — ${waWhen()}\n\n${here.length ? `موجود دلوقتي (${here.length}):\n${here.map(h => `• ${h.name} — من ${t(h.clock_in)}`).join('\n')}` : 'مفيش حد مسجل حضور دلوقتي.'}` +
-    (today.length ? `\n\nساعات النهارده:\n${today.map(u => `• ${u.name}: ${fmtMin(todayMinutes(u.id))}`).join('\n')}` : '');
+    (today.length ? `\n\nساعات النهارده:\n${today.map(u => `• ${u.name}: ${mins(todayMinutes(u.id))}`).join('\n')}` : '');
 }
 function tgPeriod(word) { // "امبارح / اسبوع / شهر" → [from, to, label]; today otherwise
   const t = new Date().toLocaleDateString('sv'), d = new Date(), back = n => { const x = new Date(); x.setDate(x.getDate() - n); return x.toLocaleDateString('sv'); };
@@ -130,25 +132,19 @@ function tgPeriod(word) { // "امبارح / اسبوع / شهر" → [from, to,
 }
 function tgReport(word) {
   const [from, to, label] = tgPeriod(word);
-  const c = reportTotals(from, to);
+  const c = reportTotals(from, to), play = playtime.totals(from, to);
   const sales=reporting.paid(from,to);
   const top=sales.products.slice(0,5).map(p=>({name:p.name,q:p.qty,s:p.sales}));
-  return `📊 تقرير ${label}${from === to ? '' : ` (${from} ← ${to})`}\n\nالمبيعات: ${arMoney(c.sales)} (${c.orders} طلب، متوسط ${arMoney(c.avg)})\nتكلفة البضاعة: ${arMoney(c.cogs)}` +
-    (c.sales > 0 ? ` (${c.food_cost_pct}%)` : '') + `\nالمكسب الإجمالي: ${arMoney(c.gross)}${c.missing_costs ? ' (تكلفة بعض الأصناف غير مسجلة)' : ''}\nالمصاريف: ${arMoney(c.op_expenses)} · السحب اليدوي: ${arMoney(c.manual_cash_out)}\nإجمالي السحب من الدرج: ${arMoney(c.cash_out)} (يدوي ومصروفات ومشتريات ومرتجعات)\nإجمالي المصاريف والسحب اليدوي: ${arMoney(c.total_expenses)} · الهدر: ${arMoney(c.waste)}` + (c.commission ? ` · عمولة منصات التوصيل: ${arMoney(c.commission)}` : '') +
+  return `📊 تقرير ${label}${from === to ? '' : ` (${from} ← ${to})`}\n\nالإيراد: ${arMoney(c.sales)}\n🎮 وقت اللعب: ${arMoney(play.revenue)} — ${mins(play.minutes)} · ${play.sessions} مرة${play.owed ? ` (لسه مدفعش ${arMoney(play.owed)})` : ''}\n🥤 المشروبات والسناكس: ${arMoney(play.drinks)}${play.cancelled ? `\n❌ وقت اتلغى: ${play.cancelled}` : ''}\nتكلفة البضاعة: ${arMoney(c.cogs)}` +
+    `\nالمكسب الإجمالي: ${arMoney(c.gross)}${c.missing_costs ? ' (تكلفة بعض الأصناف غير مسجلة)' : ''}\nالمصاريف: ${arMoney(c.op_expenses)} · السحب اليدوي: ${arMoney(c.manual_cash_out)}\nإجمالي السحب من الدرج: ${arMoney(c.cash_out)} (يدوي ومصروفات ومشتريات ومرتجعات)\nإجمالي المصاريف والسحب اليدوي: ${arMoney(c.total_expenses)} · الهدر: ${arMoney(c.waste)}` +
     (c.payment_fees ? `\nرسوم الدفع: ${arMoney(c.payment_fees)}` : '') +
     (c.staff_drinks ? `\nمشروبات مجانية للموظفين ${c.staff_drinks} · التكلفة ${arMoney(c.staff_drink_cost)}` : '') +
     `\n${c.net < 0 ? '🔻' : '✅'} صافي الربح: ${arMoney(c.net)}` + (c.discounts ? `\nخصومات: ${arMoney(c.discounts)}` : '') + (c.refunds ? `\nمرتجعات: ${c.refunds} (${arMoney(c.refunds_amount)})` : '') +
     (c.manual_saving ? '\nخصومات يدوية '+arMoney(c.manual_saving) : '') +
-    (c.platform_saving ? '\nخصومات المنصات '+arMoney(c.platform_saving) : '') +
-    (c.market_saving ? '\nعروض المتجر '+arMoney(c.market_saving) : '') +
     (c.points_saving ? '\nخصم النقاط '+arMoney(c.points_saving) : '') +
     (c.offer_saving ? '\nعروض المنيو '+arMoney(c.offer_saving)+' · '+c.offer_orders+' طلب' : '') +
     sales.offers.map(v=>'\n• '+v.name+' · '+v.orders+' طلب · خصم '+arMoney(v.saving)+' · صافي الأصناف '+arMoney(v.sales)).join('') +
-    (sales.totals.packaging ? '\nالتغليف ضمن التكلفة '+arMoney(sales.totals.packaging) : '') +
-    (c.variance ? '\nتأثير الجرد على الربح '+arMoney(c.variance) : '') +
-    (c.delivery_fees ? '\nرسوم التوصيل '+arMoney(c.delivery_fees) : '') +
-    (c.driver_costs ? '\nتكاليف الطيارين '+arMoney(c.driver_costs) : '') +
-    (top.length ? `\n\n🏆 الأكثر مبيعًا:\n${top.map((p, i) => `${i + 1}. ${p.name} — ${p.q} (${arMoney(p.s)})`).join('\n')}` : '\n\nمفيش مبيعات في الفترة دي.');
+    (top.length ? `\n\n🏆 المشروبات والسناكس الأكثر مبيعًا:\n${top.map((p, i) => `${i + 1}. ${p.name} — ${p.q} (${arMoney(p.s)})`).join('\n')}` : '\n\nمفيش مشروبات أو سناكس اتباعت في الفترة دي.');
 }
 // --- PDF files for Telegram: the full stock, a shift, a report ---
 // Built as an Arabic (right-to-left) page and turned into a PDF by the crft Play app itself (global.kurPdf, set in main.js — Chromium, so Arabic letters
@@ -171,7 +167,7 @@ function pdfPage(title, sub, body) {
     .bad { color: #b3261e; font-weight: 700; } .warn { color: #a15c00; font-weight: 700; } .ok { color: #2e7d32; } .muted { color: #777; }
     .cat td { background: #f8f3ec; font-weight: 700; color: #4a1c14; }
     footer { margin-top: 14px; color: #888; font-size: 10px; text-align: center; }
-  </style></head><body><header><div><h1>${hx(title)}</h1><div class="sub">${hx(sub)}</div></div><div class="cafe">☕ ${hx(cafe)}<div class="muted" style="font-weight:400">اتعمل ${hx(waWhen())}</div></div></header>
+  </style></head><body><header><div><h1>${hx(title)}</h1><div class="sub">${hx(sub)}</div></div><div class="cafe">🎮 ${hx(cafe)}<div class="muted" style="font-weight:400">اتعمل ${hx(waWhen())}</div></div></header>
   ${body}<footer>اتعمل بواسطة crft Play</footer></body></html>`;
 }
 const pTable = (head, rows, foot) => `<table><thead><tr>${head.map(h => `<th${h.n ? ' class="n"' : ''}>${hx(h.t ?? h)}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody>${foot ? `<tfoot>${foot}</tfoot>` : ''}</table>`;
@@ -204,7 +200,6 @@ function recipeOf(itemId) {
 const recipeCost = lines => roundMoney(lines.reduce((a, l) => a + l.qty * l.cost, 0));
 function pdfRecipes() {
   const cats = db.prepare('SELECT id, name FROM categories ORDER BY sort, id').all();
-  const deliveryPrices = db.prepare('SELECT d.item_id, d.price, p.name FROM delivery_prices d JOIN delivery_platforms p ON p.id = d.platform_id WHERE p.active = 1 ORDER BY p.name').all();
   const items = db.prepare('SELECT id, name, price, category_id, inventory_mode, options FROM items WHERE active = 1 ORDER BY sort, name').all();
   const groups = [...cats.map(c => [c.name, items.filter(i => i.category_id === c.id)]), ['بدون مجموعة', items.filter(i => !cats.some(c => c.id === i.category_id))]].filter(([, l]) => l.length);
   let withRecipe = 0;
@@ -218,7 +213,7 @@ function pdfRecipes() {
       const what = it.inventory_mode === 'simple' ? '<span class="muted">منتج جاهز (بيتباع زي ما هو)</span>' : !lines.length ? '<span class="warn">مفيش وصفة</span>'
         : lines.map(l => `<bdi>${hx(l.name)}</bdi> — <b><bdi>${hx(arQ(l.qty, l.unit))}</bdi></b>`).join('<br>') + (extras.length ? `<br><span class="muted">${extras.join('<br>')}</span>` : '');
       const margin = lines.length && it.price > 0 ? Math.round((it.price - cost) / it.price * 100) : null;
-      rows.push(`<tr><td><b>${hx(it.name)}</b></td><td>${what}</td><td class="n">${lines.length ? reportAmount(cost) : '—'}</td><td class="n">${reportAmount(it.price)}${deliveryPrices.filter(p => p.item_id === it.id).map(p => `<br><span class="muted">${hx(p.name)} ${reportAmount(p.price)}</span>`).join('')}</td><td class="n">${margin === null ? '—' : `<span class="${margin < 50 ? 'warn' : 'ok'}">${margin}٪</span>`}</td></tr>`);
+      rows.push(`<tr><td><b>${hx(it.name)}</b></td><td>${what}</td><td class="n">${lines.length ? reportAmount(cost) : '—'}</td><td class="n">${reportAmount(it.price)}</td><td class="n">${margin === null ? '—' : `<span class="${margin < 50 ? 'warn' : 'ok'}">${margin}٪</span>`}</td></tr>`);
     }
   }
   const body = `<div class="kpis">${kpi('أصناف المنيو', items.length)}${kpi('ليها وصفة', withRecipe)}${kpi('من غير وصفة', items.filter(i => i.inventory_mode === 'none').length)}</div>
@@ -244,7 +239,7 @@ function pdfShift(id) {
   const items = db.prepare(`SELECT oi.name, SUM(oi.qty) q, SUM(oi.qty * oi.unit_price) v FROM order_items oi JOIN orders o ON o.id = oi.order_id WHERE o.shift_id = ? AND o.payment_status = 'paid' GROUP BY oi.name ORDER BY v DESC`).all(id);
   // every order of the shift (paid, on a tab, refunded, cancelled), each with its items, discount and who rang it up
   const end = s.closed_at || new Date().toISOString().slice(0, 19).replace('T', ' ');
-  const orders = db.prepare(`SELECT o.id, o.number, o.created_at, o.paid_at, o.status, o.payment_status, o.payment_method, o.subtotal, o.discount + o.loyalty_discount AS disc, o.total, o.paid_total, o.channel, o.refund_note, o.refunded_by,
+  const orders = db.prepare(`SELECT o.id, o.number, o.created_at, o.paid_at, o.status, o.payment_status, o.payment_method, o.subtotal, o.discount + o.loyalty_discount AS disc, o.total, o.paid_total, o.refund_note, o.refunded_by,
       u.name AS staff, a.name AS account FROM orders o LEFT JOIN users u ON u.id = o.user_id LEFT JOIN accounts a ON a.id = o.account_id
     WHERE o.shift_id = ? OR (o.shift_id IS NULL AND o.account_id IS NOT NULL AND o.created_at >= ? AND o.created_at <= ?) ORDER BY o.id`).all(id, s.opened_at, end); // + drinks put on a tab during the shift (not paid yet, so not in any shift)
   const lines = db.prepare('SELECT qty, name, options FROM order_items WHERE order_id = ?');
@@ -252,7 +247,7 @@ function pdfShift(id) {
   const remakes = db.prepare(`SELECT r.*, o.number, u.name AS staff FROM remakes r JOIN orders o ON o.id = r.order_id LEFT JOIN users u ON u.id = r.user_id WHERE r.created_at >= ? AND r.created_at <= ? ORDER BY r.id`).all(s.opened_at, end);
   const remakeCost = roundMoney(db.prepare(`SELECT COALESCE(SUM(-change * unit_cost), 0) c FROM inventory_log WHERE shift_id = ? AND reason = 'waste' AND category = 'remake'`).get(id).c);
   const REMAKE_AR = Object.fromEntries(Object.entries(REMAKE_REASONS).map(([k, en]) => [en, AR_REMAKE[k]]));
-  const PAY = { ...Object.fromEntries(getSettings().payment_methods.map(m => [m.id, m.name])), ...AR_METHOD, shift: 'تسجيل آخر الوردية', talabat: 'منصات التوصيل', talabat_cash: 'توصيل (نقدي)', talabat_online: 'توصيل (تحويل)', payroll: 'من المرتب' };
+  const PAY = { ...Object.fromEntries(getSettings().payment_methods.map(m => [m.id, m.name])), ...AR_METHOD, shift: 'تسجيل آخر الوردية', payroll: 'من المرتب' };
   const time = t => t ? new Date(utcMs(t)).toLocaleTimeString('ar-u-nu-latn', { hour: '2-digit', minute: '2-digit', hour12: true }) : '';
   const state = o => o.status === 'cancelled' ? (o.payment_status === 'refunded' ? '<span class="bad">مرتجع</span>' : o.payment_status === 'voided' ? '<span class="bad">اتلغى (غلط)</span>' : '<span class="bad">اتلغى</span>') : o.payment_status === 'paid' ? hx(PAY[o.payment_method] || o.payment_method || '') : o.account ? '<span class="warn">على الحساب</span>' : '<span class="warn">لسه مدفعش</span>';
   const disc = orders.filter(o => o.disc > 0 && o.status !== 'cancelled'), back = orders.filter(o => o.status === 'cancelled'), staffOrders = orders.filter(o => o.payment_method === 'payroll' && o.status !== 'cancelled');
@@ -265,7 +260,7 @@ function pdfShift(id) {
     ${s.tenders.length ? '<h2>تسجيل آخر الوردية</h2>' + pTable(['طريقة الدفع', {t:arabicCurrency(),n:1}],s.tenders.map(m=>`<tr><td>${hx(PAY[m.method] || m.method)}</td><td class="n">${reportAmount(m.amount)}</td></tr>`)) + '<p>فرق المدفوعات: '+reportAmount(s.payment_difference)+'</p>' : ''}
     <h2>الفلوس</h2>${pTable(['', { t: arabicCurrency(), n: 1 }], [
       `<tr><td>كاش</td><td class="n">${reportAmount(t.cash)}</td></tr>`, `<tr><td>فيزا</td><td class="n">${reportAmount(t.card)}</td></tr>`, `<tr><td>التحويلات والمحافظ</td><td class="n">${reportAmount(t.other)}</td></tr>`,
-      t.talabat ? `<tr><td>منصات التوصيل</td><td class="n">${reportAmount(t.talabat)}</td></tr>` : '', s.opening_cash ? `<tr><td>كاش البداية</td><td class="n">${reportAmount(s.opening_cash)}</td></tr>` : '',
+      s.opening_cash ? `<tr><td>كاش البداية</td><td class="n">${reportAmount(s.opening_cash)}</td></tr>` : '',
       ...s.moves.map(m => `<tr><td>${m.amount < 0 ? '➖ كاش اتسحب' : '➕ كاش اتحط'} <span class="muted">${time(m.created_at)}</span>${m.reason ? ' — ' + hx(m.reason) : ''}${m.user_name ? ` <span class="muted">(${hx(m.user_name)})</span>` : ''}</td><td class="n">${reportAmount(m.amount)}</td></tr>`),
       t.refunds ? `<tr><td>مرتجعات (${t.refunds})</td><td class="n">${reportAmount(t.refunds_amount)}</td></tr>` : '', s.tabs?.n ? `<tr><td>على الحساب (${s.tabs.n})</td><td class="n">${reportAmount(s.tabs.amount)}</td></tr>` : '',
       s.drawer_opens ? `<tr><td>الدرج اتفتح من غير بيع</td><td class="q">${s.drawer_opens} مرة</td></tr>` : ''])}
@@ -285,32 +280,33 @@ function pdfShift(id) {
     ${s.waste.some(w => w.category !== 'remake') ? `<h2>الهدر — ${reportAmount(s.waste_cost - remakeCost)} ${arabicCurrency()}</h2>${pTable(['الصنف', { t: 'الكمية', n: 1 }, 'السبب'], s.waste.filter(w => w.category !== 'remake').map(w => `<tr><td>${hx(w.name)}</td><td class="q">${hx(arQ(w.qty, w.unit))}</td><td>${hx(AR_WASTE[w.category] || w.category || '')}${w.note ? ' — ' + hx(w.note) : ''}</td></tr>`))}` : ''}
     ${staffOrders.length ? `<h2>مشروبات الموظفين (من المرتب)</h2>${pTable(['الطلب', 'الموظف', 'اللي فيه', { t: arabicCurrency(), n: 1 }], staffOrders.map(o => `<tr><td>#${o.number}</td><td>${hx(o.account || '')}</td><td>${hx(o.items)}</td><td class="n">${reportAmount(o.paid_total)}</td></tr>`))}` : ''}
     ${orders.length ? `<h2>كل الطلبات (${orders.length})</h2>${pTable(['الطلب', 'الوقت', 'اللي فيه', 'الدفع', 'الكاشير', { t: arabicCurrency(), n: 1 }],
-      orders.map(o => `<tr><td>#${o.number}${o.channel === 'talabat' ? ' <span class="muted">طلبات</span>' : ''}</td><td class="q">${time(o.paid_at || o.created_at)}</td><td>${hx(o.items)}${o.account && o.payment_method !== 'payroll' ? ` <span class="muted">(حساب ${hx(o.account)})</span>` : ''}</td><td>${state(o)}</td><td>${hx(o.staff || '')}</td><td class="n">${reportAmount(o.payment_status === 'paid' || o.payment_status === 'refunded' ? o.paid_total : o.total)}</td></tr>`))}` : ''}`;
+      orders.map(o => `<tr><td>#${o.number}</td><td class="q">${time(o.paid_at || o.created_at)}</td><td>${hx(o.items)}${o.account && o.payment_method !== 'payroll' ? ` <span class="muted">(حساب ${hx(o.account)})</span>` : ''}</td><td>${state(o)}</td><td>${hx(o.staff || '')}</td><td class="n">${reportAmount(o.payment_status === 'paid' || o.payment_status === 'refunded' ? o.paid_total : o.total)}</td></tr>`))}` : ''}`;
   return { name: `shift-${id}.pdf`, html: pdfPage(`🧾 الوردية #${id} — ${s.name_ar || s.user_name}`, `${waWhen(new Date(utcMs(s.opened_at)))} ← ${closed ? waWhen(new Date(utcMs(s.closed_at))) : 'لسه مفتوحة'}${s.worked_by.length > 1 ? ' · اشتغل فيها: ' + s.worked_by.join('، ') : ''}`, body),
     caption: `🧾 الوردية #${id} — ${s.name_ar || s.user_name} · المبيعات ${arMoney(t.revenue)} · إجمالي الربح ${arMoney(t.gross)}${t.missing_costs ? ' ⚠' : ''}${closed && s.difference ? ` · ${s.difference < 0 ? 'عجز' : 'زيادة'} ${arMoney(Math.abs(s.difference))}` : ''}` };
 }
 function pdfReport(word) {
   const [from, to, label] = tgPeriod(word), c = reportTotals(from, to), P = `o.payment_status = 'paid' AND ${inDays('o.paid_at')}`;
-  const analysis=reporting.paid(from,to);
+  const analysis=reporting.paid(from,to), play = playtime.report(from, to);
   const items=analysis.products.map(p=>({name:p.name,q:p.qty,v:p.sales}));
   const pay = db.prepare(`SELECT p.method m, COUNT(DISTINCT o.id) n, SUM(p.amount) v FROM orders o JOIN order_payments p ON p.order_id = o.id WHERE ${P} GROUP BY p.method ORDER BY v DESC`).all(from, to); // ✂ part cash, part card: in both
   const exp = expenseBook.period(from,to).categories.filter(x=>!x.stock).map(x=>({category:x.category,v:x.amount}));
   const days = from === to ? [] : db.prepare(`SELECT date(o.paid_at, 'localtime') d, COUNT(*) n, SUM(o.paid_total - o.tax) v FROM orders o WHERE ${P} GROUP BY d ORDER BY d`).all(from, to);
-  const PAY = { ...Object.fromEntries(getSettings().payment_methods.map(m => [m.id, m.name])), ...AR_METHOD, shift: 'تسجيل آخر الوردية', talabat: 'منصات التوصيل', talabat_cash: 'توصيل (نقدي)', talabat_online: 'توصيل (تحويل)', payroll: 'من المرتب' };
+  const PAY = { ...Object.fromEntries(getSettings().payment_methods.map(m => [m.id, m.name])), ...AR_METHOD, shift: 'تسجيل آخر الوردية', payroll: 'من المرتب' };
   const line = (l, v, cls = '') => `<tr><td>${l}</td><td class="n ${cls}">${reportAmount(v)}</td></tr>`;
-  const body = `<div class="kpis">${kpi('المبيعات (' + arabicCurrency() + ')', reportAmount(c.sales))}${kpi('عدد الطلبات', c.orders)}${kpi('متوسط الطلب', reportAmount(c.avg))}${kpi('صافي الربح', reportAmount(c.net), c.net < 0 ? 'bad' : 'ok')}</div>
-    <h2>المكسب</h2>${c.missing_costs ? '<p>تكلفة بعض الأصناف غير مسجلة، وقد يظهر الربح أعلى من الفعلي.</p>' : ''}${pTable(['', { t: arabicCurrency(), n: 1 }], [line('المبيعات', c.sales), line(`تكلفة البضاعة${c.sales > 0 ? ` (${c.food_cost_pct}%)` : ''}`, -c.cogs), line('المكسب الإجمالي', c.gross), line('الهدر', -c.waste),
+  const body = `<div class="kpis">${kpi('الإيراد (' + arabicCurrency() + ')', reportAmount(c.sales))}${kpi('وقت اللعب', reportAmount(play.revenue))}${kpi('المشروبات والسناكس', reportAmount(play.drinks))}${kpi('صافي الربح', reportAmount(c.net), c.net < 0 ? 'bad' : 'ok')}</div>
+    <h2>المكسب</h2>${c.missing_costs ? '<p>تكلفة بعض الأصناف غير مسجلة، وقد يظهر الربح أعلى من الفعلي.</p>' : ''}${pTable(['', { t: arabicCurrency(), n: 1 }], [line('وقت اللعب', play.revenue), line('المشروبات والسناكس', play.drinks), line('تكلفة البضاعة', -c.cogs), line('المكسب الإجمالي', c.gross), line('الهدر', -c.waste),
       c.staff_drinks ? line('مشروبات مجانية للموظفين', -c.staff_drink_cost) : '',
-      c.driver_costs ? line('تكاليف الطيارين', -c.driver_costs) : '', c.commission ? line('عمولة منصات التوصيل', -c.commission) : '', c.payment_fees ? line('رسوم الدفع', -c.payment_fees) : '', line('المصاريف والسحب اليدوي', -c.total_expenses)], `<tr><td>صافي الربح</td><td class="n ${c.net < 0 ? 'bad' : ''}">${reportAmount(c.net)}</td></tr>`)}
+      c.payment_fees ? line('رسوم الدفع', -c.payment_fees) : '', line('المصاريف والسحب اليدوي', -c.total_expenses)], `<tr><td>صافي الربح</td><td class="n ${c.net < 0 ? 'bad' : ''}">${reportAmount(c.net)}</td></tr>`)}
     ${c.discounts || c.refunds ? `<p class="muted">خصومات: ${reportAmount(c.discounts)} ${arabicCurrency()}${c.refunds ? ` · مرتجعات: ${c.refunds} (${reportAmount(c.refunds_amount)} ${arabicCurrency()})` : ''}</p>` : ''}
+    <h2>الأوض</h2><p>لعبوا ${mins(play.minutes)} في ${play.sessions} مرة${play.used_pct === null ? '' : ` · الأوض كانت شغالة ${play.used_pct}% من وقت الفتح`} · الساعة بتجيب ${reportAmount(play.per_hour)} ${arabicCurrency()}</p>${pTable(['الأوضة', { t: 'المرات', n: 1 }, { t: 'الوقت', n: 1 }, { t: 'وقت اللعب (' + arabicCurrency() + ')', n: 1 }, { t: 'مشروبات (' + arabicCurrency() + ')', n: 1 }], play.rooms.map(r => `<tr><td>${hx(r.name)}</td><td class="n">${r.sessions}</td><td class="n">${mins(r.minutes)}</td><td class="n">${reportAmount(r.revenue)}</td><td class="n">${reportAmount(r.drinks)}</td></tr>`))}
     ${analysis.offers.length?'<h2>عروض المنيو</h2>'+pTable(['العرض','الطلبات','الكمية','قبل الخصم','قيمة الخصم','صافي الأصناف','التكلفة'],analysis.offers.map(p=>`<tr><td>${hx(p.name)}</td><td>${p.orders}</td><td>${p.qty}</td><td>${reportAmount(p.before)}</td><td>${reportAmount(p.saving)}</td><td>${reportAmount(p.sales)}</td><td>${reportAmount(p.cost)}</td></tr>`)):''}
-    ${pTable(['تفاصيل المبيعات',arabicCurrency()], [['عروض المنيو',c.offer_saving],['خصم يدوي',c.manual_saving],['عروض المنصات',c.platform_saving],['عروض المتجر',c.market_saving],['نقاط الولاء',c.points_saving],['الخدمة',c.service],['رسوم التوصيل',c.delivery_fees],['التغليف ضمن التكلفة',analysis.totals.packaging],['تأثير الجرد على الربح',c.variance],['الضريبة',c.tax]].filter(([,v])=>v).map(([k,v])=>line(k,v)))}
+    ${pTable(['تفاصيل المبيعات',arabicCurrency()], [['عروض المنيو',c.offer_saving],['خصم يدوي',c.manual_saving],['نقاط الولاء',c.points_saving],['الخدمة',c.service],['الضريبة',c.tax]].filter(([,v])=>v).map(([k,v])=>line(k,v)))}
     ${pay.length ? `<h2>طرق الدفع</h2>${pTable(['', { t: 'عدد الطلبات', n: 1 }, { t: arabicCurrency(), n: 1 }], pay.map(p => `<tr><td>${hx(PAY[p.m] || p.m || '—')}</td><td class="n">${p.n}</td><td class="n">${reportAmount(p.v)}</td></tr>`))}` : ''}
     <h2>السحب من الدرج</h2>${pTable(['', {t:arabicCurrency(),n:1}], [line('السحب اليدوي',c.manual_cash_out),line('مصروفات من الدرج',c.drawer_expenses),line('مشتريات المخزون',c.drawer_stock),line('سحب المالك',c.owner_draw),line('تحويل للخزنة',c.safe_transfer),line('مرتجعات نقدية',c.drawer_refunds)], `<tr><td>إجمالي السحب من الدرج</td><td class="n">${reportAmount(c.cash_out)}</td></tr>`)}
     ${exp.length || c.manual_cash_out ? `<h2>المصاريف والسحب اليدوي</h2>${pTable(['', { t: arabicCurrency(), n: 1 }], exp.map(e => line(hx(AR_EXPENSE[e.category] || e.category), e.v)).concat(line('السحب اليدوي', c.manual_cash_out)), `<tr><td>الإجمالي</td><td class="n">${reportAmount(c.total_expenses)}</td></tr>`)}` : ''}
     ${days.length > 1 ? `<h2>كل يوم</h2>${pTable(['اليوم', { t: 'عدد الطلبات', n: 1 }, { t: arabicCurrency(), n: 1 }], days.map(d => `<tr><td>${hx(new Date(d.d + 'T12:00:00').toLocaleDateString('ar-u-nu-latn', { weekday: 'long', day: 'numeric', month: 'short' }))}</td><td class="n">${d.n}</td><td class="n">${reportAmount(d.v)}</td></tr>`))}` : ''}
-    <h2>الأصناف اللي اتباعت</h2>${items.length ? pTable(['الصنف', { t: 'العدد', n: 1 }, { t: arabicCurrency(), n: 1 }], items.map(i => `<tr><td>${hx(i.name)}</td><td class="n">${i.q}</td><td class="n">${reportAmount(i.v)}</td></tr>`)) : '<p class="muted">مفيش مبيعات في الفترة دي.</p>'}`;
-  return { name: `report-${from}${from === to ? '' : '_' + to}.pdf`, html: pdfPage(`📊 تقرير ${label}`, from === to ? from : `${from} ← ${to}`, body), caption: `📊 تقرير ${label} — المبيعات ${arMoney(c.sales)} · صافي الربح ${arMoney(c.net)}` };
+    <h2>المشروبات والسناكس اللي اتباعت</h2>${items.length ? pTable(['الصنف', { t: 'العدد', n: 1 }, { t: arabicCurrency(), n: 1 }], items.map(i => `<tr><td>${hx(i.name)}</td><td class="n">${i.q}</td><td class="n">${reportAmount(i.v)}</td></tr>`)) : '<p class="muted">مفيش مبيعات في الفترة دي.</p>'}`;
+  return { name: `report-${from}${from === to ? '' : '_' + to}.pdf`, html: pdfPage(`📊 تقرير ${label}`, from === to ? from : `${from} ← ${to}`, body), caption: `📊 تقرير ${label} — الإيراد ${arMoney(c.sales)} · وقت اللعب ${arMoney(play.revenue)} · صافي الربح ${arMoney(c.net)}` };
 }
 async function tgSendDoc(cfg, file, chat = cfg.telegram_chat) {
   let buf = null, name = file.name, type = 'application/pdf';
@@ -371,7 +367,6 @@ function tgUnitQty(qty, words, g) {
   if (g.unit === 'L' && base === 'ml') return amount / 1000;
   return `${g.name} بيتحسب بال${AR_UNIT[g.unit] || g.unit} — اكتب الكمية بالوحدة دي.`;
 }
-const tgBank = words => words.some(x => /^(بنك|تحويل|فيزا|انستاباي|bank)$/.test(tgNorm(x)));
 const TG_EXP_WORDS = [[/كهربا|كهرب|مياه|ميه|مايه|غاز|نت|انترنت|نور/, 'Utilities'], [/ايجار|اجار/, 'Rent'], [/مرتب|راتب|اجور|اجر/, 'Salaries'], [/صيان|تصليح|سباك|كهربائي/, 'Maintenance'],
   [/معدات|جهاز|ماكينه|اجهزه/, 'Equipment'], [/تسويق|اعلان|دعايه|سوشيال/, 'Marketing'], [/مكونات|بضاعه|خامات/, 'Ingredients']];
 // the change is recorded under the first active manager account, named after the Telegram person who confirmed it + "(تليجرام)"
@@ -593,7 +588,6 @@ async function tgHandle(cfg, chat, from, text, { replyTo, senderChat, show } = {
    one would type (with the item's id, "#12", so names with numbers or look-alike names can't be mixed up) and send it through tgHandle — so the
    ✅ confirmation, "only the group's admins", and the log of changes all work exactly as for typed commands. */
 const TG_BTN = { '📦 مخزون': 'مخزون', '💰 وردية': 'وردية', '📊 تقرير': { menu: 'report' }, '✏️ تعديل': { menu: 'edit' }, '📄 ملفات PDF': { menu: 'pdf' }, '❓ مساعدة': 'مساعدة' };
-const TG_KEYBOARD = { keyboard: [[{ text: '📦 مخزون' }, { text: '💰 وردية' }, { text: '📊 تقرير' }], [{ text: '✏️ تعديل' }, { text: '📄 ملفات PDF' }, { text: '❓ مساعدة' }]], resize_keyboard: true, is_persistent: true };
 const TG_Q = { s: 'مخزون', sh: 'وردية', r0: 'تقرير', r1: 'تقرير امبارح', r7: 'تقرير اسبوع', r30: 'تقرير شهر', rp0: 'تقرير pdf', rp7: 'تقرير اسبوع pdf', rp30: 'تقرير شهر pdf',
   sp: 'مخزون pdf', sa: 'مخزون كله', shp: 'وردية pdf', rc: 'وصفات', att: 'حضور', rm: 'الأوض' };
 const TG_EXP = { el: ['⚡ كهربا', 'كهربا'], wa: ['💧 مياه', 'مياه'], gas: ['🔥 غاز', 'غاز'], net: ['🌐 نت', 'نت'], rent: ['🏠 إيجار', 'ايجار'], fix: ['🔧 صيانة', 'صيانه'],
@@ -733,7 +727,7 @@ async function tgMenuButton(cfg, q) {
   await tgApi(cfg, 'editMessageText', { chat_id: chat.id, message_id: q.message.message_id, text: r.text, reply_markup: { inline_keyboard: r.kb || [] } }).catch(() => {});
 }
 
-// ✅ / ❌ pressed: only in the café's chat, only by the person who asked for the change (and still allowed to), each change done at most once
+// ✅ / ❌ pressed: only in the lounge's chat, only by the person who asked for the change (and still allowed to), each change done at most once
 async function tgButton(cfg, q) {
   const chat = q.message?.chat;
   if (!chat || String(chat.id) !== String(cfg.telegram_chat)) return;
@@ -784,7 +778,7 @@ async function tgLoop() {
         if (u.callback_query) { await tgButton(cfg, u.callback_query).catch(e => logError('telegram button', e)); continue; }
         const m = u.message;
         if (m?.migrate_to_chat_id && String(m.chat?.id) === String(cfg.telegram_chat)) { tgFollowChat(m.migrate_to_chat_id); continue; }
-        if (!m || !m.text || String(m.chat?.id) !== String(cfg.telegram_chat)) continue; // only the café's own chat (the owner's, or the owners' group)
+        if (!m || !m.text || String(m.chat?.id) !== String(cfg.telegram_chat)) continue; // only the lounge's own chat (the owner's, or the owners' group)
         let text = m.text, show;
         const wk = m.from ? m.chat.id + ':' + m.from.id : '', wait = tgWait.get(wk); // the bot asked this person to type a number (after picking with buttons)
         if (wait) {
@@ -822,7 +816,7 @@ route('POST', '/api/whatsapp/telegram-chat', [], async ({ body }) => {
 route('POST', '/api/whatsapp/test', [], async () => {
   const cfg = waConfig();
   if (!waReady(cfg)) throw new HttpError(400, 'Fill in the Telegram bot token and chat id first');
-  return { results: await waDeliver(cfg, '☕ ' + (getSettings().cafe_name || 'crft Play') + '\n✅ رسالة تجريبية — التنبيهات شغالة. هتوصلك رسالة هنا لما أي مكوّن يقرب يخلص، ولما يحصل أي حاجة مهمة.', 'test') };
+  return { results: await waDeliver(cfg, '🎮 ' + (getSettings().cafe_name || 'crft Play') + '\n✅ رسالة تجريبية — التنبيهات شغالة. هتوصلك رسالة هنا لما أي مكوّن يقرب يخلص، ولما يحصل أي حاجة مهمة.', 'test') };
 });
 
   return { waNotify, stockAlert, tgSendDoc, pdfShift };

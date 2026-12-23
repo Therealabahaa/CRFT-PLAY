@@ -36,17 +36,17 @@ const forged = token(`crft-sub-v2|${L.APP}|${MACHINE}|7|2099-01-01|${later}|star
 const edited = Buffer.from(`crft-sub-v2|${L.APP}|${MACHINE}|7|2099-01-01|${later}|max`).toString('base64url') + '.' + forged[1];
 check('a token edited from starter to max is refused (the bundle is signed)', !L.status(MACHINE, edited).ok);
 
-console.log('\nThe kind of place in the token: café / restaurant / both');
+console.log('\nThe kind of place in the token: lounge / restaurant / both');
 for (const type of ['cafe', 'restaurant', 'both']) {
   const st = L.status(MACHINE, token(`crft-sub-v2|${L.APP}|${MACHINE}|7|2099-01-01|${later}|pro|${type}`));
   check(`a Pro ${type} token opens the app as ${type}`, st.ok && st.plan === 'pro' && st.type === type, JSON.stringify(st));
 }
 const noType = L.status(MACHINE, token(`crft-sub-v2|${L.APP}|${MACHINE}|7|2099-01-01|${later}|max`));
-check('a token from before plan types is a café plan', noType.ok && noType.plan === 'max' && noType.type === 'cafe', JSON.stringify(noType));
-check('an unknown kind counts as café (never more)', L.status(MACHINE, token(`crft-sub-v2|${L.APP}|${MACHINE}|7|2099-01-01|${later}|max|everything`)).type === 'cafe');
-check('a v1 token is a café plan', v1.type === 'cafe');
-const cafeTok = token(`crft-sub-v2|${L.APP}|${MACHINE}|7|2099-01-01|${later}|pro|cafe`).split('.');
-check('a token edited from café to both is refused (the kind is signed)', !L.status(MACHINE, Buffer.from(`crft-sub-v2|${L.APP}|${MACHINE}|7|2099-01-01|${later}|pro|both`).toString('base64url') + '.' + cafeTok[1]).ok);
+check('a token from before plan types is a lounge plan', noType.ok && noType.plan === 'max' && noType.type === 'cafe', JSON.stringify(noType));
+check('an unknown kind counts as lounge (never more)', L.status(MACHINE, token(`crft-sub-v2|${L.APP}|${MACHINE}|7|2099-01-01|${later}|max|everything`)).type === 'cafe');
+check('a v1 token is a lounge plan', v1.type === 'cafe');
+const placeTok = token(`crft-sub-v2|${L.APP}|${MACHINE}|7|2099-01-01|${later}|pro|cafe`).split('.');
+check('a token edited from lounge to both is refused (the kind is signed)', !L.status(MACHINE, Buffer.from(`crft-sub-v2|${L.APP}|${MACHINE}|7|2099-01-01|${later}|pro|both`).toString('base64url') + '.' + placeTok[1]).ok);
 
 console.log(`\n${fail ? '✗' : '✓'} ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -1,7 +1,7 @@
 'use strict';
 
 // Account list, creation and outstanding order details.
-/* crft Play Café — staff & manager tabs ("pay later").
+/* crft Play — staff & manager tabs ("pay later").
    A drink is rung up in the POS with Pay later → the ingredients come off the stock at once and the drink is added to that person's tab.
    Here the person (or a cashier) settles one or several drinks in a single payment whenever they like. */
 
@@ -61,7 +61,7 @@ function accountModal(a) {
   const m = modal({
     title: a ? tr('Edit tab') : tr('New tab (anyone — staff or not)'),
     body:
-      fieldHTML(tr('Name'), 'name', a?.name || '', 'placeholder="e.g. Sara (barista)"') +
+      fieldHTML(tr('Name'), 'name', a?.name || '', 'placeholder="e.g. Sara (buffet)"') +
       (a
         ? ui`<label class="check"><input type="checkbox" name="active" ${a.active ? 'checked' : ''}> Active <span class="muted">(untick when they leave — only possible once they owe nothing)</span></label>`
         : ''),

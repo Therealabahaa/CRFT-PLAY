@@ -12,22 +12,22 @@ const menuUI = { tab: 'items', cat: 'all', stock: 'all', q: '' };
 const CAT_COLORS = ['#8c3b2f', '#b7791f', '#2f7d4f', '#2b6cb0', '#7b4fa0', '#c05a7a', '#3c8a8a', '#6b5a45'];
 views.menu = {
   get title() {
-    return tr(isSupermarket() ? 'Products' : 'Menu');
+    return tr('Menu');
   },
   get icon() {
-    return isSupermarket() ? '🛒' : '📖';
+    return '📖';
   },
   roles: ['cashier'], // the owner (and managers allowed to) edit the menu; everyone else gets the recipe book (read-only, no costs)
   async render(el) {
     if (!hasPerm('menu')) return planOk('pro') ? recipeBook(el) : lockedNote(el, tr('Recipe book'), 'pro'); // recipes are in Pro
     el.innerHTML = ui`<div class="page-head"><h2>${views.menu.title}</h2><div class="seg" id="mn-tabs" style="min-width:240px"><button data-v="items">Items</button><button data-v="cats">Categories</button></div></div>
       <div class="card mn-card" id="mn-body"></div>`;
-    if (cafeUI.on('offers_on')) {
+    if (settingOn('offers_on')) {
       $('#mn-tabs').insertAdjacentHTML(
         'beforebegin',
-        `<button class="btn" id="mn-offers">${cafeUI.offers()}</button>`
+        `<button class="btn" id="mn-offers">${offersUI.title()}</button>`
       );
-      $('#mn-offers').onclick = safe(cafeUI.offerList);
+      $('#mn-offers').onclick = safe(offersUI.offerList);
     }
     $('#mn-tabs').onclick = (e) => {
       const b = e.target.closest('[data-v]');
@@ -44,7 +44,7 @@ views.menu = {
         return menuUI.tab === 'cats'
           ? catModal()
           : itemModal(null, typeof menuUI.cat === 'number' ? menuUI.cat : null);
-      if (e.target.closest('#mn-import')) return isSupermarket() ? marketImport() : importMenuModal();
+      if (e.target.closest('#mn-import')) return importMenuModal();
       if (e.target.closest('#mn-sheet')) return downloadRecipeSheet();
       const r = e.target.closest('[data-i]');
       if (r) return itemModal(this.data.items.find((i) => i.id == r.dataset.i));
@@ -101,7 +101,7 @@ views.menu = {
     }
     if (typeof menuUI.cat === 'number' && !categories.some((c) => c.id === menuUI.cat)) menuUI.cat = 'all';
     $('#mn-body').innerHTML =
-      ui`<div class="mn-tool"><button class="btn primary" id="mn-add">＋ Add item</button>${barcodeSalesOn() ? ui('<button class="btn" id="mn-scan" title="Scan to add or edit items with this barcode">🛒 Scan to add</button>') : ''}<button class="btn" id="mn-import" title="Dishes, prices and recipes from one Excel sheet">⬆ Import from Excel</button><button class="btn" id="mn-sheet" title="The menu and recipes as an Excel sheet — fill it in or change it, then import it">⬇ Recipe sheet</button>
+      ui`<div class="mn-tool"><button class="btn primary" id="mn-add">＋ Add item</button>${barcodeSalesOn() ? ui('<button class="btn" id="mn-scan" title="Scan to add or edit items with this barcode">🛒 Scan to add</button>') : ''}<button class="btn" id="mn-import" title="Items, prices and recipes from one Excel sheet">⬆ Import from Excel</button><button class="btn" id="mn-sheet" title="The menu and recipes as an Excel sheet — fill it in or change it, then import it">⬇ Recipe sheet</button>
         <select id="mn-cat"><option value="all">All categories</option>${categories.map((c) => `<option value="${c.id}" ${menuUI.cat === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="none" ${menuUI.cat === 'none' ? 'selected' : ''}>No category</option></select>
         <select id="mn-stock">${[
           ['all', tr('All items')],
@@ -114,11 +114,6 @@ views.menu = {
         <input id="mn-q" type="search" placeholder="Search" value="${esc(menuUI.q)}"></div>
       <div class="tbl-wrap"><table class="mn-table"><thead><tr><th>Item name</th><th>Category</th><th class="num">Price</th><th class="num">Cost</th><th class="num">Margin</th><th>In stock</th><th>Available</th></tr></thead><tbody id="mn-rows"></tbody></table></div>
       <div class="mn-foot" id="mn-count"></div>`;
-    if (isSupermarket()) {
-      $('#mn-sheet').remove();
-      $('#mn-import').title = mt('Import new products', 'استيراد منتجات جديدة');
-      marketProductTools();
-    }
     this.drawRows();
   },
   drawRows() {
@@ -155,7 +150,7 @@ views.menu = {
           return `<tr data-i="${i.id}" class="${i.active ? '' : 'off'}">
         <td><div class="mn-it"><span><b dir="auto">${esc(i.name)}</b>${i.sizes?.length ? `<small>${esc(i.sizes.map((z) => z.name).join(' · '))}</small>` : ''}${i.options.length ? ui`<small>${i.options.length} option${i.options.length === 1 ? '' : 's'}</small>` : ''}</span></div></td>
         <td class="muted">${esc(categories.find((x) => x.id === i.category_id)?.name || '—')}</td>
-        <td class="num">${money(i.price)}${i.staff_price != null ? ui`<br><small class="muted">Staff ${money(i.staff_price)}</small>` : ''}${deliveryPriceList(i)}</td>
+        <td class="num">${money(i.price)}${i.staff_price != null ? ui`<br><small class="muted">Staff ${money(i.staff_price)}</small>` : ''}</td>
         <td class="num">${c ? money(c) : '<span class="muted">—</span>'}</td>
         <td class="num">${margin !== null && c ? `<span style="${margin < 0 ? 'color:var(--bad);font-weight:700' : ''}" title="${margin < 0 ? tr('Costs more to make than it sells for — check the recipe and the ingredient costs in Inventory') : ''}">${margin}%</span>` : '<span class="muted">—</span>'}</td>
         <td>${stock(i)}</td>

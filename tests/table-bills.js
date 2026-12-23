@@ -1,6 +1,6 @@
 'use strict';
-// Regressions found in review of the restaurant features: split bills (notes, discount, preview, sizes, numbering), paying a bill that changed on
-// another device, held courses (edit / send / checkout), serving a table's round before it is paid, and the service charge in the sales export.
+// Regressions found in review of the table (room) bills: split bills (notes, discount, preview, sizes, numbering), paying a bill that changed on
+// another device, serving a table's round before it is paid, and the service charge in the sales export.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -22,7 +22,7 @@ async function cafe(t, settings = {}) {
   t.after(async () => { db?.close(); if (server.exitCode === null) { const stopped = once(server, 'exit'); server.kill(); await stopped; } fs.rmSync(dir, { recursive: true, force: true }); });
   for (let i = 0; !log.includes('is running') && i < 80 && server.exitCode === null; i++) await delay(100);
   assert.ok(log.includes('is running'), log);
-  // remote: = a tablet / phone (prints through the café printer queue, which the test reads straight from the database)
+  // remote: = a tablet / phone (prints through the lounge printer queue, which the test reads straight from the database)
   const as = (token, remote = false) => async (method, endpoint, body, status = 200) => {
     const r = await fetch('http://127.0.0.1:' + port + endpoint, { method, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (token || ''), ...(remote ? { 'x-crft-remote-link': '1' } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body) });
@@ -171,44 +171,6 @@ test('💳 a bill changed on another device while the cashier was paying: nothin
   await a('POST', `/api/tables/${t1.id}/pay`, { method: 'card', order_ids: [o.id], seen: seen2 }, 409); // a retry after it went through
   const sum = await owner('GET', '/api/orders/summary');
   assert.equal(sum.total, 40, 'paid once');
-});
-
-test('⏸ held courses: no ticket when made or changed, one ticket per station when sent (even twice at once), a decision at checkout', async t => {
-  const { owner, cashier, jobs } = await cafe(t, { auto_print: '1', business_type: 'restaurant' });
-  await owner('PUT', '/api/settings', { stations: [{ name: 'Kitchen', printer: 'K' }, { name: 'Bar', printer: 'B' }] });
-  const food = await owner('POST', '/api/categories', { name: 'Food', station: 's1' });
-  const drinks = await owner('POST', '/api/categories', { name: 'Drinks', station: 's2' });
-  const pasta = await owner('POST', '/api/items', { name: 'Pasta', price: 80, category_id: food.id });
-  const juice = await owner('POST', '/api/items', { name: 'Juice', price: 20, category_id: drinks.id });
-  await owner('POST', '/api/tables/bulk', { count: 2, prefix: 'Table' });
-  const [t1, t2] = await owner('GET', '/api/tables');
-  const tab = await cashier('Tala', '1111', true); // a tablet: prints through the café printer queue
-
-  const held = await tab('POST', '/api/orders', { items: [{ item_id: pasta.id, qty: 1 }, { item_id: juice.id, qty: 1 }], table_id: t1.id, hold: true, client_ref: 'h-1' });
-  assert.deepEqual(jobs(held.id), [], 'held: nothing printed');
-  const ed = await tab('PUT', `/api/orders/${held.id}/items`, { items: [{ item_id: pasta.id, qty: 2 }, { item_id: juice.id, qty: 1 }] });
-  assert.equal(ed.prep, 'held'); assert.deepEqual(jobs(held.id), ['customer'], 'a held edit prints the receipt only');
-  const [r1, r2] = await Promise.all([1, 2].map(() => tab('POST', `/api/orders/${held.id}/fire`, {}, undefined).catch(e => e)));
-  const ok = [r1, r2].filter(r => !(r instanceof Error));
-  assert.equal(ok.length, 1, 'a double tap sends once');
-  assert.deepEqual(jobs(held.id).sort(), ['customer', 'ticket:s1', 'ticket:s2'], 'one ticket per station');
-
-  // checkout with a held course: refused without a decision, nothing paid
-  const starter = await tab('POST', '/api/orders', { items: [{ item_id: juice.id, qty: 1 }], table_id: t2.id, client_ref: 'h-2' });
-  const later = await tab('POST', '/api/orders', { items: [{ item_id: pasta.id, qty: 1 }], table_id: t2.id, hold: true, client_ref: 'h-3' });
-  const e = await tab('POST', `/api/tables/${t2.id}/pay`, { method: 'cash' }, 409);
-  assert.deepEqual(e.held, [later.id]);
-  assert.equal((await tab('GET', `/api/tables/${t2.id}`)).orders.length, 2, 'nothing was paid');
-  // leave it on the table: pay the other round only
-  await tab('POST', `/api/tables/${t2.id}/pay`, { method: 'cash', order_ids: [starter.id] });
-  const left = await tab('GET', `/api/tables/${t2.id}`);
-  assert.deepEqual(left.orders.map(x => [x.id, x.prep]), [[later.id, 'held']], 'still on the table, still with 🔥 Send now');
-  // or send it and pay for it: it goes to the kitchen (board + its station ticket), then is paid
-  const before = jobs(later.id).length;
-  const p = await tab('POST', `/api/tables/${t2.id}/pay`, { method: 'card', held: 'send' });
-  assert.equal(p.sent, 1); assert.equal(p.orders[0].prep, 'waiting');
-  assert.deepEqual(jobs(later.id).slice(before), ['ticket:s1']);
-  assert.ok((await tab('GET', '/api/prep')).some(x => x.id === later.id), 'on the kitchen board');
 });
 
 test('🍽 a table’s round is served before it is paid; a counter order still pays first; the export shows the service charge', async t => {

@@ -12,7 +12,6 @@ module.exports = function tableBills({
   roundMoney,
   OPEN_TABLE,
   requireTabs,
-  fireHeld,
   validMethods,
   payParts,
   payOrder,
@@ -25,7 +24,7 @@ module.exports = function tableBills({
   arMoney,
   waWhen,
 }) {
-  // a fingerprint of what the cashier is shown for one order: if anything on it changes (an item, a quantity, a price, a discount, sent or held), it changes
+  // a fingerprint of what the cashier is shown for one order: if anything on it changes (an item, a quantity, a price, a discount), it changes
   function billRev(id) {
     const o = db
       .prepare(
@@ -66,7 +65,7 @@ module.exports = function tableBills({
         { changed }
       );
   }
-  function payTable({ params, body, user, req }) {
+  function payTable({ params, body, user }) {
     const id = Number(params.id);
     const run = () => {
       const open = db
@@ -79,25 +78,12 @@ module.exports = function tableBills({
           throw new HttpError(409, messageText('The bill changed — open the table again'), { changed: [] });
       if (!want.length) throw new HttpError(400, messageText('This table has nothing to pay'));
       checkSeen(want, body.seen);
-      // ⏸ a course still on hold has not been made: paying for it would take it off the table without it ever reaching the kitchen
-      const held = want.filter((oid) =>
-        db.prepare("SELECT 1 FROM orders WHERE id = ? AND prep = 'held'").get(oid)
-      );
-      if (held.length && body.held !== 'send')
-        throw new HttpError(
-          409,
-          messageText(
-            'Some of these orders are on hold and have not gone to the barista yet — send them now, or leave them on the table'
-          ),
-          { held }
-        );
-      for (const oid of held) fireHeld(req, oid);
-      return { open, want, held };
+      return { open, want };
     };
     if (body.method === 'tab') {
       requireTabs();
       const r = tx(run); // the check and the move to the tab are one step
-      return tableOnTab(id, r.want, r.open.length, body, user, r.held);
+      return tableOnTab(id, r.want, r.open.length, body, user);
     }
     if (Array.isArray(body.parts)) {
       // ✂ one person's share of the bill (or part cash, part card): the oldest orders first; the table stays open until it is all paid
@@ -114,7 +100,6 @@ module.exports = function tableBills({
         owed: r.pay.left,
         done: r.pay.left <= 0,
         left: r.open.length - r.want.length,
-        sent: r.held.length,
       };
     }
     const method = validMethods().includes(body.method) ? body.method : null;
@@ -134,14 +119,13 @@ module.exports = function tableBills({
       orders: r.orders,
       total: roundMoney(r.before.reduce((a, v) => a + v, 0)),
       left: r.open.length - r.want.length,
-      sent: r.held.length,
     };
   }
 
   // 🧾 the table pays later: its orders (all, or the ones ticked) go on a tab — an existing one, or one opened here under the name typed (a guest the
-  // café knows). Like any tab order: the stock is already taken, nothing is counted as sales until it is settled on the Tabs screen; a cashier's or
-  // barista's own tab is taken off their pay at once. The orders keep their table, so old sales still say where they were served.
-  function tableOnTab(tableId, want, openCount, body, user, sent = []) {
+  // lounge knows). Like any tab order: the stock is already taken, nothing is counted as sales until it is settled on the Tabs screen; a cashier's or
+  // staff member's own tab is taken off their pay at once. The orders keep their table, so old sales still say where they were served.
+  function tableOnTab(tableId, want, openCount, body, user) {
     const r = tx(() => {
       let acc = body.account_id
           ? db.prepare('SELECT id, name, active FROM accounts WHERE id = ?').get(Number(body.account_id))
@@ -196,7 +180,6 @@ module.exports = function tableBills({
       orders: r.orders,
       total: r.total,
       left: openCount - want.length,
-      sent: sent.length,
     };
   }
   return { billRev, checkSeen, payTable, tableOnTab };

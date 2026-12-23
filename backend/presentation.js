@@ -1,10 +1,10 @@
 'use strict';
 
 const arabicCopy = require('../public/ar');
-const CafeI18nWords = require('../public/i18n.js').words; // a restaurant's messages say "kitchen" / "restaurant" (Settings → Business → shop type)
+const { words: placeText, find } = require('../public/i18n.js'); // the words a lounge uses
 const { HttpError, str } = require('./validation');
 
-module.exports = function createPresentation({ db, getSettings, q4 }) {
+module.exports = function createPresentation({ db, q4 }) {
   function messageText(parts, ...values) {
     const template =
       typeof parts === 'string'
@@ -13,9 +13,9 @@ module.exports = function createPresentation({ db, getSettings, q4 }) {
     const key = template.trim();
     const arabic = db.prepare("SELECT value FROM settings WHERE key='language'").get()?.value === 'ar';
     const text =
-      arabic && Object.hasOwn(arabicCopy, key) ? template.replace(key, () => arabicCopy[key]) : template;
+      arabic ? template.replace(key, () => find(arabicCopy, key)) : template;
     const kind = db.prepare("SELECT value FROM settings WHERE key='business_type'").get()?.value;
-    return CafeI18nWords(text, arabic ? 'ar' : 'en', kind).replace(/\uE000(\d+)\uE001/g, (_, i) =>
+    return placeText(text, arabic ? 'ar' : 'en', kind).replace(/\uE000(\d+)\uE001/g, (_, i) =>
       String(values[i])
     );
   }
@@ -26,9 +26,9 @@ module.exports = function createPresentation({ db, getSettings, q4 }) {
       if (!['ar', 'en'].includes(value)) throw new HttpError(400, messageText('Choose English or Arabic'));
       return value;
     },
-    cafeName(value) {
+    placeName(value) {
       const n = str(value, 60);
-      if (!n) throw new HttpError(400, messageText('The café name cannot be empty'));
+      if (!n) throw new HttpError(400, messageText('The lounge name cannot be empty'));
       return n;
     },
     receiptLogo(value) {
@@ -72,12 +72,6 @@ module.exports = function createPresentation({ db, getSettings, q4 }) {
     },
   };
 
-  // ⚖️ a weight as it is printed: 300 g, 1 kg, 1.25 kg (Arabic: 300 جم, 1 كجم)
-  function weightLabel(g) {
-    const ar = getSettings().language === 'ar';
-    return g >= 1000 ? `${Math.round(g) / 1000} ${ar ? 'كجم' : 'kg'}` : `${Math.round(g)} ${ar ? 'جم' : 'g'}`;
-  }
-
   function fmtQ(q, unit) {
     q = q4(q);
     if (unit === 'g' && Math.abs(q) >= 1000) return `${q4(q / 1000)} kg`;
@@ -88,5 +82,5 @@ module.exports = function createPresentation({ db, getSettings, q4 }) {
   const AR_UNIT = { kg: 'كجم', L: 'لتر', g: 'جم', ml: 'مل', pcs: 'قطعة' };
   const arQ = (q, unit) => fmtQ(q, unit).replace(/ (\S+)$/, (m, u) => ' ' + (AR_UNIT[u] || u)); // "1.5 kg" → "1.5 كجم"
 
-  return { messageText, displaySettings, weightLabel, fmtQ, arQ, AR_UNIT };
+  return { messageText, displaySettings, fmtQ, arQ, AR_UNIT };
 };

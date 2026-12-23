@@ -27,7 +27,7 @@ TAB_RENDER.bills = async (el) => {
   const sumOf = (si) =>
     d.suppliers[si].bills.filter((b) => picked(si).includes(b.id)).reduce((a, b) => a + b.total_cost, 0);
   const upd = () =>
-    d.suppliers.forEach((s, si) => {
+    d.suppliers.forEach((_s, si) => {
       $('#sel-' + si, el).textContent = ui`Paying now: ${moneyN(sumOf(si))}`;
       $(`[data-pay="${si}"]`, el).disabled = !picked(si).length;
     });

@@ -1,8 +1,8 @@
 'use strict';
 
-// Date and weekday grouping, sales heatmap and insight calculations.
+// Date and weekday grouping, the busy-times map and the findings in plain words.
 // ---- Reports: the screen. Everything below is drawn from one server answer (/api/reports/overview). ----
-const WEEK_ORDER = [6, 0, 1, 2, 3, 4, 5]; // the café week starts on Saturday
+const WEEK_ORDER = [6, 0, 1, 2, 3, 4, 5]; // the week starts on Saturday
 const DOW_LONG = [
     tr('Sunday'),
     tr('Monday'),
@@ -23,13 +23,14 @@ const WASTE_LABEL = {
   return: tr('Returned drinks'),
   '': tr('Not said'),
 };
+// where drinks and snacks are sold
 const MIX_LABEL = {
-  get delivery() {
-    return cafeUI.own();
+  get dine_in() {
+    return say('In the rooms', 'في الأوض');
   },
-  takeaway: tr('Takeaway'),
-  dine_in: tr('Dine in'),
-  talabat: tr('Delivery'),
+  get takeaway() {
+    return say('Quick sale', 'البيع السريع');
+  },
 };
 const addDay = (d, n) => {
   const t = new Date(d + 'T12:00:00Z');
@@ -37,7 +38,7 @@ const addDay = (d, n) => {
   return t.toISOString().slice(0, 10);
 };
 
-// change in a PERCENTAGE (food cost, labour…): shown in points, because "% of a %" would confuse
+// change in a PERCENTAGE (cost, labour…): shown in points, because "% of a %" would confuse
 function ptsChip(cur, prev, hasPrev, upGood = false) {
   if (!hasPrev) return '';
   const d = Math.round((cur - prev) * 10) / 10;
@@ -50,198 +51,194 @@ function ptsChip(cur, prev, hasPrev, upGood = false) {
 
 // long periods are shown by week (or by month) so the bars stay readable
 function groupSales(days) {
-  if (days.length <= 62)
-    return {
-      unit: 'day',
-      rows: days.map((d) => ({
-        label: dShort(d.d),
-        title: dLong(d.d),
-        value: d.sales,
-        sub: d.orders + tr(' orders'),
-        orders: d.orders,
-      })),
-    };
+  const row = (label, title) => ({ label, title, value: 0, parts: [0, 0], minutes: 0 });
+  const add = (g, d) => {
+    g.value = roundMoney(g.value + d.sales);
+    g.parts[0] = roundMoney(g.parts[0] + d.play);
+    g.parts[1] = roundMoney(g.value - g.parts[0]);
+    g.minutes += d.minutes;
+    return g;
+  };
+  if (days.length <= 62) return { unit: 'day', rows: days.map((d) => add(row(dShort(d.d), dLong(d.d)), d)) };
   const byMonth = days.length > 400,
+    lang = document.documentElement.lang,
     groups = new Map();
   for (const d of days) {
-    let key, label, title;
-    if (byMonth) {
-      key = d.d.slice(0, 7);
-      const dt = new Date(key + '-15T12:00:00');
-      label = dt.toLocaleDateString(document.documentElement.lang, { month: 'short', year: '2-digit' });
-      title = dt.toLocaleDateString(document.documentElement.lang, { month: 'long', year: 'numeric' });
-    } else {
-      const back = (new Date(d.d + 'T12:00:00').getDay() + 1) % 7;
-      key = addDay(d.d, -back);
-      label = dShort(key);
-      title = tr('Week of ') + dLong(key);
+    let key = d.d.slice(0, 7);
+    if (!byMonth) key = addDay(d.d, -((new Date(d.d + 'T12:00:00').getDay() + 1) % 7));
+    if (!groups.has(key)) {
+      const month = new Date(key + '-15T12:00:00');
+      groups.set(
+        key,
+        byMonth
+          ? row(
+              month.toLocaleDateString(lang, { month: 'short', year: '2-digit' }),
+              month.toLocaleDateString(lang, { month: 'long', year: 'numeric' })
+            )
+          : row(dShort(key), tr('Week of ') + dLong(key))
+      );
     }
-    const g = groups.get(key) || { label, title, value: 0, orders: 0 };
-    g.value += d.sales;
-    g.orders += d.orders;
-    groups.set(key, g);
+    add(groups.get(key), d);
   }
-  return {
-    unit: byMonth ? 'month' : 'week',
-    rows: [...groups.values()].map((g) => ({
-      ...g,
-      value: roundMoney(g.value),
-      sub: g.orders + tr(' orders'),
-    })),
-  };
+  return { unit: byMonth ? 'month' : 'week', rows: [...groups.values()] };
 }
 
-// when are customers here? weekday × hour, darker = busier (average per day that weekday was open)
+// the hours a lounge works, in order: it often closes after midnight, so the list starts after the longest quiet stretch
+function openHours(active) {
+  const on = [...new Set(active)].sort((a, b) => a - b);
+  if (!on.length) return [];
+  let start = on[0],
+    longest = -1;
+  on.forEach((h, i) => {
+    const gap = (h - on[(i + on.length - 1) % on.length] + 24) % 24 || 24;
+    if (gap > longest) [longest, start] = [gap, h];
+  });
+  const last = on.reduce((a, h) => Math.max(a, (h - start + 24) % 24), 0);
+  return Array.from({ length: last + 1 }, (_, i) => (start + i) % 24);
+}
+const hourSpan = (h) => hLabel(h) + ' – ' + hLabel((h + 1) % 24);
+const roomsWord = (n) => say(n + (n === 1 ? ' room' : ' rooms'), n + ' أوضة');
+// how many of each weekday the period holds so far
+function weekdaysIn(from, to) {
+  const n = [0, 0, 0, 0, 0, 0, 0];
+  for (let d = from; d <= to && d <= today(); d = addDay(d, 1)) n[new Date(d + 'T12:00:00').getDay()]++;
+  return n;
+}
+
+// when are the rooms busy? weekday × hour, darker = more rooms in use at that time
 function heatmap(r) {
-  if (!r.heat.length) return ui('<div class="empty">No sales in this period</div>');
-  const dayInfo = new Map(r.byWeekday.map((w) => [w.dow, w]));
-  const hs = r.heat.map((h) => h.h),
-    lo = Math.max(0, Math.min(...hs) - 0),
-    hi = Math.min(23, Math.max(...hs) + 0);
-  const cell = new Map(r.heat.map((h) => [h.dow + ':' + h.h, h]));
-  const val = (dow, h) => {
-    const c = cell.get(dow + ':' + h),
-      di = dayInfo.get(dow);
-    return c && di && di.days_open ? c.sales / di.days_open : 0;
+  const hours = openHours(r.play.heat.map((h) => h.h));
+  if (!hours.length)
+    return `<div class="empty">${say('No playtime in this period', 'مفيش وقت لعب في الفترة دي')}</div>`;
+  const days = weekdaysIn(r.from, r.to),
+    rooms = new Map(
+      r.play.heat.map((x) => [x.dow + ':' + x.h, days[x.dow] ? x.minutes / 60 / days[x.dow] : 0])
+    ),
+    max = Math.max(...rooms.values()),
+    every = hours.length > 14 ? 2 : 1;
+  const cell = (dow, h) => {
+    const n = rooms.get(dow + ':' + h) || 0;
+    return n > 0
+      ? `<div class="hc" tabindex="0" data-tip="1" data-v="${esc(roomsWord(Math.round(n * 10) / 10))}" data-t="${DOW_LONG[dow]} ${esc(hourSpan(h))}" data-s="${esc(say('in use on average', 'شغالة في المتوسط'))}" style="opacity:${(0.14 + (0.86 * n) / max).toFixed(2)}"></div>`
+      : '<div class="hc e"></div>';
   };
-  let max = 0;
-  for (const dow of WEEK_ORDER) for (let h = lo; h <= hi; h++) max = Math.max(max, val(dow, h));
-  const cols = hi - lo + 1,
-    every = cols > 14 ? 2 : 1;
-  let out = `<div class="hm" style="grid-template-columns:34px repeat(${cols}, minmax(0, 1fr))"><span></span>${Array.from({ length: cols }, (_, i) => `<span class="hx">${i % every === 0 ? hLabel(lo + i) : ''}</span>`).join('')}`;
-  for (const dow of WEEK_ORDER) {
-    out += `<span class="hl">${DOW_SHORT[dow]}</span>`;
-    for (let h = lo; h <= hi; h++) {
-      const v = val(dow, h),
-        c = cell.get(dow + ':' + h),
-        di = dayInfo.get(dow);
-      out +=
-        v > 0 && max > 0
-          ? `<div class="hc" tabindex="0" data-tip="1" data-v="${esc(ui`${repFmt(v)} on average`)}" data-t="${DOW_LONG[dow]} ${esc(hLabel(h))} – ${esc(hLabel((h + 1) % 24))}" data-s="${esc(ui`${Math.round((c.orders / di.days_open) * 10) / 10} orders per ${DOW_LONG[dow]}`)} · ${esc(di.days_open === 1 ? tr('1 day counted') : ui`${di.days_open} days counted`)}" style="opacity:${(0.14 + (0.86 * v) / max).toFixed(2)}"></div>`
-          : '<div class="hc e"></div>';
-    }
-  }
-  return out + ui`</div><div class="hm-key"><span>quiet</span><i></i><span>busiest</span></div>`;
+  return `<div class="hm" style="grid-template-columns:50px repeat(${hours.length}, minmax(0, 1fr))"><span></span>${hours.map((h, i) => `<span class="hx">${i % every === 0 ? hLabel(h) : ''}</span>`).join('')}
+    ${WEEK_ORDER.map((dow) => `<span class="hl">${DOW_SHORT[dow]}</span>${hours.map((h) => cell(dow, h)).join('')}`).join('')}</div>
+    <div class="hm-key"><span>${tr('quiet')}</span><i></i><span>${tr('busiest')}</span></div>`;
 }
 
 // plain-language findings, most important first. Each has an icon AND words, never colour alone.
 function insightsFor(r, preset) {
   const c = r.current,
     p = r.previous,
+    play = r.play,
+    before = r.previous_play,
     out = [],
-    add = (tone, text) => out.push({ tone, text });
-  const hasPrev = p.sales > 0;
-  if (hasPrev && c.sales > 0) {
-    const ch = ((c.sales - p.sales) / p.sales) * 100;
-    if (Math.abs(ch) >= 5)
-      add(
-        ch > 0 ? 'good' : 'warn',
-        ui`Sales are ${ch > 0 ? tr('up') : tr('down')} ${Math.abs(Math.round(ch))}% on the previous ${r.days === 1 ? tr('day') : r.days + tr(' days')} (${repFmt(p.sales)} → ${repFmt(c.sales)}).`
-      );
-  }
+    add = (tone, en, ar) => out.push({ tone, text: say(en, ar) });
+  const change = (now, was) => (was > 0 && now > 0 ? Math.round(((now - was) / was) * 100) : 0);
+  const time = loungeUI.short;
+
+  const income = change(c.sales, p.sales);
+  if (Math.abs(income) >= 5)
+    add(
+      income > 0 ? 'good' : 'warn',
+      `Income is ${income > 0 ? 'up' : 'down'} ${Math.abs(income)}% on the period before (${repFmt(p.sales)} → ${repFmt(c.sales)}).`,
+      `الإيراد ${income > 0 ? 'زاد' : 'قل'} ${Math.abs(income)}% عن الفترة اللي قبلها (${repFmt(p.sales)} ← ${repFmt(c.sales)}).`
+    );
+  const hours = change(play.minutes, before.minutes);
+  if (Math.abs(hours) >= 10)
+    add(
+      hours > 0 ? 'good' : 'warn',
+      `Hours played are ${hours > 0 ? 'up' : 'down'} ${Math.abs(hours)}% (${time(before.minutes)} → ${time(play.minutes)}).`,
+      `ساعات اللعب ${hours > 0 ? 'زادت' : 'قلت'} ${Math.abs(hours)}% (${time(before.minutes)} ← ${time(play.minutes)}).`
+    );
   if (c.shifts_closed && c.cash_short < 0)
     add(
       'warn',
-      ui`Cash drawers were short ${repFmt(-c.cash_short)} over ${c.shifts_closed} closed shift${c.shifts_closed === 1 ? '' : 's'}${c.cash_over ? ui` (and over ${repFmt(c.cash_over)} at other times)` : ''}. Check who counted.`
+      `Cash drawers were short ${repFmt(-c.cash_short)}. See Staff for who counted.`,
+      `الدرج ناقص ${repFmt(-c.cash_short)}. شوف مين اللي عدّ في صفحة الموظفين.`
     );
-  else if (c.shifts_closed >= 3 && c.cash_over_short === 0)
-    add('good', ui`All ${c.shifts_closed} closed drawers balanced exactly.`);
-  if (c.variance > 0 && c.cogs <= 0)
+  if (c.missing_costs)
+    out.push({ tone: 'warn', text: tr('Some item costs are missing. Profit may be overstated.') });
+  if (play.owed > 0)
     add(
       'warn',
-      cafeUI.t(
-        'Stock checks offset the entire cost of paid items. Check the quantities and units. New deliveries belong in Purchases.',
-        'عوضت تسويات الجرد كامل تكلفة المبيعات المدفوعة. راجع الكميات والوحدات وسجل التوريدات الجديدة في المشتريات.'
-      )
+      `${repFmt(play.owed)} of playtime is not paid yet.`,
+      `فيه وقت لعب بقيمة ${repFmt(play.owed)} لسه مدفعش.`
     );
-  if (c.missing_costs) {
-    add('warn', tr('Some item costs are missing. Profit may be overstated.'));
-  } else if (c.sales > 0 && c.cogs > 0) {
-    if (hasPrev && !p.missing_costs && p.food_cost_pct && Math.abs(c.food_cost_pct - p.food_cost_pct) >= 2)
-      add(
-        c.food_cost_pct > p.food_cost_pct ? 'warn' : 'good',
-        ui`Food cost ${c.food_cost_pct > p.food_cost_pct ? tr('rose') : tr('fell')} to ${c.food_cost_pct}% of sales (was ${p.food_cost_pct}%).`
-      );
-    else add('info', cafeUI.t('Stock cost', 'تكلفة المخزون') + ' · ' + c.food_cost_pct + tr('% of sales'));
-  }
-  const lowM = r.products
-    .filter((x) => x.tracked && x.qty >= 5 && x.sales > 0)
-    .map((x) => ({ ...x, m: (x.profit / x.sales) * 100 }))
-    .sort((a, b) => a.m - b.m)[0];
-  if (lowM && lowM.m < ownerTools.marginGoal)
-    add(
-      'warn',
-      ui`${lowM.name} keeps only ${Math.round(lowM.m)}% of its price as profit (${lowM.qty} sold). Its price or recipe may need a look.`
-    );
-  if (c.discounts > 0) {
+
+  const busiest = play.hours.reduce((a, n, h) => (n > play.hours[a] ? h : a), 0);
+  if (play.sessions >= 3)
     add(
       'info',
-      cafeUI.t('Discounts given', 'الخصومات') +
-        ' · ' +
-        repFmt(c.discounts) +
-        ' (' +
-        c.discount_pct +
-        '%) · ' +
-        CafeReports.sources(c)
-          .map(([k, v]) => k + ' ' + repFmt(v))
-          .join(' · ')
+      `Rooms are busiest ${hourSpan(busiest)}.`,
+      `أكتر وقت الأوض بتكون مشغولة: ${hourSpan(busiest)}.`
+    );
+  const days = r.byWeekday.filter((w) => w.days_open >= 2).sort((a, b) => b.avg_sales - a.avg_sales);
+  if (r.days >= 14 && days.length >= 4) {
+    const top = days[0],
+      low = days[days.length - 1];
+    add(
+      'info',
+      `${DOW_LONG[top.dow]} is your best day, about ${repFmt(top.avg_sales)}. ${DOW_LONG[low.dow]} is the quietest (${repFmt(low.avg_sales)}).`,
+      `${DOW_LONG[top.dow]} أحسن يوم عندك، حوالي ${repFmt(top.avg_sales)}. و${DOW_LONG[low.dow]} أهدى يوم (${repFmt(low.avg_sales)}).`
     );
   }
+  const idle = play.rooms.filter((x) => !x.sessions && !loungeUI.byId(x.id)?.session); // a room being played in now is not idle
+  if (play.sessions >= 3 && idle.length && play.rooms.length > 1)
+    add(
+      'warn',
+      `Nobody played in ${idle
+        .slice(0, 3)
+        .map((x) => x.name)
+        .join(', ')}${idle.length > 3 ? ` and ${idle.length - 3} more` : ''}.`,
+      `محدش لعب في ${idle
+        .slice(0, 3)
+        .map((x) => x.name)
+        .join('، ')}${idle.length > 3 ? ` و${idle.length - 3} كمان` : ''}.`
+    );
+  const kinds = play.kinds.filter((k) => k.kind && k.minutes >= 60).sort((a, b) => b.per_hour - a.per_hour);
+  if (kinds.length > 1 && kinds[0].per_hour > kinds[1].per_hour)
+    add(
+      'info',
+      `${loungeUI.kindName(kinds[0].kind)} earns the most for its time: ${repFmt(kinds[0].per_hour)} an hour.`,
+      `${loungeUI.kindName(kinds[0].kind)} أكتر نوع بيكسب في الساعة: ${repFmt(kinds[0].per_hour)}.`
+    );
   if (r.to === today() && preset === 'month' && c.sales > 0 && r.days >= 3) {
     const d = new Date(),
-      dim = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(),
-      left = dim - r.days;
-    if (left > 0)
+      length = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    if (length > r.days)
       add(
         'info',
-        ui`At this pace the month ends around ${repFmt((c.sales / r.days) * dim)} in sales (${repFmt(c.sales)} after ${r.days} days; ${left} to go).`
+        `At this pace the month ends around ${repFmt(roundMoney((c.sales / r.days) * length))}.`,
+        `بالمعدل ده الشهر هيقفل على حوالي ${repFmt(roundMoney((c.sales / r.days) * length))}.`
       );
   }
-  const wd = r.byWeekday.filter((w) => w.days_open >= 2);
-  if (r.days >= 14 && wd.length >= 4) {
-    const sorted = [...wd].sort((a, b) => b.avg_sales - a.avg_sales),
-      openDays = wd.reduce((a, w) => a + w.days_open, 0),
-      typical = openDays ? wd.reduce((a, w) => a + w.sales, 0) / openDays : 0;
-    if (typical > 0)
-      add(
-        'info',
-        ui`${DOW_LONG[sorted[0].dow]}s are your best day — about ${repFmt(sorted[0].avg_sales)} (${Math.round((sorted[0].avg_sales / typical - 1) * 100)}% above a typical day). ${DOW_LONG[sorted[sorted.length - 1].dow]}s are the quietest (${repFmt(sorted[sorted.length - 1].avg_sales)}).`
-      );
-  }
-  if (r.byHour.length >= 3 && c.sales > 0) {
-    const hs = [...r.byHour].sort((a, b) => b.sales - a.sales),
-      top3 = hs.slice(0, 3),
-      share = Math.round(
-        (top3.reduce((a, h) => a + h.sales, 0) / r.byHour.reduce((a, h) => a + h.sales, 0)) * 100
-      );
+  const guests = play.customers;
+  if (guests.total >= 3 && guests.returning)
     add(
-      'info',
-      ui`Busiest hour: ${hLabel(hs[0].h)} – ${hLabel((hs[0].h + 1) % 24)}. The 3 busiest hours bring ${share}% of your sales.`
+      'good',
+      `${guests.returning} of ${guests.total} saved customers came back.`,
+      `${guests.returning} من ${guests.total} عميل مسجل رجعوا تاني.`
     );
-  }
-  if (r.products.length) {
-    const top = [...r.products].sort((a, b) => b.sales - a.sales)[0],
-      tot = r.products.reduce((a, x) => a + x.sales, 0),
-      best = r.products.filter((x) => x.tracked).sort((a, b) => b.profit - a.profit)[0];
-    add(
-      'info',
-      ui`${top.name} is your top seller: ${tot > 0 ? Math.round((top.sales / tot) * 100) : 0}% of item sales (${top.qty} sold).${best && best.name !== top.name ? ui` The most profit comes from ${best.name} (${repFmt(best.profit)}).` : ''}`
-    );
-  }
-  if (c.waste > 0 && r.wasteBy.length)
-    add(
-      c.waste > c.sales * 0.03 ? 'warn' : 'info',
-      ui`Waste cost ${repFmt(c.waste)}; the biggest cause is “${WASTE_LABEL[r.wasteBy[0].c] ?? r.wasteBy[0].c}” (${repFmt(r.wasteBy[0].cost)}).`
-    );
-  if (r.stock && r.stock.out > 0)
+  const low = r.products
+    .filter((x) => x.tracked && x.qty >= 5 && x.sales > 0)
+    .map((x) => ({ ...x, margin: Math.round((x.profit / x.sales) * 100) }))
+    .sort((a, b) => a.margin - b.margin)[0];
+  if (low && low.margin < ownerTools.marginGoal)
     add(
       'warn',
-      ui`${r.stock.out} ingredient${r.stock.out === 1 ? ' is' : tr('s are')} out of stock${r.stock.low ? ui` and ${r.stock.low} running low` : ''} — see Inventory.`
+      `${low.name} keeps only ${low.margin}% of its price as profit.`,
+      `${low.name} بيسيبلك ${low.margin}% بس من سعره ربح.`
     );
-  else if (r.stock && r.stock.low > 0)
+  if (c.waste > c.drinks * 0.03)
     add(
-      'info',
-      ui`${r.stock.low} ingredient${r.stock.low === 1 ? ' is' : tr('s are')} running low — see Inventory.`
+      'warn',
+      `Waste cost ${repFmt(c.waste)}, mostly “${WASTE_LABEL[r.wasteBy[0]?.c] ?? tr('Not said')}”.`,
+      `الهالك كلّف ${repFmt(c.waste)}، أغلبه «${WASTE_LABEL[r.wasteBy[0]?.c] ?? tr('Not said')}».`
     );
-  return out.slice(0, 8);
+  if (r.stock?.out)
+    add('warn', `${r.stock.out} stock items have run out.`, `${r.stock.out} صنف خلص من المخزون.`);
+  // what needs attention first, and never a long list
+  return [...out.filter((x) => x.tone === 'warn'), ...out.filter((x) => x.tone !== 'warn')].slice(0, 6);
 }

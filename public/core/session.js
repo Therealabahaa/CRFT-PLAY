@@ -98,7 +98,7 @@ async function showLogin() {
     const owner = selected();
     if (owner?.role !== 'owner') return;
     if (!window.kurDesktop?.ownerRecoveryAvailable)
-      return setStatus(tr('Open the desktop app on the café PC to recover the owner password.'), true);
+      return setStatus(tr('Open the desktop app on the lounge PC to recover the owner password.'), true);
     if (!(await window.kurDesktop.ownerRecoveryAvailable()))
       return setStatus(
         tr(
@@ -121,12 +121,12 @@ function ownerRecoveryModal(owner, onReset) {
   const m = modal({
     title: tr('Reset owner password'),
     body: ui`
-    <p>${esc(ui`Sign in with the crft account linked to this PC to reset the café password for ${owner.name}.`)}</p>
+    <p>${esc(ui`Sign in with the crft account linked to this PC to reset the lounge password for ${owner.name}.`)}</p>
     <form id="owner-recovery-form">
       <div class="field"><label for="rec-user">crft account username</label><input id="rec-user" name="username" required maxlength="60" autocomplete="username"></div>
       <div class="field"><label for="rec-password">crft account password</label><input id="rec-password" name="password" type="password" required maxlength="1024" autocomplete="current-password"></div>
-      <div class="field"><label for="rec-new">New café owner password</label><input id="rec-new" name="newPassword" type="password" required minlength="4" maxlength="40" autocomplete="new-password"></div>
-      <div class="field"><label for="rec-again">Confirm new café owner password</label><input id="rec-again" name="again" type="password" required minlength="4" maxlength="40" autocomplete="new-password"></div>
+      <div class="field"><label for="rec-new">New lounge owner password</label><input id="rec-new" name="newPassword" type="password" required minlength="4" maxlength="40" autocomplete="new-password"></div>
+      <div class="field"><label for="rec-again">Confirm new lounge owner password</label><input id="rec-again" name="again" type="password" required minlength="4" maxlength="40" autocomplete="new-password"></div>
       <p id="rec-status" role="status" aria-live="polite"></p>
     </form>`,
     footer: ui(
@@ -280,12 +280,12 @@ async function clockBoard(el) {
     }
   });
 }
-// 🔗 a tablet or computer on the café Wi-Fi that isn't linked yet: it sees only this — no names, no sign-in — until the link code from the café PC is typed
+// 🔗 a tablet or computer on the lounge Wi-Fi that isn't linked yet: it sees only this — no names, no sign-in — until the link code from the lounge PC is typed
 function linkScreen() {
   $('#modal-root').innerHTML = '';
   $('#root').innerHTML = ui`<main class="signin link-device">
     <section class="si-brand"><div class="si-grid"></div><div class="si-glow"></div>
-      <div class="si-brandin"><img src="/crft-mark.png" alt="crft."><h1>crft Play</h1><p>Only devices the café has linked can open it.</p></div></section>
+      <div class="si-brandin"><img src="/crft-mark.png" alt="crft."><h1>crft Play</h1><p>Only devices the lounge has linked can open it.</p></div></section>
     <section class="si-panel"><div class="si-inner">
       <header><h2>🔗 Link this device</h2><p>On the main PC, the owner opens <b>Settings → Linked devices</b> and presses <b>Link a device</b>. Type the code shown there.</p></header>
       <label class="si-field"><span>Link code</span><input id="ld-code" inputmode="numeric" maxlength="7" autocomplete="off" placeholder="000000" dir="ltr" style="letter-spacing:4px;font-size:20px"></label>
@@ -337,8 +337,6 @@ function linkScreen() {
 }
 function localLogout() {
   state.view?.stop?.();
-  if (pos.delivery) posReset();
-  pos.captain = null;
   $('#phone-fab')?.remove();
   clearInterval(phoneCheck.timer);
   state.phone = [];

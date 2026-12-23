@@ -8,7 +8,7 @@ const payFromOptions = (shift, counterFirst = true) => {
   const counter = shift
     ? ui`<option value="drawer">Cash from the counter (shift #${shift.id})</option>`
     : ui('<option value="drawer" disabled>Cash from the counter — no shift open</option>');
-  const rest = ui('<option value="cash">Cash from the owner</option>'); // the café pays everything in cash (no bank / online choice)
+  const rest = ui('<option value="cash">Cash from the owner</option>'); // the lounge pays everything in cash (no bank / online choice)
   return shift && counterFirst ? counter + rest : rest + counter;
 };
 const receiveModal = safe(async (preId) => {
@@ -37,7 +37,7 @@ const receiveModal = safe(async (preId) => {
     wide: true,
     title: tr('Receive delivery'),
     body: ui`<div class="receive-form">
-      ${cafeUI.on('variance_on') && hasPerm('inventory') ? `<div class="existing row wrap spread" id="delivery-check"><span></span><button class="btn small" id="before-receive">${cafeUI.stockTitle()}</button></div>` : ''}
+      
       <h3>Delivery items</h3>
       <p class="muted">Enter the total cost for each item. Unit costs are calculated automatically.</p>
       <table><thead><tr><th>Item</th><th>Quantity</th><th>Line total</th><th>Adds to stock</th><th></th></tr></thead><tbody id="pl"></tbody></table>
@@ -113,21 +113,6 @@ const receiveModal = safe(async (preId) => {
           ? `<b>${fmtQty(base, g.unit)}</b>${cost > 0 ? ui`<br><small class="muted">${moneyN(cost / (bigUnit(g.unit) ? base / bigUnit(g.unit)[1] : base))} per ${tr(bigUnit(g.unit) ? bigUnit(g.unit)[0] : 'piece')}</small>` : ''}`
           : '';
     });
-    const banner = $('#delivery-check', m.el);
-    if (banner) {
-      const low = lines.map((l) => invById(l.ingredient_id)).filter((g) => g && hasStock(g) && g.stock <= 0);
-      $('span', banner).textContent = low.length
-        ? low.map((g) => g.name + ' ' + fmtQty(g.stock, g.unit)).join(' · ') +
-          ' — ' +
-          cafeUI.t('Check before adding new stock.', 'راجع المتبقي قبل الاستلام.')
-        : cafeUI.t('Check any leftovers first.', 'راجع الكميات المتبقية أولاً.');
-      $('#before-receive', banner).onclick = safe(() =>
-        cafeUI.portions(async () => {
-          await loadIngs();
-          derived();
-        })
-      );
-    }
     $('#ptot', m.el).textContent = moneyN(total);
     $('#p-total-label', m.el).textContent = mode === 'later' ? tr('Total owed') : tr('Total paid');
   };

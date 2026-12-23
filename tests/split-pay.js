@@ -1,6 +1,6 @@
 'use strict';
 // ✂ Splitting a bill: part cash part card, equal shares paid one by one, an amount paid on a tab (oldest drinks first), a table paid in shares,
-// split by item on a Café plan — and what each does to the shift's drawer, the card machine, the Sales screen, refunds and edits.
+// split by item on a Lounge plan — and what each does to the shift's drawer, the card machine, the Sales screen, refunds and edits.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -243,7 +243,7 @@ test('tab: pay an amount — the oldest drinks first, the rest stays owing', asy
   await call('POST', `/api/accounts/${acc.id}/settle`, { amount: 10, method: 'cash' }, 400); // owes nothing
 });
 
-test('table paid in shares; split by item on a Café plan and at the counter', async t => {
+test('table paid in shares; split by item on a Lounge plan and at the counter', async t => {
   const call = await cafe(t, 'max', 'cafe');
   await call('PUT', '/api/settings', { payment_method: { add: 'Card' } });
   const latte = await call('POST', '/api/items', { name: 'Latte', price: 50 });
@@ -266,7 +266,7 @@ test('table paid in shares; split by item on a Café plan and at the counter', a
   assert.equal((await call('GET', '/api/orders/' + a.id)).payment_method, 'mixed');
   assert.equal((await call('GET', '/api/orders/' + b.id)).payment_method, 'cash');
 
-  // ✂ split by item: on a Café plan too, and for an order not on a table
+  // ✂ split by item: on a Lounge plan too, and for an order not on a table
   const c = await call('POST', '/api/orders', { items: [{ item_id: latte.id, qty: 3 }], table_id: t1.id });
   const sp = await call('POST', `/api/orders/${c.id}/split`, { lines: [{ id: c.items[0].id, qty: 1 }] });
   assert.equal(sp.split.total, 50); assert.equal(sp.order.total, 100);

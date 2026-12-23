@@ -2,7 +2,7 @@
 
 // Roles, abilities and staff tab pricing.
 /* 👑 Who can do what: one table, every ability × every role — Manager, Cashier, Waiter and the roles the owner made (a name of their own, working
-   like a manager, a cashier or a waiter). The owner can always do everything, and ticks everything for everyone else. Each café starts with how
+   like a manager, a cashier or a waiter). The owner can always do everything, and ticks everything for everyone else. Each lounge starts with how
    crft always worked. Only a waiter's drawer abilities can't be ticked: a waiter's tablet has no cash drawer. Also the managers' tab discount. */
 const PERM_ROLES = [
   ['admin', 'Manager'],
