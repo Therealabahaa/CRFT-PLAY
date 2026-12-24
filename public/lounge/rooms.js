@@ -160,5 +160,5 @@ Object.assign(views.tables, {
 });
 Object.defineProperty(views.tables, 'title', { get: () => loungeUI.t('Rooms', 'الأوض') });
 // …and the till's selling screen is for whoever is not in a room (an attendant takes no money, so theirs is always an order for a room)
-Object.defineProperty(views.pos, 'title', { get: () => (!isLounge() ? tr('POS') : isWaiter() ? loungeUI.t('New order', 'طلب جديد') : loungeUI.t('Quick sale', 'بيع سريع')) });
+Object.defineProperty(views.pos, 'title', { get: () => (!isLounge() ? tr('Quick sale') : isWaiter() ? loungeUI.t('New order', 'طلب جديد') : loungeUI.t('Quick sale', 'بيع سريع')) });
 Object.defineProperty(views.pos, 'icon', { get: () => (isLounge() ? '🛒' : '🧾') });

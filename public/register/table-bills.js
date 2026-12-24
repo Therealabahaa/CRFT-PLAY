@@ -3,11 +3,11 @@
 // Table moves, item splitting, settlement and bill printing.
 function tableMoveModal(t, parent) {
   const others = (state.tables || []).filter((x) => x.id !== t.id);
-  if (!others.length) return toast(tr('There is no other table to move to'), 'err');
+  if (!others.length) return toast(tr('There is no other room to move to'), 'err');
   const m = modal({
     title: ui`Move ${esc(t.name)}`,
     body: ui`<div class="field"><label>Move every open order to</label><select name="to">${others.map((x) => `<option value="${x.id}">${esc(x.name)}${x.open_orders ? ' · ' + tr('open bill') + ' ' + money(x.total) : ''}</option>`).join('')}</select>
-      <small class="muted">If that table already has a bill, the two become one bill.</small></div>`,
+      <small class="muted">If that room already has a bill, the two become one bill.</small></div>`,
     footer: ui(
       '<button class="btn" data-close>Cancel</button><button class="btn primary" id="mv-ok">Move</button>'
     ),
@@ -31,7 +31,7 @@ function splitOrderModal(t, o) {
     title: ui`✂ Split order ${orderNo(o.number)} — ${esc(t.name)}`,
     returnTo: () => $(`[data-table="${t.id}"]`),
     body: ui`
-    <p class="muted" style="margin-top:0">Pick what goes on the separate bill. Nothing is made again or printed: the items just move to their own bill on this table.</p>
+    <p class="muted" style="margin-top:0">Pick what goes on the separate bill. Nothing is made again or printed: the items just move to their own bill in this room.</p>
     <div id="sp-lines">${o.items
       .map(
         (
@@ -254,7 +254,7 @@ async function tablePayModal(t, orders, total, parent) {
     const summary = {
       title: tr('Payment complete'),
       body: ui`<div style="text-align:center"><div style="font-size:44px">✅</div><h2>${money(r.total)}</h2>
-        <p class="muted">${esc(t.name)} · ${esc(method === 'other' ? transferLabel() : paymentName(method))}${r.left ? ui` · ${r.left} order${r.left > 1 ? 's' : ''} still open on this table` : ''}${r.sent ? ui` · 🔥 ${r.sent} sent to the buffet` : ''}</p></div>`,
+        <p class="muted">${esc(t.name)} · ${esc(method === 'other' ? transferLabel() : paymentName(method))}${r.left ? ui` · ${r.left} order${r.left > 1 ? 's' : ''} still open on this room` : ''}${r.sent ? ui` · 🔥 ${r.sent} sent to the buffet` : ''}</p></div>`,
       returnTo: () => $(`[data-table="${t.id}"]`),
     };
     const print = () => printTableBill(t, r.orders, { method, total: r.total });

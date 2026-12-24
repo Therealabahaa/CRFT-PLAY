@@ -173,12 +173,12 @@ module.exports = function editing({
         if (!waitersOn())
           throw new HttpError(
             403,
-            messageText('Waiters with tablets are switched off (Settings → Sales → Service)')
+            messageText('Attendants with tablets are switched off (Settings → Sales → Service)')
           );
         if (o.user_id !== user.id || !o.table_id || o.payment_status !== 'unpaid' || o.account_id)
           throw new HttpError(
             403,
-            messageText('A waiter can only change their own orders that are not paid yet')
+            messageText('An attendant can only change their own orders that are not paid yet')
           );
         throw new HttpError(
           400,

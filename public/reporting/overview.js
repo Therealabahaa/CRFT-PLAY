@@ -200,7 +200,7 @@ function drawReport() {
       takersCard = takers.some((p) => p.role === 'waiter')
         ? ui`<div class="card"><h3 style="margin-bottom:2px">Who took the orders</h3><p class="muted" style="margin:0 0 8px;font-size:13px">The person who added each order, whoever took the payment.</p>
     <div class="tbl-wrap"><table><thead><tr><th>Name</th><th class="right">Orders</th><th class="right">Sales</th><th class="right">Avg order</th><th class="right">${t('Rooms served', 'الأوض اللي خدمها')}</th></tr></thead><tbody>
-    ${takers.map((p) => `<tr><td><b>${esc(p.name)}</b>${p.role === 'waiter' ? ` <span class="muted">${tr('waiter')}</span>` : ''}</td><td class="right">${p.orders}</td><td class="right nowrap">${esc(repFmt(p.sales))}</td><td class="right nowrap">${esc(repFmt(p.sales / p.orders))}</td><td class="right">${p.tables || '<span class="muted">—</span>'}</td></tr>`).join('')}</tbody></table></div></div>`
+    ${takers.map((p) => `<tr><td><b>${esc(p.name)}</b>${p.role === 'waiter' ? ` <span class="muted">${tr('attendant')}</span>` : ''}</td><td class="right">${p.orders}</td><td class="right nowrap">${esc(repFmt(p.sales))}</td><td class="right nowrap">${esc(repFmt(p.sales / p.orders))}</td><td class="right">${p.tables || '<span class="muted">—</span>'}</td></tr>`).join('')}</tbody></table></div></div>`
         : '';
 
     const drawer = `<div class="card rp-drawer">${watch('', tr('Drawer opened without a sale'), r.drawer_opens || 0)}

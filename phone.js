@@ -11,7 +11,6 @@ const crypto = require('node:crypto');
 const { qrDataUri } = require('./qr.js');
 const { LOOK, PAD, THEME } = require('./backend/lounge/guest-look.js');
 
-const placeWords = require('./public/i18n.js').words; // a lounge says "lounge", not "lounge"
 
 module.exports = function phonePages({ currencyDigits, db, route, getSettings, HttpError, str, roundMoney, addCol, broadcast, orderFull, currentShift, logError, menuQuery, needBoard, boardOn, offers, booking }) {
 /* ---------- 📱 QR order tracking ----------
@@ -325,10 +324,10 @@ async function guestHandler(req, res, p, query) {
 }
 // the customer's page: Arabic first, English underneath; it asks for news every few seconds, and buzzes + beeps when the order is ready
 function guestPage(parts, ...values) {
-  const { language, business_type } = getSettings(), en = language !== 'ar';
-  return parts.reduce((out, part, i) => out + (i ? values[i - 1] : '') + placeWords(en ? part.replace(guestPattern, key => guestEnglish[key]) : part, language, business_type), '');
+  const en = getSettings().language !== 'ar';
+  return parts.reduce((out, part, i) => out + (i ? values[i - 1] : '') + (en ? part.replace(guestPattern, key => guestEnglish[key]) : part), '');
 }
-function guestText(arabic) { const s = getSettings(); return placeWords(s.language === 'ar' ? arabic : guestEnglish[arabic] ?? arabic, s.language, s.business_type); }
+function guestText(arabic) { return getSettings().language === 'ar' ? arabic : guestEnglish[arabic] ?? arabic; }
 const guestEnglish = {
   "اختار الأوضة اللي انت فيها": "Choose the room you are in",
   "انت في أنهي أوضة؟": "Which room are you in?",
@@ -415,7 +414,7 @@ const guestEnglish = {
   "سيب الصفحة دي مفتوحة — هنرنّ ونهزّ الموبايل أول ما طلبك يجهز": "Leave this page open for a sound or vibration when your order is ready.",
   "الصفحة بتتحدث لوحدها": "This page updates automatically.",
   "المنيو": "Menu",
-  "طاولة": "Table",
+  "أوضة": "Room",
   "الطلب من الموبايل مش متاح دلوقتي — تقدر تتفرج على المنيو واطلب من الكاشير": "Browse the menu and order at the counter.",
   "اختار طلبك من هنا وابعته — وبعدين ادفع على الكاشير": "Choose your items, send your order, then pay at the counter.",
   "تابع طلبك الأخير": "Track your last order",
@@ -679,7 +678,7 @@ function unitOf(it,opts,sz){var z=szOf(it,sz);return (z?z.price:it.price)+it.opt
 function reprice(){cart=cart.filter(function(l){var it=find(l.item_id);if(!it||it.sold_out)return false;if((it.sizes||[]).length?!szOf(it,l.size):l.size)return false;l.name=lineName(it,l.size);l.options=l.options.filter(function(n){return it.options.some(function(o){return o.name===n})});l.unit=unitOf(it,l.options,l.size);return true});save()}
 function inCart(id){return cart.filter(function(l){return l.item_id===id}).reduce(function(a,l){return a+l.qty},0)}
 function toast(t){var el=$('toast');el.textContent=t;el.className='toast show';clearTimeout(toast.t);toast.t=setTimeout(function(){el.className='toast'},1600)}
-function head(){var h='';$('tag').textContent=can()?'بريك؟ اطلب وكمّل لعب':'المنيو';if(TABLE)h+='<div class="tbl">طاولة '+e(TABLE)+'</div>';if(roomIn()&&can())h+='<div class="tbl">🎮 '+e(roomIn().name)+'</div>';
+function head(){var h='';$('tag').textContent=can()?'بريك؟ اطلب وكمّل لعب':'المنيو';if(TABLE)h+='<div class="tbl">أوضة '+e(TABLE)+'</div>';if(roomIn()&&can())h+='<div class="tbl">🎮 '+e(roomIn().name)+'</div>';
 if(M.ordering&&!M.open)h+='<div class="note">الطلب من الموبايل مش متاح دلوقتي — تقدر تتفرج على المنيو واطلب من الكاشير</div>';
 else if(M.ordering)h+='<div class="note">'+(M.rooms?'اختار طلبك وابعته من أوضتك — ويتضاف على حسابها':'اختار طلبك من هنا وابعته — والدفع لما تستلم')+'</div>';
 var last=null;try{last=JSON.parse(localStorage.getItem('crftLast')||'null')}catch(x){}
@@ -723,7 +722,7 @@ if(l)l.qty=Math.min(20,l.qty+qty);else cart.push({key:key,item_id:it.id,name:lin
 save();render();toast('اتضاف ✓ '+lineName(it,sz))}
 function kindNow(){return M.rooms?(roomIn()?'dine_in':ROOM==='0'?'takeaway':''):TABLE?'dine_in':M.tables?'takeaway':''}
 var orderKind=kindNow();
-function payText(){return M.rooms&&!orderKind?'':roomIn()?'بعد ما تبعت، الكاشير هيقبل طلبك ويجيلك الأوضة — وبيتضاف على حساب '+e(roomIn().name):'بعد ما تبعت، الكاشير هيقبل طلبك ونبدأ نحضّره — والدفع لما تستلم'+(TABLE?' · طاولة '+e(TABLE):'')}
+function payText(){return M.rooms&&!orderKind?'':roomIn()?'بعد ما تبعت، الكاشير هيقبل طلبك ويجيلك الأوضة — وبيتضاف على حساب '+e(roomIn().name):'بعد ما تبعت، الكاشير هيقبل طلبك ونبدأ نحضّره — والدفع لما تستلم'+(TABLE?' · أوضة '+e(TABLE):'')}
 function openCart(){if(!cart.length)return close();if(M.rooms)orderKind=kindNow();var t=cart.reduce(function(a,l){return a+l.unit*l.qty},0),name='',phone='';try{name=localStorage.getItem('crftName')||'';phone=localStorage.getItem('crftPhone')||''}catch(x){}
 var h='<div class="sh-h"><b>طلبك</b><button class="x" data-close aria-label="قفل">✕</button></div><ul class="lines">'+cart.map(function(l,i){
 return '<li><div class="tx"><b>'+e(l.name)+'</b>'+(l.options.length?'<small>+ '+e(l.options.join('، '))+'</small>':'')+(l.note?'<small>“'+e(l.note)+'”</small>':'')+'<small>'+money(l.unit*l.qty)+'</small></div>'+

@@ -1,7 +1,7 @@
 'use strict';
 
 const arabicCopy = require('../public/ar');
-const { words: placeText, find } = require('../public/i18n.js'); // the words a lounge uses
+const { find } = require('../public/i18n.js');
 const { HttpError, str } = require('./validation');
 
 module.exports = function createPresentation({ db, q4 }) {
@@ -14,10 +14,7 @@ module.exports = function createPresentation({ db, q4 }) {
     const arabic = db.prepare("SELECT value FROM settings WHERE key='language'").get()?.value === 'ar';
     const text =
       arabic ? template.replace(key, () => find(arabicCopy, key)) : template;
-    const kind = db.prepare("SELECT value FROM settings WHERE key='business_type'").get()?.value;
-    return placeText(text, arabic ? 'ar' : 'en', kind).replace(/\uE000(\d+)\uE001/g, (_, i) =>
-      String(values[i])
-    );
+    return text.replace(/\uE000(\d+)\uE001/g, (_, i) => String(values[i]));
   }
 
   // Keep settings writes and their transaction in the settings handler.

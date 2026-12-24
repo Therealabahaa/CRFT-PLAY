@@ -16,7 +16,7 @@ module.exports = function tableManagement({ db, tx, broadcast, messageText, OPEN
         .prepare('SELECT 1 FROM cafe_tables WHERE active = 1 AND lower(name) = lower(?) AND id != ?')
         .get(name, exceptId)
     )
-      throw new HttpError(400, messageText`There is already a table called ${name}`);
+      throw new HttpError(400, messageText`There is already a room called ${name}`);
   }
 
   function createTable({ body }) {
@@ -33,7 +33,7 @@ module.exports = function tableManagement({ db, tx, broadcast, messageText, OPEN
   // set up several at once: "Table 1" … "Table N" (names already in use are skipped)
   function createTables({ body }) {
     const count = Math.min(60, Math.max(1, parseInt(body.count) || 0)),
-      prefix = str(body.prefix, 30) || messageText('Table');
+      prefix = str(body.prefix, 30) || messageText('Room');
     let added = 0;
     tx(() => {
       for (let i = 1; i <= count; i++) {
@@ -67,7 +67,7 @@ module.exports = function tableManagement({ db, tx, broadcast, messageText, OPEN
     if (db.prepare(`SELECT 1 FROM orders o WHERE o.table_id = ? AND ${OPEN_TABLE}`).get(id))
       throw new HttpError(
         400,
-        messageText('This table has an open bill — pay it or move it to another table first')
+        messageText('This room has an open bill — pay it or move it to another room first')
       );
     if (db.prepare('SELECT 1 FROM orders WHERE table_id = ?').get(id))
       db.prepare('UPDATE cafe_tables SET active = 0 WHERE id = ?').run(id); // keeps its name on old sales

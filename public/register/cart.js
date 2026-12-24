@@ -25,7 +25,7 @@ function drawCart() {
         <div style="margin-top:6px"><button class="btn small" id="c-stopedit">✕ Stop editing — keep the order as it was</button></div></div>`
           : ui`${
               pos.phone
-                ? ui`<div class="existing" style="border:2px solid var(--accent, #ff5a1f);margin:0 0 8px"><b>📱 Phone order ${pos.phone.id} — ${esc(pos.phone.name)}</b>${posTable() ? ` · 🎮 ${esc(posTable().name)}` : pos.phone.tbl ? ui` · Table ${esc(pos.phone.tbl)}` : ''}<br>
+                ? ui`<div class="existing" style="border:2px solid var(--accent, #ff5a1f);margin:0 0 8px"><b>📱 Phone order ${pos.phone.id} — ${esc(pos.phone.name)}</b>${posTable() ? ` · 🎮 ${esc(posTable().name)}` : pos.phone.tbl ? ui` · Room ${esc(pos.phone.tbl)}` : ''}<br>
         <small class="muted">${posTable() ? say('It goes on the room’s bill. The customer’s phone shows its progress.', 'هيتضاف على حساب الأوضة. تليفون العميل بيوضح حالة الطلب.') : tr('Send it to the buffet; the customer pays when they collect it. Their phone shows the order’s progress.')}</small><div style="margin-top:6px"><button class="btn small" id="c-nophone">✕ Not now — empty the cart</button></div></div>`
                 : ''
             }${isWaiter() ? (posTable() ? kindPill({ type: 'dine_in' }) : '') : orderTypeButtons()}
@@ -34,7 +34,7 @@ function drawCart() {
           ? ui`<div class="field" style="margin:8px 0 0"><label for="c-table" style="font-size:12px">${roomWord()}</label><select id="c-table">${noTableOption()}${tableOptions()}</select>
         ${
           posTable()
-            ? ui`<small class="muted">${tr('Goes to the buffet now; the table pays when they ask for the bill (🎮 Tables).')}</small>
+            ? ui`<small class="muted">${tr('Goes to the buffet now; the room pays when they ask for the bill (🎮 Rooms).')}</small>
           `
             : ''
         }</div>`

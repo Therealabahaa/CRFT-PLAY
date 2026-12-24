@@ -7,14 +7,14 @@
 const PERM_ROLES = [
   ['admin', 'Manager'],
   ['cashier', 'Cashier'],
-  ['waiter', 'Waiter'],
+  ['waiter', 'Attendant'],
 ];
-const ROLE_BASE_NAME = { admin: 'Manager', cashier: 'Cashier', waiter: 'Waiter' };
+const ROLE_BASE_NAME = { admin: 'Manager', cashier: 'Cashier', waiter: 'Attendant' };
 function tabPriceCard(card, rules) {
   const groups = [
     ['owner', tr('Owner')],
     ['manager', tr('Managers')],
-    ['employee', tr('Employees, cashiers and waiters')],
+    ['employee', tr('Employees, cashiers and attendants')],
   ];
   const choices = [
     ['cost', tr('Cost only')],
@@ -70,7 +70,7 @@ async function ownerCard(card, p) {
   const cell = (role, key) =>
     key in (p.roles[role] || {})
       ? `<td class="c"><input type="checkbox" data-role="${role}" data-k="${key}" aria-label="${esc(cols.find((r) => r[0] === role)[1])}" ${p.roles[role][key] ? 'checked' : ''}></td>`
-      : `<td class="c muted" style="font-size:11px" title="${esc(tr('A waiter’s tablet has no cash drawer — make a role that works like a cashier for this'))}">${esc(tr('no drawer'))}</td>`;
+      : `<td class="c muted" style="font-size:11px" title="${esc(tr('An attendant’s tablet has no cash drawer — make a role that works like a cashier for this'))}">${esc(tr('no drawer'))}</td>`;
   const row = (key, label) =>
     `<tr><td>${esc(tr(label))}</td>${cols.map(([r]) => cell(r, key)).join('')}</tr>`;
   const head = (title) =>
@@ -89,13 +89,13 @@ async function ownerCard(card, p) {
               )
               .join('')
           : ui(
-              '<div class="muted" style="font-size:13px;margin:4px 0">None yet — Manager, Cashier and Waiter are ready to use. Add your own, e.g. “Supervisor” or “Head waiter”.</div>'
+              '<div class="muted" style="font-size:13px;margin:4px 0">None yet — Manager, Cashier and Attendant are ready to use. Add your own, e.g. “Supervisor” or “Head attendant”.</div>'
             )
       }
       <div class="row wrap" style="gap:8px;margin-top:8px;align-items:center"><input id="rl-name" maxlength="30" placeholder="New role name" style="flex:1;min-width:140px;width:auto">
-        <select id="rl-base" style="width:auto"><option value="cashier">${esc(tr('works like a Cashier'))}</option><option value="admin">${esc(tr('works like a Manager'))}</option><option value="waiter">${esc(tr('works like a Waiter'))}</option></select>
+        <select id="rl-base" style="width:auto"><option value="cashier">${esc(tr('works like a Cashier'))}</option><option value="admin">${esc(tr('works like a Manager'))}</option><option value="waiter">${esc(tr('works like an Attendant'))}</option></select>
         <button class="btn primary small" id="rl-add">➕ Add role</button></div>
-      <small class="muted" style="display:block;margin-top:6px">“Works like” decides the screens: a manager manages, a cashier works the till, a waiter sends orders from a tablet. Then tick exactly what it may do below, and give it to people in Staff.</small></div>
+      <small class="muted" style="display:block;margin-top:6px">“Works like” decides the screens: a manager manages, a cashier works the till, an attendant sends orders from a tablet. Then tick exactly what it may do below, and give it to people in Staff.</small></div>
     <div class="tbl-wrap"><table class="perm-tbl"><thead>${head(tr('Everyday'))}</thead><tbody>${p.abilities.map((a) => row(a.key, a.label)).join('')}</tbody>
       <thead>${head(tr('Manager areas'))}</thead><tbody>${p.list.map((a) => row(a.key, a.label)).join('')}</tbody></table></div>
     <p class="muted" style="font-size:12px;margin:6px 0 0">⚠ Payroll, Staff and Settings are powerful: someone who can change them can change their own pay or what they may do. Give them only to people you trust.</p>

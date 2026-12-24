@@ -39,7 +39,7 @@ views.settings = {
           ? ui`<div class="card" id="customer-settings">
         <h3>Customers</h3>
         <label class="check"><input type="checkbox" name="ask_customer_info" ${s.ask_customer_info === '1' ? 'checked' : ''}>
-          <span>Ask for customer name and phone at the POS</span></label>
+          <span>Ask for customer name and phone at Quick sale</span></label>
         <p class="muted">Match repeat orders by phone number. Customers can decline and still place an order.</p>
         ${hasPerm('reports') ? ui('<button class="btn small" id="open-customers">View customers</button>') : ''}
       </div>`
@@ -136,7 +136,7 @@ views.settings = {
         ${
           desktop
             ? ui`<label class="check" style="margin-bottom:6px"><input type="checkbox" name="open_drawer_on_cash" ${s.open_drawer_on_cash !== '0' ? 'checked' : ''}> Open the cash drawer by itself when a payment is taken in cash</label>
-        <p class="muted" style="font-size:13px;margin:0 0 12px">The drawer must be plugged into the receipt printer chosen below. The <b>🗄 Open drawer</b> button in the POS opens it without a sale (and is recorded).</p>
+        <p class="muted" style="font-size:13px;margin:0 0 12px">The drawer must be plugged into the receipt printer chosen below. The <b>🗄 Open drawer</b> button in Quick sale opens it without a sale (and is recorded).</p>
         <div class="grid2"><div class="field"><label>Printer</label><select name="printer"><option value="">Loading printers…</option></select></div>
           <div class="field"><label>Paper roll width</label><select name="paper"><option value="80" ${s.paper !== '58' ? 'selected' : ''}>80 mm (standard)</option><option value="58" ${s.paper === '58' ? 'selected' : ''}>58 mm (small)</option></select></div></div>
           <div class="field"><label>${say('Drinks ticket printer', 'طابعة إيصال التحضير')}</label><select name="ticket_printer"><option value="">${say('No separate printer', 'مفيش طابعة منفصلة')}</option></select>

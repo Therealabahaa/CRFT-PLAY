@@ -16,10 +16,10 @@ const isLounge = () => state.settings.business_type === 'lounge';
 const roomWord = () =>
   isLounge() && !isWaiter()
     ? say('🎮 Put it on a room’s bill (optional)', '🎮 ضيفه على حساب أوضة (اختياري)')
-    : tr('🎮 Table');
+    : tr('🎮 Room');
 const noTableName = () => say('No room — pay now', 'من غير أوضة — الدفع دلوقتي');
 const noTableOption = () =>
-  isWaiter() ? ui('<option value="">Choose a table…</option>') : `<option value="">${noTableName()}</option>`; // a waiter's order always goes to a table
+  isWaiter() ? ui('<option value="">Choose a room…</option>') : `<option value="">${noTableName()}</option>`; // a waiter's order always goes to a table
 // Quick sale opened from the menu is for someone who is not in a room: a room chosen earlier is let go, and what was rung up for it waits there
 function leaveRoom() {
   if (!isLounge() || isWaiter() || !pos.table || pos.edit || pos.phone) return;
@@ -42,7 +42,7 @@ async function loadTables() {
 }
 
 views.pos = {
-  title: tr('POS'),
+  title: tr('Quick sale'),
   icon: '🧾',
   roles: ['cashier', 'waiter'],
   async render(el) {

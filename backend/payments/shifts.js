@@ -178,7 +178,7 @@ module.exports = function shifts({
     if (tables.length && body.move_tables !== true)
       throw new HttpError(
         409,
-        messageText`Tables not paid yet: ${tables.map((t) => t.name).join(', ')} — take their payment on the Tables screen, or move them to the next shift`,
+        messageText`Rooms not paid yet: ${tables.map((t) => t.name).join(', ')} — take their payment on the Rooms screen, or move them to the next shift`,
         { open_tables: tables }
       );
     // Like the Iki till: each count is optional. Leaving one blank closes the shift without counting it (no difference is recorded).

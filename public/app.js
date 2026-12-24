@@ -246,7 +246,7 @@ function drawPhoneList() {
     list
       .map(
         (p) => ui`<div class="card" style="margin-bottom:10px;padding:12px 14px">
-      <div class="row spread wrap" style="gap:6px"><b style="font-size:17px">📱 ${p.id} — ${esc(p.name)} ${p.table_id ? `<span class="pill new" style="font-size:15px">🎮 ${esc(p.tbl)}</span>` : p.type ? kindPill(p) : ''}${p.phone ? ` <a href="tel:${esc(p.phone)}" dir="ltr" style="font-size:14px;font-weight:600">📞 ${esc(p.phone)}</a>` : ''}</b><span class="muted" style="font-size:13px">${p.tbl && !p.table_id ? ui`Table ${esc(p.tbl)} · ` : ''}${mins(p.created_at) < 1 ? tr('just now') : mins(p.created_at) + tr(' min ago')}</span></div>
+      <div class="row spread wrap" style="gap:6px"><b style="font-size:17px">📱 ${p.id} — ${esc(p.name)} ${p.table_id ? `<span class="pill new" style="font-size:15px">🎮 ${esc(p.tbl)}</span>` : p.type ? kindPill(p) : ''}${p.phone ? ` <a href="tel:${esc(p.phone)}" dir="ltr" style="font-size:14px;font-weight:600">📞 ${esc(p.phone)}</a>` : ''}</b><span class="muted" style="font-size:13px">${p.tbl && !p.table_id ? ui`Room ${esc(p.tbl)} · ` : ''}${mins(p.created_at) < 1 ? tr('just now') : mins(p.created_at) + tr(' min ago')}</span></div>
       <ul style="margin:6px 0;padding-inline-start:18px">${p.items.map((l) => `<li><b>${l.qty}×</b> ${esc(l.name)}${l.options.length ? ` <small class="muted">+ ${esc(l.options.join(', '))}</small>` : ''}${l.note ? ` <small>“${esc(l.note)}”</small>` : ''}</li>`).join('')}</ul>
       ${p.note ? `<div style="font-size:13px">📝 ${esc(p.note)}</div>` : ''}
       ${p.clock_off ? `<div style="font-size:13px;color:var(--bad)">⚠ ${t('No clock is running in this room. Check that they are there.', 'مفيش وقت شغال في الأوضة دي. اتأكد إنهم موجودين.')}</div>` : ''}
@@ -333,12 +333,12 @@ async function phoneSent(o, p) {
 }
 async function phoneLoad(p) {
   if (!p) return;
-  if (pos.edit) throw new Error(tr('Finish or stop editing the order in the POS first'));
+  if (pos.edit) throw new Error(tr('Finish or stop editing the order in Quick sale first'));
   if (
     pos.cart.length &&
     !pos.phone &&
     !(await confirmBox(
-      tr('The POS already has items in the cart. Replace them with this phone order?'),
+      tr('Quick sale already has items in the cart. Replace them with this phone order?'),
       tr('Replace')
     ))
   )
@@ -348,7 +348,7 @@ async function phoneLoad(p) {
   pos.type = p.type || (p.tbl ? 'dine_in' : '');
   pos.phone = { type: p.type, id: p.id, name: p.name, tbl: p.tbl, phone: p.phone };
   if (state.tables.some((x) => x.id === p.table_id)) pos.table = p.table_id; // on the room's bill
-  pos.note = [p.tbl && !pos.table ? tr('Table ') + p.tbl : '', p.note]
+  pos.note = [p.tbl && !pos.table ? tr('Room ') + p.tbl : '', p.note]
     .filter(Boolean)
     .join(' · ')
     .slice(0, 300);

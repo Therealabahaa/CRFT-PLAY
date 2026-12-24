@@ -347,8 +347,8 @@ function endModal(shift) {
     const box = $('#open-tables', m.el);
     if (!box) return;
     box.innerHTML = openTables.length
-      ? ui`<div class="existing" style="margin-bottom:12px;border:1px solid var(--warn)"><div style="margin-bottom:6px">🎮 <b>Tables not paid yet:</b> ${openTables.map((x) => `${esc(x.name)} <span class="muted">(${money(x.total)})</span>`).join(' · ')}</div>
-      <label class="check"><input type="checkbox" id="move-tables" checked> <span><b>Move them to the next shift</b> — they stay open on the Tables screen, and the next shift takes their payment</span></label></div>`
+      ? ui`<div class="existing" style="margin-bottom:12px;border:1px solid var(--warn)"><div style="margin-bottom:6px">🎮 <b>Rooms not paid yet:</b> ${openTables.map((x) => `${esc(x.name)} <span class="muted">(${money(x.total)})</span>`).join(' · ')}</div>
+      <label class="check"><input type="checkbox" id="move-tables" checked> <span><b>Move them to the next shift</b> — they stay open on the Rooms screen, and the next shift takes their payment</span></label></div>`
       : '';
   };
   if (state.settings.tables_on === '1')

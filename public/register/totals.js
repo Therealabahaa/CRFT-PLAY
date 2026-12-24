@@ -99,7 +99,7 @@ function drawSum() {
   }
   if (isWaiter() && !posTable() && !pos.edit) {
     btn.disabled = true;
-    btn.textContent = tr('Choose a table first');
+    btn.textContent = tr('Choose a room first');
     return;
   }
   if (!counterType() && pos.cart.length) {

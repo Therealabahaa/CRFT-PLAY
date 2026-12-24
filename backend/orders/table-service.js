@@ -20,15 +20,15 @@ module.exports = function tableService({
   function moveTableOrders({ params, body }) {
     const from = Number(params.id),
       to = Number(body.to);
-    if (from === to) throw new HttpError(400, messageText('Choose a different table'));
+    if (from === to) throw new HttpError(400, messageText('Choose a different room'));
     if (!db.prepare('SELECT 1 FROM cafe_tables WHERE id = ? AND active = 1').get(to))
-      throw new HttpError(400, messageText('Unknown table'));
+      throw new HttpError(400, messageText('Unknown room'));
     const moved = db
       .prepare(
         `UPDATE orders SET table_id = ? WHERE table_id = ? AND payment_status = 'unpaid' AND status != 'cancelled' AND account_id IS NULL`
       )
       .run(to, from).changes;
-    if (!moved) throw new HttpError(400, messageText('This table has nothing to move'));
+    if (!moved) throw new HttpError(400, messageText('This room has nothing to move'));
     broadcast('orders');
     broadcast('tables');
     return { moved };

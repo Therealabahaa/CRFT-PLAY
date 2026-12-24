@@ -35,8 +35,7 @@ const OrderSlips = (() => {
 
   function render(o, which, s) {
     const lang = s.language === 'ar' ? 'ar' : 'en';
-    const tr = (text) =>
-      i18n.words(lang === 'ar' && Object.hasOwn(arabic, text) ? arabic[text] : text, lang, s.business_type);
+    const tr = (text) => (lang === 'ar' && Object.hasOwn(arabic, text) ? arabic[text] : text);
     const ui = (parts, ...values) => i18n.render(parts, values, tr);
     const esc = (s) =>
       String(s ?? '').replace(

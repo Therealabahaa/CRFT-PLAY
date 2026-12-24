@@ -38,7 +38,7 @@ function printableLogo(file, maxHeight = 200) {
 function paymentEditor(root, save) {
   root.innerHTML = ui`<h4>Payment methods</h4>
     <label class="check"><input type="checkbox" id="shift-payments" ${state.settings.shift_payments === '1' ? 'checked' : ''}> <b>Enter payment methods at shift close</b></label>
-    <p class="muted" style="font-size:13px;margin:4px 0 12px">Skip the payment method for ordinary counter sales. At shift close, enter the total for each method. Split bills, tabs, tables and delivery keep their own payments.</p>
+    <p class="muted" style="font-size:13px;margin:4px 0 12px">Skip the payment method for ordinary counter sales. At shift close, enter the total for each method. Split bills, tabs, rooms and delivery keep their own payments.</p>
     <form class="pm-add">
       <input name="method" dir="auto" maxlength="40" autocomplete="off" aria-label="${tr('New payment method')}" placeholder="${tr('Name + Enter')}" required>
       <button class="btn primary" type="submit">＋ ${tr('Add')}</button>

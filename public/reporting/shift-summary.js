@@ -32,10 +32,10 @@ const shiftTitle = (s) => s.shift_name || s.user_name;
 // tables still open when the shift ended, handed on to the next shift (their money goes to the shift that takes it)
 const movedList = (s) => (s.moved_tables || []).map((x) => `${esc(x.name)} (${money(x.total)})`).join(' · ');
 const movedSlip = (s) =>
-  s.moved_tables?.length ? `<hr><div>${tr('Tables moved to the next shift:')} ${movedList(s)}</div>` : '';
+  s.moved_tables?.length ? `<hr><div>${tr('Rooms moved to the next shift:')} ${movedList(s)}</div>` : '';
 const movedNote = (s) =>
   s.moved_tables?.length
-    ? `<p class="sh-note">${tr('Tables moved to the next shift:')} ${movedList(s)}</p>`
+    ? `<p class="sh-note">${tr('Rooms moved to the next shift:')} ${movedList(s)}</p>`
     : '';
 // which named shift starts now (the same rule as the server's shiftPeriodNow; the server decides)
 const shiftsList = () => state.settings.shifts || [];
@@ -231,7 +231,7 @@ function shiftReportModal(s, title) {
     <h4 class="sh-h">Cash in and out</h4>
     <div class="sh-table">${s.moves.length ? ui`<table><thead><tr><th>What</th><th>Kind</th><th>When</th><th>Who</th><th class="right">Amount</th></tr></thead><tbody>${s.moves.map((x) => `<tr><td><b>${esc(ExpenseUI.movementName(x))}</b></td><td class="muted">${x.amount > 0 ? tr('cash in') : tr('cash out')}</td><td class="nowrap muted">${esc(fmtDT(x.created_at))}</td><td class="muted">${esc(x.user_name || '—')}</td><td class="right nowrap" style="color:${x.amount < 0 ? 'var(--bad)' : 'var(--ok)'}"><b>${x.amount < 0 ? '−' : '+'}${money(Math.abs(x.amount))}</b></td></tr>`).join('')}</tbody></table>` : ui('<p class="sh-empty">Nothing was put in or taken out on this shift.</p>')}</div>
     ${s.waste.length ? ui`<h4 class="sh-h">Waste recorded${s.waste_cost !== undefined ? ' · ' + money(s.waste_cost) : ''}</h4><div class="sh-box">${s.waste.map((w) => row(`${esc(w.name)} <small>${esc(wasteWhy(w))}</small>`, fmtQty(w.qty, w.unit))).join('')}</div>` : ''}
-    ${s.taken_by && s.taken_by.length > 1 ? ui`<h4 class="sh-h">Who took the orders</h4><div class="sh-box">${s.taken_by.map((p) => row(`${esc(p.name)}${p.role === 'waiter' ? ` <small>${tr('waiter')}</small>` : ''} <small>${ui`${p.orders} order${p.orders === 1 ? '' : 's'}`}</small>`, money(p.sales))).join('')}</div>` : ''}
+    ${s.taken_by && s.taken_by.length > 1 ? ui`<h4 class="sh-h">Who took the orders</h4><div class="sh-box">${s.taken_by.map((p) => row(`${esc(p.name)}${p.role === 'waiter' ? ` <small>${tr('attendant')}</small>` : ''} <small>${ui`${p.orders} order${p.orders === 1 ? '' : 's'}`}</small>`, money(p.sales))).join('')}</div>` : ''}
     ${s.top.length ? ui`<h4 class="sh-h">Top items</h4><div class="sh-box">${s.top.map((i) => row(esc(i.name), i.qty + ' ' + tr('sold'))).join('')}</div>` : ''}`,
     footer: ui(
       '<button class="btn" data-close>Close</button><button class="btn primary" id="sp">🖨 Print cash-up sheet</button>'

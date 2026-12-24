@@ -80,7 +80,7 @@ async function submitCart() {
   const table = posTable();
   if (pos.phone && !table) return submitPickupOrder(payload);
   if (table) return submitTableOrder(payload, table);
-  if (isWaiter()) throw new Error(tr('Choose the table this order is for'));
+  if (isWaiter()) throw new Error(tr('Choose the room this order is for'));
   const total = cartTotals().total;
   payModal(total, payload, finishCounterSale);
 }

@@ -5,7 +5,7 @@ const staffDrinks = (() => {
   const allowance = rule => rule.days === 1 ? ui`${rule.qty} per day` : ui`${rule.qty} every ${rule.days} days`;
   const options = rows => rows.map(r => `<option value="${r.id}">${esc(r.name)}</option>`).join('');
   const roleLabel = role => role.name ? ui`Everyone in ${role.name}` : tr({
-    owner: 'All owners', admin: 'All managers', cashier: 'All cashiers', waiter: 'All waiters',
+    owner: 'All owners', admin: 'All managers', cashier: 'All cashiers', waiter: 'All attendants',
     staff: 'All employees with the Employee role',
   }[role.key]);
   const targetLabel = (data, rule) => rule.role ? roleLabel(data.roles.find(r => r.key === rule.role))
@@ -25,7 +25,7 @@ const staffDrinks = (() => {
           <button class="btn small" data-edit="${r.id}">${tr('Edit')}</button>
           <button class="btn small danger" data-remove="${r.id}">${tr('Remove')}</button>
         </div></td></tr>`).join('')}</tbody></table></div>
-      ${data.rules.length ? '' : ui('<p class="muted">Add an allowance to show Free drinks on the POS.</p>')}
+      ${data.rules.length ? '' : ui('<p class="muted">Add an allowance to show Free drinks on Quick sale.</p>')}
       ${data.recent.length ? ui`<h3 style="margin-top:20px">Recent free drinks</h3>
         <div class="tbl-wrap"><table><thead><tr><th>Time</th><th>Employee</th><th>Drink</th><th>Quantity</th><th>Recorded by</th></tr></thead>
         <tbody>${data.recent.map(r => `<tr><td>${esc(fmtDT(r.created_at))}</td><td>${esc(r.employee)}</td><td>${esc(r.drink)}</td>

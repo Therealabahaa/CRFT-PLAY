@@ -26,7 +26,7 @@ const payRoleName = (r) =>
         : r === 'owner'
           ? 'Owner'
           : r === 'waiter'
-            ? 'Waiter'
+            ? 'Attendant'
             : 'Cashier'
   );
 // the kinds of pay lines (Bonus, Salary advance…) and a drink's "(20% off)" come from the server in English: shown in the app's language

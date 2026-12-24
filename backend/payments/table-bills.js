@@ -75,8 +75,8 @@ module.exports = function tableBills({
       const want = Array.isArray(body.order_ids) && body.order_ids.length ? body.order_ids.map(Number) : open;
       for (const oid of want)
         if (!open.includes(oid))
-          throw new HttpError(409, messageText('The bill changed — open the table again'), { changed: [] });
-      if (!want.length) throw new HttpError(400, messageText('This table has nothing to pay'));
+          throw new HttpError(409, messageText('The bill changed — open the room again'), { changed: [] });
+      if (!want.length) throw new HttpError(400, messageText('This room has nothing to pay'));
       checkSeen(want, body.seen);
       return { open, want };
     };

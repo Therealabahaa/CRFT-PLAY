@@ -50,13 +50,13 @@ module.exports = function placement({
       if (b.table_id) {
         // 🍽 sent to a table: made now, paid when the table asks for the bill (Tables screen)
         if (settings.tables_on !== '1')
-          throw new HttpError(400, messageText('Table service is switched off (Settings → Sales → Tables)'));
+          throw new HttpError(400, messageText('Room service is switched off (Settings → Sales → Rooms)'));
         if (!db.prepare('SELECT 1 FROM cafe_tables WHERE id = ? AND active = 1').get(Number(b.table_id)))
-          throw new HttpError(400, messageText('Unknown table'));
+          throw new HttpError(400, messageText('Unknown room'));
         if (b.account_id || b.pay)
           throw new HttpError(
             400,
-            messageText('A table order is an in-room order, paid when the table asks for the bill')
+            messageText('A room order is an in-room order, paid when the room asks for the bill')
           );
         tableId = Number(b.table_id);
         type = 'dine_in';
@@ -119,9 +119,9 @@ module.exports = function placement({
     if (!waitersOn())
       throw new HttpError(
         403,
-        messageText('Waiters with tablets are switched off (Settings → Sales → Service)')
+        messageText('Attendants with tablets are switched off (Settings → Sales → Service)')
       );
-    if (!b.table_id) throw new HttpError(400, messageText('Choose the table this order is for'));
+    if (!b.table_id) throw new HttpError(400, messageText('Choose the room this order is for'));
     return {
       type: 'dine_in',
       table_id: b.table_id,

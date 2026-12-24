@@ -22,7 +22,7 @@ async function onlineCard(card) {
   const live = o.on && o.slug && o.published,
     needsLine = t.orders_on || t.on;
   card.innerHTML = ui`<h3 style="margin-bottom:6px">🌐 Online menu, phone orders &amp; order tracking — crft.live/m/…</h3>
-    <p class="muted" style="font-size:13px;margin:0 0 10px">One QR for your tables and counter. Customers open it on their own mobile data — <b>no lounge Wi-Fi needed</b> — and see your menu with today’s prices and sold-out items. They can order from it, and the QR on their receipt shows their order: <b>received → being made → ready</b>. It needs internet on this PC: without it, the menu still shows, but ordering and tracking pause.</p>
+    <p class="muted" style="font-size:13px;margin:0 0 10px">One QR for your rooms and counter. Customers open it on their own mobile data — <b>no lounge Wi-Fi needed</b> — and see your menu with today’s prices and sold-out items. They can order from it, and the QR on their receipt shows their order: <b>received → being made → ready</b>. It needs internet on this PC: without it, the menu still shows, but ordering and tracking pause.</p>
     <label class="check" style="margin-bottom:10px"><input type="checkbox" id="om-on" ${o.on ? 'checked' : ''}> <b>Put my menu online</b></label>
     <div class="field"><label>Address</label>
       <div class="row" style="gap:6px;align-items:center;flex-wrap:wrap" dir="ltr"><span class="muted">crft.live/m/</span><input id="om-slug" value="${esc(suggest)}" maxlength="40" placeholder="my-lounge" style="max-width:220px" autocomplete="off" spellcheck="false"><button class="btn small" id="om-save" type="button">Save</button></div>

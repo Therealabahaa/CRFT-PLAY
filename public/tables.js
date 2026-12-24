@@ -12,13 +12,13 @@ const tableAge = (since) => {
 };
 
 views.tables = {
-  title: tr('Tables'),
+  title: tr('Rooms'),
   icon: '🎮',
   roles: ['cashier', 'waiter'],
   hidden: () => !tablesOn(),
   async render(el) {
-    el.innerHTML = ui`<div class="page-head"><div><h2>🎮 Tables</h2><div class="muted" id="tb-sum"></div></div>
-      ${hasPerm('settings') ? ui('<button class="btn" id="tb-manage">⚙️ Set up tables</button>') : ''}</div><div id="tb-grid"><div class="empty">Loading…</div></div>`;
+    el.innerHTML = ui`<div class="page-head"><div><h2>🎮 Rooms</h2><div class="muted" id="tb-sum"></div></div>
+      ${hasPerm('settings') ? ui('<button class="btn" id="tb-manage">⚙️ Set up rooms</button>') : ''}</div><div id="tb-grid"><div class="empty">Loading…</div></div>`;
     if ($('#tb-manage', el)) $('#tb-manage', el).onclick = () => roomSetup.open();
     $('#tb-grid', el).onclick = (e) => {
       const c = e.target.closest('[data-table]');
@@ -45,7 +45,7 @@ views.tables = {
     const list = state.tables || [],
       busy = list.filter((t) => t.open_orders);
     $('#tb-sum').innerHTML = list.length
-      ? ui`${busy.length} of ${list.length} tables have a bill${busy.length ? ui` · ${money(busy.reduce((a, t) => a + t.total, 0))} still to collect` : ''}`
+      ? ui`${busy.length} of ${list.length} rooms have a bill${busy.length ? ui` · ${money(busy.reduce((a, t) => a + t.total, 0))} still to collect` : ''}`
       : '';
     box.innerHTML = list.length
       ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px">${list
@@ -62,7 +62,7 @@ views.tables = {
         }</button>`
           )
           .join('')}</div>`
-      : ui`<div class="card empty"><b>No tables yet.</b><br>${hasPerm('settings') ? ui('Press <b>⚙️ Set up tables</b> to add them.') : tr('Ask the manager to set up the tables.')}</div>`;
+      : ui`<div class="card empty"><b>No rooms yet.</b><br>${hasPerm('settings') ? ui('Press <b>⚙️ Set up rooms</b> to add them.') : tr('Ask the manager to set up the rooms.')}</div>`;
   },
 };
 
@@ -80,11 +80,11 @@ async function tableModal(id, notice = '') {
     ${loungeUI.panel(t)}
     ${notice ? `<div class="existing" role="alert" style="border:2px solid var(--maroon);margin:0 0 12px">⚠ ${esc(notice)}</div>` : ''}
     <div class="row wrap spread" style="margin-bottom:12px"><div><span style="font-size:30px;font-weight:800;color:${t.orders.length ? 'var(--bad)' : 'var(--ok)'}">${t.orders.length ? money(t.total) : t.room?.session ? '' : tr('Free')}</span>${t.orders.length ? ` <span class="muted">${ui`${t.orders.length} order${t.orders.length > 1 ? 's' : ''}`} · ${tableAge(t.orders[0].created_at)}</span>` : ''}</div>
-      <div class="row wrap">${t.orders.length && cashier ? ui('<button class="btn" id="tm-bill">🖨 Print bill</button>') : ''}${t.orders.length && able('move_tables') ? ui('<button class="btn" id="tm-move">↔ Move table</button>') : ''}${draft ? ui`<button class="btn" id="tm-add">📝 Continue the unsent order (${draft})</button>` : ui('<button class="btn" id="tm-add">＋ Add order</button>')}</div></div>
+      <div class="row wrap">${t.orders.length && cashier ? ui('<button class="btn" id="tm-bill">🖨 Print bill</button>') : ''}${t.orders.length && able('move_tables') ? ui('<button class="btn" id="tm-move">↔ Move room</button>') : ''}${draft ? ui`<button class="btn" id="tm-add">📝 Continue the unsent order (${draft})</button>` : ui('<button class="btn" id="tm-add">＋ Add order</button>')}</div></div>
     ${
       t.orders.length
         ? ui`${cashier ? ui('<p class="muted" style="margin:0 0 6px;font-size:13px">Tick the orders being paid now (untick to pay some separately).</p>') : ''}
-      <div class="tbl-wrap"><table><thead><tr>${cashier ? `<th style="width:34px"><input type="checkbox" id="tm-all" checked aria-label="${esc(tr('Pay all orders of this table'))}"></th>` : ''}<th>Order</th><th>Time</th><th>Taken by</th><th>Items</th><th class="right">Price</th></tr></thead><tbody>
+      <div class="tbl-wrap"><table><thead><tr>${cashier ? `<th style="width:34px"><input type="checkbox" id="tm-all" checked aria-label="${esc(tr('Pay all orders of this room'))}"></th>` : ''}<th>Order</th><th>Time</th><th>Taken by</th><th>Items</th><th class="right">Price</th></tr></thead><tbody>
       ${t.orders
         .map(
           (
@@ -95,7 +95,7 @@ async function tableModal(id, notice = '') {
         .join('')}</tbody></table></div>
       ${cashier ? '<div id="tm-paying" class="existing" style="margin-top:12px"></div>' : ui('<p class="muted" style="margin:10px 0 0;font-size:13px">The cashier prints the bill and takes the payment.</p>')}`
         : ui(
-            '<div class="empty" style="padding:14px">No open orders. Press <b>＋ Add order</b> to start one for this table.</div>'
+            '<div class="empty" style="padding:14px">No open orders. Press <b>＋ Add order</b> to start one for this room.</div>'
           )
     }`,
     footer:
@@ -158,7 +158,7 @@ async function tableAddOrder(t) {
   if (pos.edit || pos.phone) {
     if (
       !(await confirmBox(
-        tr('The POS is busy with another order. Empty it and start an order for this table?'),
+        tr('Quick sale is busy with another order. Empty it and start an order for this room?'),
         tr('Start')
       ))
     )
@@ -173,7 +173,7 @@ async function tableAddOrder(t) {
         const m = modal({
           title: ui`Order on the screen — ${esc(t.name)}`,
           onClose: () => res(v),
-          body: ui`<p style="margin:0">The POS has an order that has not been sent or paid (${n} item${n > 1 ? 's' : ''}, no table).</p>`,
+          body: ui`<p style="margin:0">Quick sale has an order that has not been sent or paid (${n} item${n > 1 ? 's' : ''}, no room).</p>`,
           footer: ui`<button class="btn" data-close>Cancel</button><button class="btn" id="dr-keep">Keep it aside, start ${esc(t.name)} empty</button><button class="btn primary" id="dr-move">Move it to ${esc(t.name)}</button>`,
         });
         $('#dr-keep', m.el).onclick = () => {

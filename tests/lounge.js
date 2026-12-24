@@ -487,18 +487,24 @@ test('customers: saved when a room starts, found by name or number, or left out'
   for (const sort of ['visits', 'hours', 'spent']) assert.equal((await call('GET', '/api/reports/customers?sort=' + sort)).customers[0].name, 'Omar');
   // whoever starts rooms may look customers up there; the quick sale lookup stays the cashier's
   const u = await call('POST', '/api/users', { name: 'Samy', role: 'waiter', pin: '5678' }), attendant = await login(u.id, '5678');
+  assert.equal((await attendant('GET', '/api/me')).user.title, 'attendant', 'the name badge never says waiter');
   assert.equal((await attendant('POST', '/api/pos/customer-match', { room: true, query: 'omar' })).matches.length, 1);
   await attendant('POST', '/api/pos/customer-match', { query: 'omar' }, 403);
   await call('PUT', '/api/permissions', { roles: { waiter: { rooms_clock: false } } });
   await attendant('POST', '/api/pos/customer-match', { room: true, query: 'omar' }, 403);
 });
 
-test('the words of a lounge', () => {
-  const { words } = require('../public/i18n.js');
-  assert.equal(words('Finish the order in the POS first', 'en', 'lounge'), 'Finish the order in Quick sale first');
-  assert.equal(words('The POS is busy. A waiter’s tablet', 'en', 'lounge'), 'Quick sale is busy. An attendant’s tablet');
-  assert.equal(words('الكاشير والويتر · نقطة البيع', 'ar', 'lounge'), 'الكاشير وعامل الصالة · البيع السريع');
-  const code = '<input name="waiters_on"><div id="waiter-count"></div><option value="waiter">';
-  assert.equal(words(code, 'en', 'lounge'), code, 'the page’s own code is never reworded');
-  assert.equal(words('The POS and the waiter', 'en', 'cafe'), 'The POS and the waiter');
+test('the words of a lounge are in the code itself: no café word is left to show', () => {
+  const root = path.join(__dirname, '..'), arabicWords = require('../public/ar.js');
+  const english = /\b(?:tables?|waiters?|baristas?|cafés?|POS)\b/i, arabic = /ترابيز|طاول|ويتر|جرسون|باريستا|كافيه|مقهى|نقطة البيع|شاشة البيع/;
+  const old = new Set(['Waiter tablets are switched off']); // kept for sign-ins saved before
+  for (const [key, value] of Object.entries(arabicWords)) {
+    if (!old.has(key)) assert.doesNotMatch(key.replace(/crft Café/g, ''), english);
+    assert.doesNotMatch(value, arabic);
+  }
+  // what is written straight into tr('…'), ui('…') and messageText('…'), markup left out
+  const files = ['server.js', ...['public', 'backend'].flatMap(d => fs.readdirSync(path.join(root, d), { recursive: true }).filter(f => f.endsWith('.js') && !/(^|[\\/])(ar|i18n)\.js$/.test(f)).map(f => path.join(d, f)))];
+  assert.ok(files.length > 100);
+  for (const f of files) for (const m of fs.readFileSync(path.join(root, f), 'utf8').matchAll(/\b(?:tr|ui|messageText)\(?\s*(?:'((?:[^'\\\n]|\\.)*)'|`((?:[^`\\$]|\\.)*))/g))
+    assert.doesNotMatch((m[1] ?? m[2]).replace(/<[^>]*>?/g, ' ').replace(/crft Café/g, ''), english, f);
 });
