@@ -1,7 +1,7 @@
 {
   "name": "playstation-cyber-manager",
   "productName": "crft Play",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "description": "crft Play - rooms, till and management system for PlayStation lounges",
   "author": "crft studios",
   "main": "main.js",
