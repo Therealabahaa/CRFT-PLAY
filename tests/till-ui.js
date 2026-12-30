@@ -94,6 +94,7 @@ async function test() {
     await api('/api/ingredients','POST',{name:'Cup',unit:'pcs',stock:25,cost:3});
     await api('/api/items','POST',{name:'Latte',price:50});
     await api('/api/ingredients','POST',{name:'Roast beans',unit:'g',stock:0,cost:0});
+    await api('/api/suppliers','POST',{name:'Roastery'});
     await api('/api/purchases','POST',{supplier:'Roastery',lines:[{ingredient_id:2,purchase_unit:'Bag',purchase_qty:5,size:2000,total_cost:1400}]});
     await api('/api/items/1/recipe','PUT',{mode:'recipe',lines:[{ingredient_id:2,qty:10}]});
     await api('/api/users','POST',{name:'Ahmed',role:'waiter',pin:'2222'});

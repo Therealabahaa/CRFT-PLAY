@@ -62,6 +62,7 @@ const hashPin = (pin, salt) => crypto.scryptSync(String(pin), salt, 32).toString
 const DEFAULT_SETTINGS = {
   offers_on: '0',
   monthly_expenses_on:'0', spread_expenses_on:'0',
+  count_profit: '0',   // what the last stock count answered: '1' = its differences go into the profit (Inventory → Count stock)
   cafe_name: 'My lounge', language: 'en', currency: 'EGP', transfer_label: 'Bank transfer / wallet', waste_alert_min: '100', tax_rate: '0', address: '', phone: '',
   receipt_logo: '',    // the lounge's own logo for the slips, set in Settings → Business: a black-and-white PNG data: URL made by the page, or '' for none
   receipt_footer: 'Thank you for visiting!', loyalty_earn: '1', loyalty_value: '0.05', qr_ordering: '0',
@@ -508,6 +509,15 @@ const {
   range: query => range(query), // report helpers are initialized later
 });
 route('GET', '/api/inventory/expiry', [], expiringLots);
+const { previousPrice, rises: priceRises, affected: itemsAffected } = require('./backend/inventory/price-changes')({ db, roundMoney, useCost, itemSizes, sizeQty });
+// the pages of the Inventory screen: the figures on top, what to buy, deliveries, prices, what the counts found and what was wasted
+const inventoryPages = require('./backend/operations/inventory-pages')({ db, roundMoney, q4, inDays, isStocked, previousPrice });
+route('GET', '/api/inventory/overview', [], inventoryPages.overview);
+route('GET', '/api/inventory/to-buy', [], ctx => inventoryPages.toBuy(ctx));
+route('GET', '/api/inventory/deliveries', [], ctx => inventoryPages.deliveries(ctx));
+route('GET', '/api/inventory/prices', [], inventoryPages.prices);
+route('GET', '/api/inventory/counted', [], ctx => inventoryPages.counted(ctx));
+route('GET', '/api/inventory/wasted', [], ctx => inventoryPages.wasted(ctx));
 route('GET', '/api/items/:id/photo', [], itemPhoto);
 route('POST', '/api/items', [], ({ body, user }) => {
   const id = tx(()=>createProduct(body,user));
@@ -556,9 +566,20 @@ if (!db.prepare("SELECT 1 FROM pragma_table_info('shift_moves') WHERE name='is_r
   db.exec("UPDATE shift_moves SET is_refund=1 WHERE amount<0 AND expense_id IS NULL AND reason GLOB 'Refund of order #[0-9]*'");
 });
 route('POST', '/api/purchases/:id/from-drawer', [], ctx => movePurchaseToDrawer(ctx));
-// what is owed to suppliers (purchases received on account and not paid yet), grouped by supplier
-route('GET', '/api/payables', [], () => supplierBalances());
+// a delivery typed wrong, or that never came: corrected or taken out as if it had been right from the start (backend/inventory/delivery-fixes.js)
+route('GET', '/api/purchases/:id', [], ctx => deliveryDetails(ctx));
+route('PUT', '/api/purchases/:id', [], ctx => correctDelivery(ctx));
+route('POST', '/api/purchases/:id/remove', [], ctx => removeDelivery(ctx));
+// what is owed to suppliers (deliveries received on account and not paid yet), grouped by supplier, and the last payments to them
+route('GET', '/api/payables', [], () => ({ ...supplierBalances(), payments: supplierPayments() }));
 route('POST', '/api/payables/pay', [], ctx => paySuppliers(ctx));
+route('POST', '/api/payables/undo', [], ctx => undoSupplierPayment(ctx));
+// the suppliers' accounts: a delivery names one of them (backend/finance/suppliers.js)
+route('GET', '/api/suppliers', [], () => suppliers.list());
+route('GET', '/api/suppliers/:id', [], ctx => suppliers.account(ctx));
+route('POST', '/api/suppliers', [], ctx => suppliers.create(ctx));
+route('PUT', '/api/suppliers/:id', [], ctx => suppliers.edit(ctx));
+route('DELETE', '/api/suppliers/:id', [], ctx => suppliers.remove(ctx));
 route('GET', '/api/purchases', [], purchaseHistory);
 
 // Waste — cashiers record it from their Shift screen. It creates a negative movement with reason, time, who recorded it, and the SHIFT it
@@ -701,7 +722,7 @@ route('GET', '/api/shifts/:id', [], ({ params, user }) => ownShift(Number(params
 const accountRow = id => { const a = db.prepare('SELECT * FROM accounts WHERE id = ?').get(Number(id)); if (!a) throw new HttpError(404, messageText('Tab not found')); return a; };
 const OPEN_TAB = `o.account_id IS NOT NULL AND o.payment_status = 'unpaid' AND o.status != 'cancelled'`;
 const {
-  accountBalances, accountHistory, expenseHistory, supplierBalances, moneyOffset, moneyFlows, moneyPosition,
+  accountBalances, accountHistory, expenseHistory, supplierBalances, supplierPayments, moneyOffset, moneyFlows, moneyPosition,
 } = require('./backend/reports/balances')({
   db, roundMoney, inDays, OWED, OPEN_TAB, accountRow,
 });
@@ -1012,13 +1033,13 @@ const AR_REMAKE = { wrong_order: 'طلب خطأ', spilled: 'انسكب / وقع'
 const AR_EXPENSE = { Ingredients: 'مكونات', Rent: 'إيجار', Salaries: 'مرتبات', Utilities: 'كهرباء ومياه', Equipment: 'معدات', Maintenance: 'صيانة', Marketing: 'تسويق', Other: 'أخرى' };
 const AR_METHOD = { instapay: 'InstaPay', vodafone: 'Vodafone Cash', cash: 'كاش', card: 'بطاقة', get other() { return getSettings().transfer_label; }, transfer: 'تحويل', bank: 'بنك / أونلاين', mixed: 'دفع مقسّم' };
 // Owner alerts and the owners' bot go through ONE Telegram bot (made with @BotFather) to one chat: the owner's own chat or the owners' group.
-// shift_pdf: the full shift report follows as a PDF when a shift closes.
-const WA_DEFAULT = { provider: 'telegram', telegram_token: '', telegram_chat: '', low_stock: true, important: true, discounts: true, daily: true, commands: true, changes: true, shift_pdf: true };
+// shift_pdf: the full shift report follows as a PDF when a shift closes. price_up: something was bought at a higher price than the time before.
+const WA_DEFAULT = { provider: 'telegram', telegram_token: '', telegram_chat: '', low_stock: true, important: true, discounts: true, daily: true, commands: true, changes: true, shift_pdf: true, price_up: true };
 const waReady = cfg => !!(cfg.telegram_token && cfg.telegram_chat) && planAllows('max'); // the Telegram bot and alerts are in Max
 function waConfig() {
   let c = {}; try { c = JSON.parse(db.prepare(`SELECT value FROM settings WHERE key = 'wa_config'`).get()?.value || '{}'); } catch { /* use the defaults */ }
   return { ...WA_DEFAULT, telegram_token: c.telegram_token || '', telegram_chat: c.telegram_chat || '', low_stock: c.low_stock !== false, important: c.important !== false, discounts: c.discounts !== false, daily: c.daily !== false,
-    commands: c.commands !== false, changes: c.changes !== false, shift_pdf: c.shift_pdf !== false, provider: 'telegram' };
+    commands: c.commands !== false, changes: c.changes !== false, shift_pdf: c.shift_pdf !== false, price_up: c.price_up !== false, provider: 'telegram' };
 }
 // ✈️ the Telegram bot and the owners' alerts live in telegram.js (set up just below). These stand-ins are used all over crft Play; an alert
 // raised in the moment before telegram.js is ready (while crft Play starts) is kept and sent as soon as it is.
@@ -1092,18 +1113,28 @@ bookings = require('./backend/lounge/bookings')({
   db, tx, route, broadcast, getSettings, planAllows, waNotify, waWhen, guestBase: () => phone.guestBase(), publicMenu: () => phone.publicMenu(),
 });
 const { createIngredientCategory, editIngredientCategory, deleteIngredientCategory, createIngredient, editIngredient, deleteIngredient, configureBatch, updateTracking, produceBatch } = require('./backend/inventory/ingredients')({
-  db, str, HttpError, messageText, broadcast, tx, num, round2, moveStock, waNotify, arQ, waWhen, ing,
+  db, str, HttpError, messageText, broadcast, tx, num, round2, roundMoney, moveStock, waNotify, arQ, waWhen, ing,
   usedInRecipes, q4, activeIng, stockMode, realUses, applyAverageCost, stockWarnings,
+  recordPurchase: (...a) => recordPurchase(...a), announceDelivery: (...a) => announceDelivery(...a),
 });
-const { payMethod, drawerOut, purchaseNames, movePurchaseToDrawer, paySuppliers, recordExpense, removeExpense, reconcileBalances } = require('./backend/finance/settlements')({
+const { moneyFrom, drawerOut, purchaseNames, movePurchaseToDrawer, paySuppliers, undoSupplierPayment, recordExpense, removeExpense, reconcileBalances } = require('./backend/finance/settlements')({
   db, tx, currentShift, HttpError, messageText, roundMoney, str, num, waNotify, arMoney, waWhen, broadcast,
   expenseBook, AR_EXPENSE, moneyFlows,
-  moneyOffset, moneyPosition,
+  moneyOffset, moneyPosition, validMethods, paymentNames, AR_METHOD,
 });
-const { receivePurchase, recordWaste, adjustInventory, countInventory, correctOpeningStock, reconcileInventory, recordPurchase } = require('./backend/inventory/stock')({
+const suppliers = require('./backend/finance/suppliers')({ db, tx, str, HttpError, messageText, roundMoney, broadcast });
+const { supplierName } = suppliers;
+const { receivePurchase, recordWaste, adjustInventory, countInventory, correctOpeningStock, reconcileInventory, recordPurchase, announceDelivery, purchaseLine } = require('./backend/inventory/stock')({
   db, tx, broadcast, waNotify, arQ, arMoney, waWhen, HttpError, messageText, str, activeIng, isTracked, num, q4,
-  roundMoney, applyAverageCost, moveStock, payMethod, drawerOut, purchaseNames, currentShift, WASTE_CATS,
+  roundMoney, applyAverageCost, moveStock, moneyFrom, drawerOut, purchaseNames, currentShift, WASTE_CATS,
   getSettings, AR_WASTE, stockWarnings, ADJUST_CATS, isStocked, ing, fmtQ, stockAlert, driftRows,
+  priceRises, itemsAffected, logError, supplierName,
+});
+const keepCounted = require('./backend/finance/counted-money')({ db, roundMoney, moneyPosition });
+const { deliveryDetails, removeDelivery, correctDelivery } = require('./backend/inventory/delivery-fixes')({
+  db, tx, q4, str, HttpError, messageText, roundMoney, ing, isTracked, isStocked, stockAlert, previousPrice,
+  purchaseLine, moneyFrom, drawerOut, currentShift, purchaseNames, moneyPosition, keepCounted, AR_METHOD, paymentNames, supplierName,
+  waNotify, arMoney, arQ, waWhen, broadcast,
 });
 const { saveRecipe, setProductRecipe, setReadyStock, saveReadyStock } = require('./backend/inventory/product-stock')({
   db, tx, num, HttpError, messageText, itemSizes, q4, sizeQty, broadcast, recordPurchase, moveStock,
@@ -1131,7 +1162,7 @@ global.kurCloseDb = () => {
   try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); db.close(); } catch (e) { logError('closing the database', e); }
 };
 const broughtOver = require('./backend/lounge/old-play')({ db, tx, DATA_DIR, logError, roundMoney, q4, KINDS: lounge.KINDS }); // the first start on a PC that had crft Play 1
-if (broughtOver) console.log('crft Play 1:', JSON.stringify(broughtOver));
+if (broughtOver) { console.log('crft Play 1:', JSON.stringify(broughtOver)); suppliers.adopt(); } // the suppliers on its deliveries get an account too
 try { makeBackup(); } catch { /* already logged */ }
 syncStaffTabs();
 setInterval(() => { try { makeBackup(); } catch { /* already logged */ } }, 60 * 60 * 1000).unref();

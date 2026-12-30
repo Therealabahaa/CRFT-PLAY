@@ -95,7 +95,7 @@ function drawReport() {
     );
   }
   function profitReport() {
-    const costChip = deltaChip(c.cogs, p.cogs, false),
+    const costChip = deltaChip(SalesBreakdown.goods(c), SalesBreakdown.goods(p), false),
       labChip = ptsChip(c.labour_pct, p.labour_pct, hasPrev && p.labour > 0 && c.labour > 0);
 
     /* profit & loss: from what the items were worth, down to what is left */
@@ -128,7 +128,7 @@ function drawReport() {
     ${watch('💵', tr('Drawer'), c.shifts_closed ? (!c.cash_short && !c.cash_over ? tr('✓ Balanced') : `${c.cash_short ? tr('Short ') + esc(repFmt(-c.cash_short)) : ''}${c.cash_short && c.cash_over ? ' · ' : ''}${c.cash_over ? tr('Over ') + esc(repFmt(c.cash_over)) : ''}`) : ui('<span class="muted">no shifts closed</span>'), c.cash_short ? 'bad' : '')}
     <p class="muted rp-note">${say('Discounts and refunds already reduce sales. Waste is deducted from gross profit. Drawer differences are shown separately.', 'تُخصم الخصومات والمرتجعات من المبيعات بالفعل. يخصم الهالك من إجمالي الربح. تظهر فروق الدرج بشكل مستقل.')}</p></div>`;
 
-    return `<div class="rp-grid">${profitTile(r)}${tile(tr('Gross profit'), `<span style="color:${c.gross < 0 ? 'var(--bad)' : 'inherit'}">${c.gross < 0 ? '−' : ''}${esc(repFmt(Math.abs(c.gross)))}</span>`, deltaChip(c.gross, p.gross), c.missing_costs ? tr('Some item costs are missing. Profit may be overstated.') : t('after the cost of drinks', 'بعد تكلفة المشروبات') + (c.sales > 0 ? ' · ' + c.gross_pct + tr('% of sales') : ''))}${tile(t('Cost of drinks & snacks', 'تكلفة المشروبات والسناكس'), esc(repFmt(c.cogs)), costChip, c.missing_costs ? tr('Some item costs are missing') : c.drinks > 0 ? pct(c.cogs, c.drinks) + t('% of their sales', '% من مبيعاتها') : '')}
+    return `<div class="rp-grid">${profitTile(r)}${tile(tr('Gross profit'), `<span style="color:${c.gross < 0 ? 'var(--bad)' : 'inherit'}">${c.gross < 0 ? '−' : ''}${esc(repFmt(Math.abs(c.gross)))}</span>`, deltaChip(c.gross, p.gross), c.missing_costs ? tr('Some item costs are missing. Profit may be overstated.') : t('after the cost of drinks', 'بعد تكلفة المشروبات') + (c.variance ? t(' and the stock count', ' وفرق الجرد') : '') + (c.sales > 0 ? ' · ' + c.gross_pct + tr('% of sales') : ''))}${tile(t('Cost of drinks & snacks', 'تكلفة المشروبات والسناكس'), esc(repFmt(SalesBreakdown.goods(c))), costChip, c.missing_costs ? tr('Some item costs are missing') : c.drinks > 0 ? pct(SalesBreakdown.goods(c), c.drinks) + t('% of their sales', '% من مبيعاتها') : '')}
       ${tile(tr('Wages'), c.labour > 0 ? c.labour_pct + '%' : '—', labChip, c.labour > 0 ? ui`of sales · ${esc(repFmt(c.labour))} paid` : tr('no wages paid in this period'))}</div>
       <div class="rp-two even"><div class="rp-stack">${plCard}${expCard}</div>${leakCard}</div>
       ${breakdown(t('Discounts, changes and monthly bills', 'الخصومات والتعديلات والفواتير الشهرية'), 'discounts', 'changes', 'monthly')}`;

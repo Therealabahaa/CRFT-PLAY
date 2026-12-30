@@ -47,7 +47,7 @@ module.exports = function bundles() {
   const PLAN_ROUTES = [
     [
       'pro',
-      /^\/api\/(reservations|booking-requests|inventory|ingredients|ing-categories|purchases|waste-items|payables|recipe-book|reports|expenses|money|attendance|clock|payroll|customers)(\/|$)|^\/api\/items\/\d+\/(recipe|ready)$/,
+      /^\/api\/(reservations|booking-requests|inventory|ingredients|ing-categories|purchases|suppliers|waste-items|payables|recipe-book|reports|expenses|money|attendance|clock|payroll|customers)(\/|$)|^\/api\/items\/\d+\/(recipe|ready)$/,
     ],
     ['max', /^\/api\/(online-menu|telegram|whatsapp|track-info|phone-orders)(\/|$)/],
   ];

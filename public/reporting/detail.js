@@ -258,7 +258,7 @@ function reportDetails(d) {
             dd(e.date),
             esc(ExpenseUI.heading(e)),
             esc(e.note || ''),
-            esc(ExpenseUI.source(e.method)),
+            esc(ExpenseUI.source(e.method, e.paid_with)),
             esc(e.staff || ExpenseUI.missing()) +
               '<br><small>' +
               esc(ExpenseUI.stamp(e.recorded_at)) +
@@ -280,7 +280,7 @@ function reportDetails(d) {
           dd(p.date),
           esc(p.supplier || '—'),
           esc(p.items || ''),
-          p.paid ? tr('Paid') : ui('<b>Owed to supplier</b>'),
+          p.paid || p.owed < p.total_cost ? supplierPaid(p) : ui('<b>Owed to supplier</b>'),
           [m(p.total_cost)],
         ])
       ),

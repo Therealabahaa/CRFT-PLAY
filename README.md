@@ -16,6 +16,15 @@ Rooms, till and management for **PlayStation lounges**: timed rooms, packages an
 - **Stopping the clock puts the playtime on the bill as an order.** From there paying, splitting, tabs, refunds, receipts, shifts and reports are the same as for any order.
 - Settings → **Rooms & time**: rooms, packages, rounding, least time charged, free minutes, the sound and online booking.
 
+## 🎮 The PlayStations go on and off by themselves (Settings → PlayStation control)
+Off by default, for lounges whose PlayStations are not on the network. Turn it on, then press **Link** next to each PS4 or PS5 room, once: sign in with the account on that PlayStation, choose it from the ones found on the network, and type the 8 numbers it shows (the window says where to find them on a PS4 and on a PS5). Any number of PlayStations.
+
+- **Starting** a room turns its PlayStation on. **Pausing** or **stopping** turns it off (rest mode). Moving a room turns the old one off and the new one on.
+- With a set time or a package, the till warns 5 minutes before the end. When the time is up the PlayStation goes off by itself; adding time turns it back on.
+- A PlayStation that is on in a room with no clock is turned off, and the till says so.
+- One that doesn't answer never holds up the clock or the bill: the till shows which one, with a button to try again.
+- Each PlayStation needs *Remote Play* and, in its rest mode settings, **Stay Connected to the Internet** and **Enable Turning On from Network**; the link window lists them. A network cable is safer than Wi-Fi.
+
 ## Screens
 | Screen | What it does |
 |---|---|
@@ -28,7 +37,7 @@ Rooms, till and management for **PlayStation lounges**: timed rooms, packages an
 | Sales | Every order, filtered by Room or Quick sale, payment method and dates. Cashiers see only the open shift |
 | Tabs | Take now, pay later. Staff have a tab automatically; pay it in full, by item or by amount |
 | Menu | Categories, items, sizes, add-ons, prices, recipes and scheduled offers |
-| Inventory | Stock, recipes, supplier bills and history. See below |
+| Inventory | Stock, what to buy, deliveries, suppliers' accounts, counts, waste, recipes and history. See below |
 | Customers | Everyone saved from a room, a booking or a sale: visits, hours played, money spent |
 | Reports | See below |
 | Expenses | Payments, cash out and monthly bills. See below |
@@ -88,11 +97,15 @@ Choose **Expenses** and a month to see payments from the owner, bank and cash dr
 ## Inventory
 Stock is a **ledger**: every change is a movement (type, quantity, reason, user, reference, balance after) in `inventory_log`. Movements are never edited or deleted — mistakes are fixed with new movements. The stock number on each item is just the running total of its movements, and the *Stock trace* report checks that they agree.
 
+- **Pages:** *Stock* (what you have, with each item's average price; what to buy, by supplier, ready to print, copy or receive) · *Purchases* (deliveries, bills to pay, the suppliers and their accounts, how each price moved) · *Counts and waste* (each count and what it was worth, waste by item and reason, where the stock went) · *Recipes and costs* · *History*. The figures on top of Stock open the page behind them.
 - **Items** have a base unit (g, ml, pcs) and a separate *purchase unit* (1 Bag = 1 kg). Disabling keeps history; items with history can't be deleted; the base unit can't change once there are movements.
 - **Products** are one of: *Made from ingredients* (a recipe), *Bought ready to sell* (a can of Pepsi — it owns its own stock and cost, is tagged "ready-made" in Stock, and is never offered as an ingredient). Ready-made products are set up from the Menu; ingredients from Inventory → Stock. A sale automatically creates one `sale` movement per ingredient, linked to the order. Cancelling/refunding adds `sale_reversal` movements (only for what's still outstanding, so it can never double-restore). Editing a recipe affects future sales only.
 - **Insufficient stock:** the sale still goes through, stock goes negative, and management is alerted (toast, dashboard). Turn on *Settings → Products & inventory → Refuse sales when product or ingredient stock runs out* to block instead.
-- **Purchases:** enter quantity × size × total cost; stock increases in base units and the item's cost is updated by **weighted average**: `new cost = (stock on hand × old cost + purchase cost) ÷ (stock on hand + purchased qty)`. Negative stock counts as 0 on hand.
-- **Buying on account (pay later):** in *Receive delivery* choose **🗓 Pay later**, type the supplier. The stock and its cost go in at once, but no expense is recorded and the amount shows as owed under **Inventory → Bills to pay** (grouped by supplier, also under *Keep an eye on* in Reports). At the end of the month tick the bills you are paying, choose cash or transfer, and it is recorded as an ingredients expense that day. The owners get a message when you receive on account and when you pay.
+- **Purchases:** enter quantity × size × total cost; stock increases in base units and the item's **average price** follows: `new cost = (stock on hand × old cost + purchase cost) ÷ (stock on hand + purchased qty)`. Negative stock counts as 0 on hand.
+- **Buying on account (pay later):** in *Receive delivery* choose **🗓 Pay later**, then choose the supplier or search for them. The stock and its cost go in at once, but no expense is recorded and the amount shows as owed under **Inventory → Purchases → Bills to pay**. Pay all of it or a part at any time, choose where the money is from, and it is recorded as an expense that day; a payment made by mistake can be undone. The owners get a message when you receive on account and when you pay.
+- **Suppliers:** each supplier has an account under **Inventory → Purchases → Suppliers** (name, phone, note). A delivery names one of these accounts; when it is paid now the supplier is optional. The account shows what you got from them with the last price, what you paid, what you still owe, and every delivery and payment. An account with deliveries can't be deleted, only hidden, once nothing is owed. Supplier names typed before there were accounts get one by themselves.
+- **A delivery entered by mistake:** open it from *Deliveries*, *Bills to pay* or *History*. **Correct** changes its amounts, prices, items, supplier or payment. **Remove** takes it out as if it never came. The stock, the average price, the bill and the money follow; a removed one stays listed with who removed it, when and why.
+- **Stock counts and the profit:** Inventory → **Count stock** shows what each difference is worth at the average price. Tick **Put the difference in the profit** when stock was really used or lost: what is missing becomes a cost and extra raises the profit, on a line of its own in the reports. Leave it unticked when only the number was wrong. The next count starts with your last answer.
 - **Waste** (cashiers may record) · **Adjustments** (reason required) · **Stock Count** (counted − system becomes an adjustment per item).
 - **Prepared batches (sub-recipes):** mark an item as made in-house (e.g. Caramel Syrup = sugar + water), then *Make batch* consumes the components and adds the syrup; recipes use the syrup like any ingredient. Loops are rejected.
 - **Print stock** (Inventory → Stock, manager): a receipt with everything in stock and its worth, or a **count sheet** with a blank box per item to count by hand, then enter the counts with *Count stock*.
@@ -101,7 +114,7 @@ Stock is a **ledger**: every change is a movement (type, quantity, reason, user,
 
 ## Telegram — alerts and the owners' bot (Settings → Telegram)
 One Telegram bot (made free with @BotFather) talks to one chat: the owner's own chat with the bot, or a group with the owners in it (make the bot an **admin** of the group, or it only sees messages starting with "/"). Paste the token, press **Find my chat**, Save, and *Send a test message*. crft Play must be open and online; turn on "Start crft Play by itself" so it comes back after a restart.
-- **Alerts:** an ingredient **runs low** or **runs out** (once per drop), and **important events**: a shift **started** and **ended** (with the cash expected/counted/short/over — followed by the **full shift report as a PDF**), **cash in / out**, **stock bought**, a drink **put on a tab**, an **expense**, an order **refunded or remade**, stock corrections, counts, batches, new items, a **tab paid**, **salary paid**, waste reaching the lounge’s alert amount, and backup failures. Also **a discount someone gave** (for a room: when its clock stops, with who gave it) and **the day's summary** just after midnight: money, playtime and money per room, the same figures as Reports for that day. If crft Play was closed or offline then, it is sent when it is next open (up to a week back; days with nothing are skipped). Each can be switched off.
+- **Alerts:** an ingredient **runs low** or **runs out** (once per drop), and **important events**: a shift **started** and **ended** (with the cash expected/counted/short/over — followed by the **full shift report as a PDF**), **cash in / out**, **stock bought**, a drink **put on a tab**, an **expense**, an order **refunded or remade**, stock corrections, counts, batches, new items, a **tab paid**, **salary paid**, waste reaching the lounge’s alert amount, and backup failures. Also something **bought at a higher price** than last time (5% or more, with the menu items it affects), **a discount someone gave** (for a room: when its clock stops, with who gave it) and **the day's summary** just after midnight: money, playtime and money per room, the same figures as Reports for that day. If crft Play was closed or offline then, it is sent when it is next open (up to a week back; days with nothing are skipped). Each can be switched off.
 - **Questions:** `الأوض` (who is playing now), `مخزون`, `مخزون كله`, `وردية`, `تقرير` (`امبارح / اسبوع / شهر`), and PDF files: `مخزون pdf`, `وردية pdf` (`وردية 12 pdf`), `تقرير pdf`. English: /stock, /shift, /report, /stockpdf, /shiftpdf, /reportpdf.
 - **Changes** (each repeated with ✅ / ❌ buttons, done only on ✅): `سعر` (price), `خلص` / `رجع` (item off / back on the menu), `استلام` (a delivery), `تصحيح` (stock typed wrong), `مصروف` (expense), `خصم` (cashier's max discount). In a group only the group's admins can make changes and only the person who asked can press ✅; changes are recorded with their Telegram name.
 - **Buttons instead of typing:** a keyboard stays under the chat — 🎮 الأوض · 📦 مخزون · 💰 وردية · 📊 تقرير · ✏️ تعديل · 📄 ملفات PDF · ❓ مساعدة (send `/start` or `مساعدة` if it is not showing). **✏️ تعديل** opens buttons for every change: pick the item or ingredient from a list (by category, in pages), then tap a quick amount (price ±5/±10, 1/2/3/5/10 units, discount %) or type the number. The buttons only put together the same command you would type and go through the same ✅ confirmation, admin-only rule and change log. **📊 تقرير** and **📄 ملفات PDF** offer every report and file as buttons.
@@ -167,7 +180,7 @@ Use Node.js 24 and install with `npm ci`. `npm start` runs the desktop app and `
 | Command | What it runs |
 |---|---|
 | `npm test` | The core suites, each in its own process with its own empty data |
-| `npm run test:ui` | Window tests: `settings-home`, `till-ui`, and `lounge-ui` (every screen in English and Arabic, on a PC and a phone) |
+| `npm run test:ui` | Window tests: `settings-home`, `till-ui`, `lounge-ui` (every screen in English and Arabic, on a PC and a phone), `consoles-ui` (PlayStation control, with a pretend PlayStation), and `inventory-ui`, `suppliers-ui`, `delivery-fixes-ui` and `count-ui` for the Inventory |
 | `npm run test:full` | Release files, core suites and window tests |
 | `npm run format:check` | Prettier |
 | `npm run dist` | Builds `dist\crft Play Setup <version>.exe` after the release check and core tests |
@@ -177,10 +190,10 @@ One suite on its own: `node -r ./tests/isolate.js tests/lounge.js`. New suites a
 | Folder | What is in it |
 |---|---|
 | `server.js`, `backend/` | The local server: orders, payments, stock, staff, reports |
-| `backend/lounge/` | `rooms.js` the clock, packages, moving, one bill for two rooms · `bookings.js` reservations and requests from phones · `guest-pages.js` the customer's booking page · `old-play.js` the move from crft Play 1 |
+| `backend/lounge/` | `rooms.js` the clock, packages, moving, one bill for two rooms · `bookings.js` reservations and requests from phones · `guest-pages.js` the customer's booking page · `consoles.js` and `playstation/` turning the PlayStations on and off · `old-play.js` the move from crft Play 1 |
 | `backend/reports/` | `playtime.js` the rooms' figures, `sales.js`, `profit.js`, `breakdown.js` |
 | `public/` | The screens. `index.html` loads the scripts in order; `ar.js` holds the Arabic |
-| `public/lounge/` | `rooms.js` the Rooms screen and starting a room · `clock.js` the clock on a room's bill · `room-setup.js` · `reservations.js` · `room-reports.js` · `pricing.js` how time becomes money (used by both sides) |
+| `public/lounge/` | `rooms.js` the Rooms screen and starting a room · `clock.js` the clock on a room's bill · `room-setup.js` · `console-setup.js` · `reservations.js` · `room-reports.js` · `pricing.js` how time becomes money (used by both sides) |
 | `main.js`, `preload.js`, `desktop/` | The Windows app and printing |
 | `phone.js`, `online-menu.js`, `telegram.js` | Customers' phones and the owners' bot |
 | `tests/` | Tests |

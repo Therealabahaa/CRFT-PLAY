@@ -1,5 +1,7 @@
 'use strict';
 
+const { LEFT } = require('../finance/supplier-owed');
+
 // Report only the price, discounts and stock movements recorded when a sale was made.
 // An order can have several payments. Joining those to items would multiply revenue.
 module.exports = function reportQueries({ db, inDays, roundMoney: money, q4 }) {
@@ -27,6 +29,16 @@ module.exports = function reportQueries({ db, inDays, roundMoney: money, q4 }) {
       return part;
     });
   }
+  // 🔢 What the stock counts marked "goes into the profit" found, in money (minus = missing). Such a movement has the category 'portion':
+  // the reports take it as part of the cost of goods.
+  const variance = (where, ...args) =>
+    money(
+      db
+        .prepare(
+          `SELECT COALESCE(SUM(change * unit_cost), 0) v FROM inventory_log WHERE reason = 'count' AND category = 'portion' AND ${where}`
+        )
+        .get(...args).v
+    );
   const discountFields = `COALESCE(SUM(o.promo_saving),0) offer_saving,
     COALESCE(SUM(o.discount-o.promo_saving),0) manual_saving,
     COALESCE(SUM(o.loyalty_discount),0) points_saving,
@@ -93,6 +105,7 @@ module.exports = function reportQueries({ db, inDays, roundMoney: money, q4 }) {
           issued: 0,
           produced: 0,
           adjustments: 0,
+          variance: 0,
           untracked: false,
           zero_cost: false,
         });
@@ -100,7 +113,7 @@ module.exports = function reportQueries({ db, inDays, roundMoney: money, q4 }) {
     }
     let value = 0,
       outstanding = 0;
-    const incoming = db.prepare(`SELECT pi.ingredient_id,g.name,g.unit,p.id,p.date,p.supplier,p.paid,
+    const incoming = db.prepare(`SELECT pi.ingredient_id,g.name,g.unit,p.id,p.date,p.supplier,p.paid,${LEFT} owed,p.total_cost bill_total,
       pi.purchase_qty,pi.purchase_unit,pi.size,pi.base_qty,pi.total_cost
       FROM purchases p JOIN purchase_items pi ON pi.purchase_id=p.id JOIN ingredients g ON g.id=pi.ingredient_id
       WHERE p.date BETWEEN ? AND ? ORDER BY p.date DESC,p.id DESC,pi.id`);
@@ -111,9 +124,10 @@ module.exports = function reportQueries({ db, inDays, roundMoney: money, q4 }) {
       item.bought += line.base_qty;
       item.spend += line.total_cost;
       value += line.total_cost;
-      if (!line.paid) {
-        item.outstanding += line.total_cost;
-        outstanding += line.total_cost;
+      if (line.owed > 0) {
+        const share = (line.owed * line.total_cost) / line.bill_total; // a bill paid in part: each item keeps its share of what is left
+        item.outstanding += share;
+        outstanding += share;
       }
     }
     const moves = db.prepare(`SELECT l.ingredient_id,g.name,g.unit,
@@ -122,6 +136,7 @@ module.exports = function reportQueries({ db, inDays, roundMoney: money, q4 }) {
       SUM(CASE WHEN l.reason='production' THEN l.change ELSE 0 END) produced,
       SUM(CASE WHEN l.reason='staff_drink' THEN -l.change ELSE 0 END) staff_drinks,
       SUM(CASE WHEN l.reason IN ('adjustment','count') THEN l.change ELSE 0 END) adjustments,
+      SUM(CASE WHEN l.reason='count' AND l.category='portion' THEN l.change*l.unit_cost ELSE 0 END) variance,
       SUM(CASE WHEN l.reason='waste' THEN -l.change ELSE 0 END) waste,
       SUM(CASE WHEN l.reason='waste' THEN -l.change*l.unit_cost ELSE 0 END) waste_cost,
       SUM(CASE WHEN l.reason='production_use' THEN -l.change ELSE 0 END) prep,MAX(l.untracked) untracked
@@ -138,6 +153,7 @@ module.exports = function reportQueries({ db, inDays, roundMoney: money, q4 }) {
         'issued',
         'produced',
         'adjustments',
+        'variance',
       ])
         item[key] = row[key];
       item.untracked = !!row.untracked;
@@ -186,7 +202,7 @@ module.exports = function reportQueries({ db, inDays, roundMoney: money, q4 }) {
       const rows = Array.from(items.values(), (item) => {
         delete item.last_order;
         item.products = Array.from(item.products.values(), finish).sort((a, b) => b.sales - a.sales);
-        for (const k of ['spend', 'outstanding', 'waste_cost']) item[k] = money(item[k]);
+        for (const k of ['spend', 'outstanding', 'waste_cost', 'variance']) item[k] = money(item[k]);
         for (const k of ['bought', 'waste', 'prep', 'staff_drinks', 'issued', 'produced', 'adjustments'])
           item[k] = q4(item[k]);
         // Match Inventory → Stock trace for opening balances entered in this period.
@@ -403,5 +419,5 @@ module.exports = function reportQueries({ db, inDays, roundMoney: money, q4 }) {
       ...opts,
       stock: opts.stock ? stockPeriod(from, to) : null,
     });
-  return { change, totalFields, analyse, paid, activity };
+  return { change, totalFields, variance, analyse, paid, activity };
 };

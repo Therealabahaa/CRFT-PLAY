@@ -20,7 +20,7 @@ module.exports = function roles({
    owner's switches below then narrow down what a plain manager may do. (The old Buffet role was folded into Cashier.) */
   const PERMS = [
     ['menu', 'Menu — add and edit items, prices, recipes and add-ons'],
-    ['inventory', 'Inventory — stock items, purchases, counts, corrections, suppliers’ bills'],
+    ['inventory', 'Inventory — stock items, deliveries, counts, corrections, suppliers’ bills'],
     ['reports', 'Reports — sales, profit and money, and the sales of other days'],
     ['expenses', 'Expenses — see, add and delete'],
     ['payroll', 'Payroll — salaries, bonuses, deductions, paying staff, the staff discount'],
@@ -236,7 +236,7 @@ module.exports = function roles({
   // editor, staff for payroll…) stay readable; only changing them needs the switch. Reports, money, expenses, payroll and shifts are private.
   const AREA_OF = [
     [/^\/api\/(items|categories)(\/|$)/, 'menu'],
-    [/^\/api\/(ingredients|ing-categories|inventory|purchases|payables)(\/|$)/, 'inventory'],
+    [/^\/api\/(ingredients|ing-categories|inventory|purchases|suppliers|payables)(\/|$)/, 'inventory'],
     [/^\/api\/(reports|money)(\/|$)/, 'reports'],
     [/^\/api\/expenses(\/|$)/, 'expenses'],
     [/^\/api\/payroll(\/|$)/, 'payroll'],

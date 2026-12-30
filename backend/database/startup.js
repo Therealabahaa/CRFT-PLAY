@@ -252,6 +252,7 @@ CREATE TABLE IF NOT EXISTS shift_moves (
     addCol('inventory_log', 'ref', `TEXT NOT NULL DEFAULT ''`); // human reference: "Order #012 · Latte", "Purchase #3"
     addCol('inventory_log', 'unit_cost', 'REAL NOT NULL DEFAULT 0');
     addCol('inventory_log', 'balance_after', 'REAL');
+    addCol('inventory_log', 'cost_was', 'REAL'); // a delivery: what the item cost on average before it (empty = from before this was kept)
     addCol('inventory_log', 'purchase_id', 'INTEGER');
     addCol('inventory_log', 'order_item_id', 'INTEGER'); // the order line a sale movement was for: what each product really used, frozen at the sale
     addCol('inventory_log', 'count_id', 'INTEGER');
@@ -296,6 +297,9 @@ CREATE TABLE IF NOT EXISTS batch_components (
 CREATE INDEX IF NOT EXISTS idx_invlog_ing ON inventory_log(ingredient_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_invlog_order ON inventory_log(order_id);
 `);
+    addCol('stock_counts', 'profit', 'INTEGER NOT NULL DEFAULT 0'); // 1 = the differences it found went into the profit (part of the cost of goods)
+    addCol('stock_counts', 'shift_id', 'INTEGER'); // …of the shift that was open
+    addCol('stock_count_items', 'cost', 'REAL'); // the average cost when it was counted (empty = from before this was kept)
     db.exec(
       `CREATE TABLE IF NOT EXISTS ing_categories (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE)`
     ); // the lounge's own groups for stock items (Cold drinks, Snacks, Hot drinks…)
@@ -319,6 +323,8 @@ CREATE INDEX IF NOT EXISTS idx_invlog_order ON inventory_log(order_id);
     // every delivery is also an expense (money out). expenses.purchase_id links the two so a delivery is never counted twice.
     addCol('expenses', 'purchase_id', 'INTEGER');
     addCol('expenses', 'method', "TEXT NOT NULL DEFAULT 'cash'"); // where the money came out of: 'cash' (the drawer / safe) or 'bank' (transfer, card, wallet) — needed to know how much cash and how much bank money is left
+    addCol('expenses', 'paid_with', 'TEXT'); // which of the lounge's payment methods a 'bank' payment was made with (Settings → payment methods); empty = not said
+    addCol('expenses', 'pay_ref', 'TEXT'); // the same on every bill that one payment to a supplier covered, so the payment is undone as one
     db.exec(`INSERT INTO expenses(date, category, amount, note, user_id, purchase_id)
   SELECT p.date, 'Ingredients', p.total_cost, 'Delivery #' || p.id || CASE WHEN p.supplier != '' THEN ' · ' || p.supplier ELSE '' END, p.user_id, p.id
   FROM purchases p WHERE p.total_cost > 0 AND p.paid = 1 AND NOT EXISTS (SELECT 1 FROM expenses e WHERE e.purchase_id = p.id)`);
@@ -329,7 +335,8 @@ CREATE INDEX IF NOT EXISTS idx_invlog_order ON inventory_log(order_id);
   CREATE INDEX IF NOT EXISTS idx_orders_account ON orders(account_id) WHERE account_id IS NOT NULL;
   CREATE INDEX IF NOT EXISTS idx_invlog_reason ON inventory_log(reason, created_at);
   CREATE INDEX IF NOT EXISTS idx_invlog_shift ON inventory_log(shift_id) WHERE shift_id IS NOT NULL;
-  CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(date);`);
+  CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(date);
+  CREATE INDEX IF NOT EXISTS idx_expenses_purchase ON expenses(purchase_id) WHERE purchase_id IS NOT NULL;`);
 
     return { snapshot, isDailyBackup, byBackupDay, pruneBackups, dbIntegrity, addCol };
   }

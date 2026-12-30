@@ -58,6 +58,7 @@ async function waCard(card) {
     <label class="check"><input type="checkbox" name="wa_imp" ${wa.important ? 'checked' : ''}> <span>Something important happens <span class="muted">(early arrivals, shift started / ended with the cash difference, cash in / out, stock bought, drinks put on a tab, free staff drinks, expenses, refunds, big waste, backup problems)</span></span></label>
     <label class="check"><input type="checkbox" name="wa_disc" ${wa.discounts ? 'checked' : ''}> <span>Someone gives a discount <span class="muted">(how much, on what, and who gave it)</span></span></label>
     <label class="check"><input type="checkbox" name="wa_day" ${wa.daily ? 'checked' : ''}> <span>A day ends <span class="muted">(just after midnight: the day's money, with playtime and money for each room)</span></span></label>
+    <label class="check"><input type="checkbox" name="wa_price" ${wa.price_up ? 'checked' : ''}> <span>${loungeUI.t('Something is bought at a <b>higher price</b> than last time', 'حاجة اتشترت <b>بسعر أعلى</b> من المرة اللي فاتت')} <span class="muted">${loungeUI.t('(5% or more, with the menu items it affects)', '(٥٪ أو أكتر، ومعاها أصناف المنيو اللي هتتأثر)')}</span></span></label>
     <label class="check" style="margin-bottom:12px"><input type="checkbox" name="wa_pdf" ${wa.shift_pdf !== false ? 'checked' : ''}> <span>A shift ends — also send the <b>full shift report as a PDF</b></span></label>
     <h4 style="margin:4px 0 6px">The bot</h4>
     <label class="check" style="margin-bottom:8px"><input type="checkbox" name="wa_cmd" ${wa.commands !== false ? 'checked' : ''}> <span><b>Answer questions</b> — <b><bdi dir="rtl">مخزون</bdi></b> (stock), <b><bdi dir="rtl">وردية</bdi></b> (last shift), <b><bdi dir="rtl">تقرير</bdi></b> (today; also <b><bdi dir="rtl">امبارح / اسبوع / شهر</bdi></b>), and PDFs: <b><bdi dir="rtl">مخزون pdf</bdi></b>, <b><bdi dir="rtl">وردية pdf</bdi></b>, <b><bdi dir="rtl">تقرير pdf</bdi></b>. In a group, anyone in it can ask.</span></label>
@@ -95,6 +96,7 @@ async function waCard(card) {
     important: checked(card, 'wa_imp'),
     discounts: checked(card, 'wa_disc'),
     daily: checked(card, 'wa_day'),
+    price_up: checked(card, 'wa_price'),
     shift_pdf: checked(card, 'wa_pdf'),
     commands: checked(card, 'wa_cmd'),
     changes: checked(card, 'wa_chg'),

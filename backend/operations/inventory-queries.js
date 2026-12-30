@@ -116,7 +116,8 @@ module.exports = function inventoryQueries({ db, roundMoney, stockMode, isStocke
         `SELECT l.id, l.created_at, l.ingredient_id, g.name AS ingredient, g.unit, l.change, l.reason AS type, l.category, l.note, l.ref, l.unit_cost,
       l.balance_after, l.order_id, l.purchase_id, u.name AS user_name,
       -- a delivery paid in cash during the shift that is open now can still be moved to "paid from the counter"
-      CASE WHEN l.reason = 'purchase' AND (SELECT method FROM expenses WHERE purchase_id = l.purchase_id ORDER BY id LIMIT 1) = 'cash'
+      CASE WHEN l.reason = 'purchase' AND (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(method) END FROM expenses WHERE purchase_id = l.purchase_id) = 'cash'
+        AND (SELECT paid FROM purchases WHERE id = l.purchase_id) = 1
         AND (SELECT created_at FROM purchases WHERE id = l.purchase_id) >= (SELECT opened_at FROM shifts WHERE closed_at IS NULL LIMIT 1) THEN 1 ELSE 0 END AS can_drawer
     FROM inventory_log l JOIN ingredients g ON g.id = l.ingredient_id LEFT JOIN users u ON u.id = l.user_id
     ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY l.created_at DESC, l.id DESC LIMIT ${limit}`

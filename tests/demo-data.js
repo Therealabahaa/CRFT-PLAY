@@ -211,6 +211,7 @@ async function main() {
   const cats = {};
   for (const name of ['Cold drinks', 'Hot drinks', 'Snacks'])
     cats[name] = (await boss('POST', '/api/categories', { name })).id;
+  for (const name of ['Delta Beverages', 'El Nour Wholesale']) await boss('POST', '/api/suppliers', { name });
   const menu = [],
     supplies = []; // supplies: { ingredient, unit, size, cost, supplier, full }
   for (const [name, cat, price, cost, size, weight] of READY) {

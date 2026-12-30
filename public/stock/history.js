@@ -11,8 +11,8 @@ function freshRange() {
   }
 }
 const rangeBar =
-  () => ui`<div class="row wrap" style="margin-bottom:12px"><div class="seg" id="rq" style="width:260px"><button data-d="0">Today</button><button data-d="6">7 days</button><button data-d="29">30 days</button></div>
-  <input type="date" id="rf" value="${inv.rFrom}" style="width:auto"><span>→</span><input type="date" id="rt" value="${inv.rTo}" style="width:auto"></div>`;
+  () => ui`<div class="row wrap stk-range"><div class="seg" id="rq"><button data-d="0">Today</button><button data-d="6">7 days</button><button data-d="29">30 days</button></div>
+  <input type="date" id="rf" value="${inv.rFrom}" aria-label="${loungeUI.t('Start date', 'من تاريخ')}"><span>–</span><input type="date" id="rt" value="${inv.rTo}" aria-label="${loungeUI.t('End date', 'إلى تاريخ')}"></div>`;
 function bindRange(el, again) {
   $$('#rq button', el).forEach((b) =>
     b.classList.toggle('on', inv.rTo === today() && inv.rFrom === shiftDay(+b.dataset.d))
@@ -40,30 +40,15 @@ const HIST_TYPES = [
   ['waste', tr('Waste')],
   ['staff_drink', tr('Free drinks')],
   ['adjustments', tr('Counts & fixes')],
-  ['check', tr('Stock check')],
 ];
 // what the money total means for each kind of list
 const HIST_MONEY = { purchase: 'bought', waste: 'wasted' };
 TAB_RENDER.history = async (el) => {
   freshRange();
   if (!HIST_TYPES.some(([k]) => k === inv.hType)) inv.hType = '';
-  const chips = () =>
-    `<div class="seg" id="h-type" style="flex-wrap:wrap">${HIST_TYPES.map(([k, l]) => `<button data-k="${k}" class="${k === inv.hType ? 'on' : ''}">${l}</button>`).join('')}</div>`;
-  if (inv.hType === 'check') {
-    // the stock check (where did each item go, does it add up) is a different layout from the lists
-    el.innerHTML = `<div class="row wrap" style="margin-bottom:12px">${chips()}</div><div id="chk"></div>`;
-    $('#h-type', el).onclick = (e) => {
-      const b = e.target.closest('button');
-      if (b) {
-        inv.hType = b.dataset.k;
-        TAB_RENDER.history(el);
-      }
-    };
-    return REPORT.trace($('#chk', el));
-  }
   el.innerHTML = ui`<div class="card">
     <div class="row wrap spread" style="margin-bottom:12px;gap:10px"><div class="seg" id="h-type" style="flex-wrap:wrap">${HIST_TYPES.map(([k, l]) => `<button data-k="${k}" class="${k === inv.hType ? 'on' : ''}">${l}</button>`).join('')}</div>${csvBtn('csv')}</div>
-    <div class="row wrap" style="margin-bottom:12px;gap:10px">${rangeBar().replace('margin-bottom:12px', 'margin-bottom:0')}
+    <div class="row wrap stk-filter">${rangeBar()}
       <select id="h-item" style="width:auto"><option value="">All items</option>${inv.ings.map((g) => `<option value="${g.id}" ${String(g.id) === String(inv.hItem) ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></div>
     <div id="hsum"></div><div id="hb" class="tbl-wrap"></div></div>`;
   bindRange(el, () => TAB_RENDER.history(el));
@@ -78,7 +63,9 @@ TAB_RENDER.history = async (el) => {
     inv.hItem = e.target.value;
     load();
   };
+  const DAY = 60; // entries shown at first, and with each "Show more"
   const load = safe(async () => {
+    let show = DAY;
     const rows = await api(
       `/api/inventory/movements?from=${inv.rFrom}&to=${inv.rTo}&limit=1000${inv.hItem ? '&ingredient_id=' + inv.hItem : ''}${inv.hType ? '&type=' + inv.hType : '&no_sales=1'}`
     );
@@ -90,18 +77,36 @@ TAB_RENDER.history = async (el) => {
     $('#hsum', el).innerHTML = rows.length
       ? ui`<div class="existing" style="margin-bottom:10px">${rows.length} entr${rows.length === 1 ? 'y' : 'ies'}${total !== null ? ` · <b>${moneyN(total)}</b> ${HIST_MONEY[inv.hType]}` : ''}</div>`
       : '';
-    $('#hb', el).innerHTML = rows.length
-      ? ui`<table><thead><tr><th>When</th><th>Item</th><th>What happened</th><th class="right">Change</th><th class="right">Cost</th><th>By</th></tr></thead><tbody>
-      ${rows
+    // a heading for each day, and what happened under it; the newest first
+    const list = () => {
+      let last = '';
+      return rows
+        .slice(0, show)
         .map((x) => {
           const d = describeMove(x),
-            c = costOf(x);
-          return `<tr><td class="nowrap">${fmtDT(x.created_at)}</td><td><b>${esc(x.ingredient)}</b></td><td>${esc(d.title)}${d.detail ? `<br><small class="muted">${esc(d.detail)}</small>` : ''}${x.can_drawer ? ui`<br><button class="btn small" data-drawer="${x.purchase_id}" title="It was paid with cash from the till: take it out of the open shift's drawer">🗄 It was paid from the counter</button>` : ''}</td>
-        <td class="right nowrap" style="color:${x.change < 0 ? 'var(--bad)' : 'var(--ok)'}"><b>${fmtSigned(x.change, x.unit)}</b></td><td class="right nowrap">${c === null ? '' : moneyN(c)}</td><td>${esc(x.user_name || '')}</td></tr>`;
+            c = costOf(x),
+            day = utc(x.created_at).toLocaleDateString('sv'),
+            head = day === last ? '' : `<tr class="stk-day"><th colspan="4">${esc(dLong(day))}</th></tr>`;
+          last = day;
+          return `${head}<tr><td><b>${esc(x.ingredient)}</b><br><small class="muted">${[fmtTime(x.created_at), x.user_name].filter(Boolean).map(esc).join(' · ')}</small></td><td>${esc(d.title)}${d.detail ? `<br><small class="muted">${esc(d.detail)}</small>` : ''}${x.can_drawer ? ui`<br><button class="btn small" data-drawer="${x.purchase_id}" title="It was paid with cash from the till: take it out of the open shift's drawer">🗄 It was paid from the counter</button>` : ''}${x.type === 'purchase' && x.purchase_id ? `<br><button class="btn small" data-delivery="${x.purchase_id}">${loungeUI.t('Open, correct or remove', 'افتحه أو عدّله أو امسحه')}</button>` : ''}</td>
+        <td class="right nowrap" style="color:${x.change < 0 ? 'var(--bad)' : 'var(--ok)'}"><b>${fmtSigned(x.change, x.unit)}</b></td><td class="right nowrap">${c === null ? '' : moneyN(c)}</td></tr>`;
         })
-        .join('')}</tbody></table>`
-      : ui('<div class="empty">Nothing in this period</div>');
+        .join('');
+    };
+    const draw = () => {
+      $('#hb', el).innerHTML = rows.length
+        ? ui`<table class="tbl-cards stk-moves"><thead><tr><th>Item</th><th>What happened</th><th class="right">${loungeUI.t('Change', 'التغير')}</th><th class="right">Cost</th></tr></thead><tbody>${list()}</tbody></table>${StockPages.more(Math.min(show, rows.length), rows.length)}`
+        : ui('<div class="empty">Nothing in this period</div>');
+      StockPages.label(el);
+    };
+    draw();
     $('#hb', el).onclick = safe(async (e) => {
+      if (e.target.closest('[data-more]')) {
+        show += DAY;
+        return draw();
+      }
+      const delivery = e.target.closest('[data-delivery]');
+      if (delivery) return DeliveryWindow.open(delivery.dataset.delivery);
       const b = e.target.closest('[data-drawer]');
       if (!b) return;
       const pid = Number(b.dataset.drawer),
@@ -124,7 +129,7 @@ TAB_RENDER.history = async (el) => {
           tr('Date'),
           tr('Item'),
           tr('What happened'),
-          tr('Change'),
+          loungeUI.t('Change', 'التغير'),
           tr('Unit'),
           tr('Details'),
           tr('Cost'),
@@ -149,7 +154,7 @@ TAB_RENDER.history = async (el) => {
   load();
 };
 
-/* ------------------------------ STOCK CHECK (shown inside History) ------------------------------ */
+/* ------------------------------ STOCK CHECK (Counts and waste → Where it went) ------------------------------ */
 const REPORT = {
   async trace(el) {
     const draw = safe(async () => {
@@ -171,17 +176,18 @@ const REPORT = {
       const q = (v) => (v === 0 ? '<span class="muted">—</span>' : null);
       $('#tb', el).innerHTML =
         ui`${rec.drift.length ? ui`<div class="card" style="border-color:var(--bad);margin-bottom:12px">⚠ Some stock numbers don’t match their history: ${rec.drift.map((d) => `<b>${esc(d.name)}</b> (${fmtSigned(d.diff, d.unit)})`).join(', ')} <button class="btn small" id="repair">Repair from history</button></div>` : ui('<div class="muted" style="margin-bottom:10px">✔ Everything adds up: every stock number matches its recorded history.</div>')}
-        <table><thead><tr><th>Item</th><th class="right">Started with</th><th class="right">+ Delivered</th><th class="right">± Batches</th><th class="right">− Sold</th><th class="right">− ${tr('Free drinks')}</th><th class="right">− Wasted</th><th class="right">± Corrections</th><th class="right">= Should have now</th><th class="right">Last counted</th></tr></thead><tbody>
+        <table class="tbl-cards stk-press"><thead><tr><th>Item</th><th class="right">Started with</th><th class="right">+ Delivered</th><th class="right">± Batches</th><th class="right">− Sold</th><th class="right">− ${tr('Free drinks')}</th><th class="right">− Wasted</th><th class="right">± Corrections</th><th class="right">= Should have now</th><th class="right">Last counted</th></tr></thead><tbody>
         ${rows
           .map(
             (
               x
             ) => `<tr data-id="${x.id}" style="cursor:pointer"><td><b>${esc(x.name)}</b></td><td class="right">${fmtQty(x.opening, x.unit)}</td><td class="right" style="color:var(--ok)">${q(x.purchased) || '+' + fmtQty(x.purchased, x.unit)}</td><td class="right">${q(x.produced - x.batch_use) || fmtSigned(x.produced - x.batch_use, x.unit)}</td>
         <td class="right">${q(x.sold) || '−' + fmtQty(x.sold, x.unit)}</td><td class="right">${q(x.staff_drinks) || '−' + fmtQty(x.staff_drinks, x.unit)}</td><td class="right" style="color:var(--bad)">${q(x.waste) || '−' + fmtQty(x.waste, x.unit)}</td><td class="right">${q(x.adjustments) || fmtSigned(x.adjustments, x.unit)}</td><td class="right"><b>${fmtQty(x.closing, x.unit)}</b></td>
-        <td class="right nowrap">${x.last_count ? `${fmtQty(x.last_count.counted_qty, x.unit)}<br><small class="muted">${fmtDT(x.last_count.created_at)} · ${x.last_count.difference ? fmtSigned(x.last_count.difference, x.unit) : 'matched'}</small>` : ui('<span class="muted">never</span>')}</td></tr>`
+        <td class="right nowrap">${x.last_count ? `${fmtQty(x.last_count.counted_qty, x.unit)}<br><small class="muted">${fmtDT(x.last_count.created_at)} · ${x.last_count.difference ? fmtSigned(x.last_count.difference, x.unit) : loungeUI.t('matched', 'مطابق')}</small>` : ui('<span class="muted">never</span>')}</td></tr>`
           )
           .join('')}</tbody></table>
         <p class="muted" style="font-size:13px;margin:12px 0 0"><b>Started with + delivered ± batches − sold − free drinks − wasted ± corrections = what you should have.</b> Count the shelf with Stock → 🔢 Count stock to compare. Click an item for its details.</p>`;
+      StockPages.label(el);
       const rp = $('#repair', el);
       if (rp)
         rp.onclick = safe(async () => {

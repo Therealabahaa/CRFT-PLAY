@@ -31,7 +31,7 @@ var waMute = false; // true while the Telegram bot makes a change: it answers in
 const PU_AR = { Bag: 'كيس', Box: 'علبة', Carton: 'كرتونة', Bottle: 'زجاجة', Can: 'كانز', Pack: 'باكو', Tray: 'صينية', Sack: 'شوال', Jar: 'مرطبان', Piece: 'قطعة' };
 const puAr = s => (s && PU_AR[s]) || s;
 
-function waNotify(kind, text, minGapMs = 0, key = '') { // kind: 'low_stock' | 'important' | 'discounts'
+function waNotify(kind, text, minGapMs = 0, key = '') { // kind: 'low_stock' | 'important' | 'discounts' | 'price_up'
   if (waMute && kind === 'important') return;
   try {
     const cfg = waConfig();
@@ -78,12 +78,12 @@ function flushStockAlerts() {
   if (lines.length) waNotify('low_stock', 'تنبيه مخزون:\n' + lines.join('\n'));
 }
 const waPublic = cfg => ({ telegram_token_set: !!cfg.telegram_token, telegram_chat: cfg.telegram_chat, low_stock: !!cfg.low_stock, important: !!cfg.important, discounts: !!cfg.discounts, daily: !!cfg.daily,
-  commands: cfg.commands !== false, changes: cfg.changes !== false, shift_pdf: cfg.shift_pdf !== false });
+  commands: cfg.commands !== false, changes: cfg.changes !== false, shift_pdf: cfg.shift_pdf !== false, price_up: cfg.price_up !== false });
 route('GET', '/api/whatsapp', [], () => ({ ...waPublic(waConfig()), recent: db.prepare('SELECT created_at, kind, recipient, text, ok, error FROM notifications ORDER BY id DESC LIMIT 12').all() }));
 route('PUT', '/api/whatsapp', [], ({ body }) => {
   const old = waConfig(), flag = (k, was) => body[k] === undefined ? was !== false : body[k] !== false;
   const cfg = { provider: 'telegram', telegram_token: str(body.telegram_token, 120) || old.telegram_token, telegram_chat: str(body.telegram_chat, 40).replace(/[^\d-]/g, ''),
-    low_stock: flag('low_stock', old.low_stock), important: flag('important', old.important), discounts: flag('discounts', old.discounts), daily: flag('daily', old.daily), commands: flag('commands', old.commands), changes: flag('changes', old.changes), shift_pdf: flag('shift_pdf', old.shift_pdf) };
+    low_stock: flag('low_stock', old.low_stock), important: flag('important', old.important), discounts: flag('discounts', old.discounts), daily: flag('daily', old.daily), commands: flag('commands', old.commands), changes: flag('changes', old.changes), shift_pdf: flag('shift_pdf', old.shift_pdf), price_up: flag('price_up', old.price_up) };
   db.prepare(`INSERT INTO settings(key, value) VALUES ('wa_config', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(JSON.stringify(cfg));
   return waPublic(cfg);
 });
@@ -108,12 +108,14 @@ const TG_HELP = '⌨️ الأوامر اللي ممكن تكتبها بدل ا�
   '\n\n✏️ تعديلات (هسألك تأكيد قبل أي حاجة):\n• سعر لاتيه 95 — يغيّر السعر (سعر لاتيه — يقولك السعر الحالي)\n• خلص موهيتو — يوقف الصنف من المنيو\n• رجع موهيتو — يرجّعه' +
   '\n• استلام لبن 2 — استلام بضاعة (بوحدة الشراء: كرتونة، شكارة…) أو استلام سكر 5 كيلو 150 (الكمية والوحدة والمبلغ المدفوع). هسألك اتدفع منين: فلوس المالك، درج الوردية، بنك — أو آجل لو كتبت المورد: استلام لبن 2 300 من ناطور\n• وصفة لاتيه لبن 250 — يغيّر كمية مكوّن في الوصفة (أو يضيفه، و0 يشيله) — للمبيعات الجاية بس\n• تصحيح لبن 12 لتر — الرقم كان مكتوب غلط (مش عجز ولا زيادة)' +
   '\n• مصروف كهربا 500 — مصروف جديد (هسألك اتدفع منين)\n• خصم 15 — أقصى خصم للكاشير ٪';
+// 🔢 a stock count that goes into the profit is part of the cost of goods: how much of it
+const countNote = c => c.variance ? ` (منها ${c.variance < 0 ? 'عجز' : 'زيادة'} الجرد ${arMoney(Math.abs(c.variance))})` : '';
 function tgShift() {
   const fmtShift = (s, title) => {
     const t = s.totals, closed = !!s.closed_at;
     const count = (label, exp, got, d) => got === null || got === undefined ? `${label}: المتوقع ${arMoney(exp)} — لم يتم العد` : `${label}: المتوقع ${arMoney(exp)}، المعدود ${arMoney(got)} — ${!d ? 'مظبوط ✓' : (d < 0 ? 'عجز ' : 'زيادة ') + arMoney(Math.abs(d))}`;
     return `${title} #${s.id} — ${s.name_ar || s.user_name}\n${waWhen(new Date(utcMs(s.opened_at)))} ← ${closed ? waWhen(new Date(utcMs(s.closed_at))) : 'لسه مفتوحة'}\n` +
-      `المبيعات: ${arMoney(t.revenue)} (${t.orders} طلب)\nصافي المبيعات: ${arMoney(t.sales)}\nتكلفة البضاعة: ${arMoney(t.cogs)}\nإجمالي الربح: ${arMoney(t.gross)}${t.missing_costs ? ' (تكلفة بعض الأصناف غير مسجلة)' : ''}\n• كاش: ${arMoney(t.cash)}\n• فيزا: ${arMoney(t.card)}\n• التحويلات والمحافظ: ${arMoney(t.other)}` +
+      `المبيعات: ${arMoney(t.revenue)} (${t.orders} طلب)\nصافي المبيعات: ${arMoney(t.sales)}\nتكلفة البضاعة: ${arMoney(t.cogs)}${countNote(t)}\nإجمالي الربح: ${arMoney(t.gross)}${t.missing_costs ? ' (تكلفة بعض الأصناف غير مسجلة)' : ''}\n• كاش: ${arMoney(t.cash)}\n• فيزا: ${arMoney(t.card)}\n• التحويلات والمحافظ: ${arMoney(t.other)}` +
       (s.needs_tenders ? '\nلم تتوزع بعد: '+arMoney(t.deferred) : s.tenders.length ? '\n'+s.tenders.map(m=>(m.method==='cash'?'كاش':getSettings().payment_methods.find(x=>x.id===m.method)?.name || m.method)+' '+arMoney(m.amount)).join(' · ')+'\nفرق المدفوعات: '+arMoney(s.payment_difference) : '') +
       (t.refunds ? `\nمرتجعات: ${t.refunds} (${arMoney(t.refunds_amount)})` : '') + (s.cash_out ? `\nكاش اتسحب من الدرج: ${arMoney(s.cash_out)}` : '') + (s.cash_in ? `\nكاش اتحط في الدرج: ${arMoney(s.cash_in)}` : '') +
       (s.opening_cash ? `\nكاش البداية: ${arMoney(s.opening_cash)}` : '') + '\n' + (closed ? `${count('الدرج', s.expected_cash, s.counted_cash, s.difference)}\n${s.expected_card !== null && s.expected_card !== undefined ? `${count('الفيزا', s.expected_card, s.counted_card, s.card_difference)}\n${count('الأونلاين', s.expected_other, s.counted_other, s.other_difference)}` : count('البطاقات والتحويلات', s.expected_online ?? s.expected_online_now, s.counted_online, s.online_difference)}` : `المفروض في الدرج دلوقتي: ${arMoney(s.expected_now)}`);
@@ -149,7 +151,7 @@ function tgReport(word) {
   const c = reportTotals(from, to), play = playtime.totals(from, to);
   const sales=reporting.paid(from,to);
   const top=sales.products.slice(0,5).map(p=>({name:p.name,q:p.qty,s:p.sales}));
-  return `📊 تقرير ${label}${from === to ? '' : ` (${from} ← ${to})`}\n\nالإيراد: ${arMoney(c.sales)}\n🎮 وقت اللعب: ${arMoney(play.revenue)} — ${mins(play.minutes)} · ${play.sessions} مرة${play.owed ? ` (لسه مدفعش ${arMoney(play.owed)})` : ''}\n🥤 المشروبات والسناكس: ${arMoney(play.drinks)}${play.cancelled ? `\n❌ وقت اتلغى: ${play.cancelled}` : ''}\nتكلفة البضاعة: ${arMoney(c.cogs)}` +
+  return `📊 تقرير ${label}${from === to ? '' : ` (${from} ← ${to})`}\n\nالإيراد: ${arMoney(c.sales)}\n🎮 وقت اللعب: ${arMoney(play.revenue)} — ${mins(play.minutes)} · ${play.sessions} مرة${play.owed ? ` (لسه مدفعش ${arMoney(play.owed)})` : ''}\n🥤 المشروبات والسناكس: ${arMoney(play.drinks)}${play.cancelled ? `\n❌ وقت اتلغى: ${play.cancelled}` : ''}\nتكلفة البضاعة: ${arMoney(c.cogs)}${countNote(c)}` +
     `\nالمكسب الإجمالي: ${arMoney(c.gross)}${c.missing_costs ? ' (تكلفة بعض الأصناف غير مسجلة)' : ''}\nالمصاريف: ${arMoney(c.op_expenses)} · السحب اليدوي: ${arMoney(c.manual_cash_out)}\nإجمالي السحب من الدرج: ${arMoney(c.cash_out)} (يدوي ومصروفات ومشتريات ومرتجعات)\nإجمالي المصاريف والسحب اليدوي: ${arMoney(c.total_expenses)} · الهدر: ${arMoney(c.waste)}` +
     (c.payment_fees ? `\nرسوم الدفع: ${arMoney(c.payment_fees)}` : '') +
     (c.staff_drinks ? `\nمشروبات مجانية للموظفين ${c.staff_drinks} · التكلفة ${arMoney(c.staff_drink_cost)}` : '') +
@@ -268,7 +270,7 @@ function pdfShift(id) {
   const diffCell = (exp, got, d) => got === null || got === undefined ? `<td class="n">${reportAmount(exp)}</td><td class="muted">لم يتم العد</td><td></td>` : `<td class="n">${reportAmount(exp)}</td><td class="n">${reportAmount(got)}</td><td class="${d ? 'bad' : 'ok'}">${!d ? 'مظبوط ✓' : (d < 0 ? 'عجز ' : 'زيادة ') + reportAmount(Math.abs(d))}</td>`;
   const body = `<div class="kpis">${kpi('المبيعات (' + arabicCurrency() + ')', reportAmount(t.revenue))}${kpi('عدد الطلبات', t.orders)}${kpi('متوسط الطلب', reportAmount(t.orders ? t.revenue / t.orders : 0))}${kpi('ساعات الوردية', s.hours)}</div>
     <h2>الربح بعد تكلفة البضاعة</h2>${pTable(['', { t: arabicCurrency(), n: 1 }], [
-      ['صافي المبيعات', t.sales], ['تكلفة البضاعة', -t.cogs], ['إجمالي الربح', t.gross]
+      ['صافي المبيعات', t.sales], ['تكلفة البضاعة', -(t.cogs + (t.variance || 0))], ...(t.variance ? [['فرق الجرد', t.variance]] : []), ['إجمالي الربح', t.gross]
     ].map(([label, value]) => `<tr><td>${label}</td><td class="n">${reportAmount(value)}</td></tr>`))}
     ${t.missing_costs ? '<p>تكلفة بعض الأصناف غير مسجلة، وقد يظهر الربح أعلى من الفعلي.</p>' : ''}
     ${s.tenders.length ? '<h2>تسجيل آخر الوردية</h2>' + pTable(['طريقة الدفع', {t:arabicCurrency(),n:1}],s.tenders.map(m=>`<tr><td>${hx(PAY[m.method] || m.method)}</td><td class="n">${reportAmount(m.amount)}</td></tr>`)) + '<p>فرق المدفوعات: '+reportAmount(s.payment_difference)+'</p>' : ''}
@@ -308,7 +310,7 @@ function pdfReport(word) {
   const PAY = { ...Object.fromEntries(getSettings().payment_methods.map(m => [m.id, m.name])), ...AR_METHOD, shift: 'تسجيل آخر الوردية', payroll: 'من المرتب' };
   const line = (l, v, cls = '') => `<tr><td>${l}</td><td class="n ${cls}">${reportAmount(v)}</td></tr>`;
   const body = `<div class="kpis">${kpi('الإيراد (' + arabicCurrency() + ')', reportAmount(c.sales))}${kpi('وقت اللعب', reportAmount(play.revenue))}${kpi('المشروبات والسناكس', reportAmount(play.drinks))}${kpi('صافي الربح', reportAmount(c.net), c.net < 0 ? 'bad' : 'ok')}</div>
-    <h2>المكسب</h2>${c.missing_costs ? '<p>تكلفة بعض الأصناف غير مسجلة، وقد يظهر الربح أعلى من الفعلي.</p>' : ''}${pTable(['', { t: arabicCurrency(), n: 1 }], [line('وقت اللعب', play.revenue), line('المشروبات والسناكس', play.drinks), line('تكلفة البضاعة', -c.cogs), line('المكسب الإجمالي', c.gross), line('الهدر', -c.waste),
+    <h2>المكسب</h2>${c.missing_costs ? '<p>تكلفة بعض الأصناف غير مسجلة، وقد يظهر الربح أعلى من الفعلي.</p>' : ''}${pTable(['', { t: arabicCurrency(), n: 1 }], [line('وقت اللعب', play.revenue), line('المشروبات والسناكس', play.drinks), line('تكلفة البضاعة', -(c.cogs + c.variance)), c.variance ? line('فرق الجرد', c.variance) : '', line('المكسب الإجمالي', c.gross), line('الهدر', -c.waste),
       c.staff_drinks ? line('مشروبات مجانية للموظفين', -c.staff_drink_cost) : '',
       c.payment_fees ? line('رسوم الدفع', -c.payment_fees) : '', line('المصاريف والسحب اليدوي', -c.total_expenses)], `<tr><td>صافي الربح</td><td class="n ${c.net < 0 ? 'bad' : ''}">${reportAmount(c.net)}</td></tr>`)}
     ${c.discounts || c.refunds ? `<p class="muted">خصومات: ${reportAmount(c.discounts)} ${arabicCurrency()}${c.refunds ? ` · مرتجعات: ${c.refunds} (${reportAmount(c.refunds_amount)} ${arabicCurrency()})` : ''}</p>` : ''}
@@ -437,6 +439,11 @@ function tgChange(w, raw) {
     const a = tgArgs(rest), f = tgFind(db.prepare('SELECT * FROM ingredients WHERE active = 1').all(), a.name, 'مكوّن');
     if (f.err) return f.err;
     const g = f.row, sup = tgSupplier(a.words); a.words = sup.words;
+    if (sup.supplier) { // one of the supplier accounts, however much of the name was written
+      const s = tgFind(db.prepare('SELECT id, name FROM suppliers WHERE active = 1 ORDER BY name').all(), sup.supplier, 'مورد');
+      if (s.err) return s.err + '\n(الموردين بيتضافوا من crft Play: المخزون ← المشتريات ← الموردين)';
+      sup.supplier = s.row.name;
+    }
     if (g.is_prepared) return `${g.name} بيتعمل في المحل — سجّله من crft Play كتحضير مش استلام.`;
     if (!a.nums.length) return `اكتب الكمية: استلام ${g.name} 2 (يعني 2 ${puAr(g.purchase_unit)} = ${arQ(2 * g.purchase_size, g.unit)}) أو بالوحدة: استلام ${g.name} 5 ${AR_UNIT[g.unit] || g.unit}`;
     const u = tgUnitQty(a.nums[0], a.words, g);
@@ -454,7 +461,7 @@ function tgChange(w, raw) {
         const later = pay === 'later';
         const r = await tgRun('POST', '/api/purchases', { lines: [{ ingredient_id: g.id, purchase_unit: g.purchase_unit, purchase_qty: baseQty / size, size, total_cost: cost }], supplier: sup.supplier, note: 'من تليجرام',
           ...(later ? { on_account: true } : { pay_method: ['drawer', 'bank'].includes(pay) ? pay : 'cash' }) });
-        return `✅ اتسجل الاستلام (توريد #${r.id}) — ${g.name} بقى ${arQ(ing(g.id).stock, g.unit)}.\n💰 ${TG_PAY_AR[pay] || TG_PAY_AR.cash}${later ? ` — ${arMoney(cost)} لـ${sup.supplier}، تدفعها من crft Play ← Inventory ← Bills to pay` : pay === 'drawer' ? ' — اتخصمت من فلوس الوردية' : ''}`; } };
+        return `✅ اتسجل الاستلام (توريد #${r.id}) — ${g.name} بقى ${arQ(ing(g.id).stock, g.unit)}.\n💰 ${TG_PAY_AR[pay] || TG_PAY_AR.cash}${later ? ` — ${arMoney(cost)} لـ${sup.supplier}، تدفعها من crft Play: المخزون ← المشتريات ← فواتير للدفع` : pay === 'drawer' ? ' — اتخصمت من فلوس الوردية' : ''}`; } };
   }
   // "وصفة لاتيه لبن 250 [مل]": that ingredient's amount in one Latte (added if it is not in the recipe yet, 0 = taken out)
   if (/^(وصفه|recipe)$/.test(cmd)) {

@@ -38,6 +38,7 @@ for (const operation of ['count', 'adjust', 'waste']) {
     const post = (p, b, status = 200) => shop.request('POST', '/api/' + p, b, status);
     await shop.request('PUT', '/api/settings', { language: 'en', auto_print: '0' });
     await post('shifts/open', {});
+    await post('suppliers', { name: 'Fixture supplier' });
     const db = new DatabaseSync(path.join(shop.dir, 'play.db'));
     try {
       const failures = [];
@@ -88,6 +89,7 @@ test('Multi-lot retries, stale counts, concurrent waste and restart preserve sto
   const post = (p, b, status = 200) => shop.request('POST', '/api/' + p, b, status);
   await shop.request('PUT', '/api/settings', { language: 'en', auto_print: '0' });
   await post('shifts/open', {});
+  await post('suppliers', { name: 'Test' });
   const { id } = await post('ingredients', { name: 'Retry', unit: 'kg', stock: 0, cost: 0.25 });
   const line = { ingredient_id: id, purchase_qty: 1.25, size: 2, total_cost: 5 };
   const goods = {

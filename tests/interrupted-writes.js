@@ -50,6 +50,7 @@ async function interruptShop(t) {
 }
 test('Interrupted purchase restores stock, costs and supplier records, then retries once', async (t) => {
   const { post, stopDuring, state } = await interruptShop(t);
+  await post('suppliers', { name: 'Fixture' });
   const { id } = await post('ingredients', { name: 'Milk', unit: 'ml', stock: 40, cost: 0.5 });
   const purchase = {
     supplier: 'Fixture',
@@ -100,6 +101,7 @@ test('Exit after salary insert rolls the expense and paid month back together', 
 });
 test('Exit during a supplier settlement preserves the unpaid purchase and stock', async (t) => {
   const { post, stopDuring, state } = await interruptShop(t);
+  await post('suppliers', { name: 'Fixture' });
   const { id } = await post('ingredients', { name: 'Milk', unit: 'ml', cost: 1 });
   await post('purchases', {
     supplier: 'Fixture',

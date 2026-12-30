@@ -158,6 +158,12 @@ function insightsFor(r, preset) {
       `Cash drawers were short ${repFmt(-c.cash_short)}. See Staff for who counted.`,
       `الدرج ناقص ${repFmt(-c.cash_short)}. شوف مين اللي عدّ في صفحة الموظفين.`
     );
+  if (c.variance > 0 && c.cogs <= 0)
+    add(
+      'warn',
+      'Stock counts found more than everything that was sold. Check the quantities and units. New deliveries belong in Purchases.',
+      'الجرد طلّع زيادة أكتر من تكلفة كل اللي اتباع. راجع الكميات والوحدات، وسجل التوريدات الجديدة في المشتريات.'
+    );
   if (c.missing_costs)
     out.push({ tone: 'warn', text: tr('Some item costs are missing. Profit may be overstated.') });
   if (play.owed > 0)

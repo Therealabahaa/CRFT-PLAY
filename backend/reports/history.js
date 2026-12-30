@@ -1,5 +1,7 @@
 'use strict';
 
+const { LEFT } = require('../finance/supplier-owed');
+
 // Query existing shift and period records. The shared shift calculations
 // and the permissions used by the register stay in server.js.
 module.exports = function historyReports({
@@ -113,13 +115,13 @@ module.exports = function historyReports({
         .all(from, to),
       expenses: db
         .prepare(
-          `SELECT e.date, e.category, e.amount, e.note, e.method, e.purchase_id IS NOT NULL AS stock, COALESCE(e.recorded_name,u.name) AS by_name FROM expenses e LEFT JOIN users u ON u.id = e.user_id
+          `SELECT e.date, e.category, e.amount, e.note, e.method, e.paid_with, e.purchase_id IS NOT NULL AS stock, COALESCE(e.recorded_name,u.name) AS by_name FROM expenses e LEFT JOIN users u ON u.id = e.user_id
       WHERE e.date BETWEEN ? AND ? ORDER BY e.date, e.id`
         )
         .all(from, to),
       deliveries: db
         .prepare(
-          `SELECT p.id, p.date, p.supplier, p.total_cost, p.paid, u.name AS by_name, (SELECT group_concat(g.name, ', ') FROM inventory_log l JOIN ingredients g ON g.id = l.ingredient_id WHERE l.purchase_id = p.id) AS items
+          `SELECT p.id, p.date, p.supplier, p.total_cost, p.paid, ${LEFT} AS owed, u.name AS by_name, (SELECT group_concat(g.name, ', ') FROM inventory_log l JOIN ingredients g ON g.id = l.ingredient_id WHERE l.purchase_id = p.id) AS items
       FROM purchases p LEFT JOIN users u ON u.id = p.user_id WHERE p.date BETWEEN ? AND ? ORDER BY p.date, p.id`
         )
         .all(from, to),

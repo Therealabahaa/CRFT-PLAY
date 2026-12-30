@@ -67,7 +67,8 @@ function shiftProfitRows(t, row) {
   return (
     breakdown +
     row(tr('Net sales'), money(t.sales)) +
-    row(say('Cost of drinks & snacks', 'تكلفة المشروبات والسناكس'), money(t.cogs)) +
+    row(say('Cost of drinks & snacks', 'تكلفة المشروبات والسناكس'), money(SalesBreakdown.goods(t))) +
+    (t.variance ? row(SalesBreakdown.countLine(), signedMoney(t.variance)) : '') +
     row(tr('Gross profit'), money(t.gross), 'total') +
     (t.missing_costs
       ? `<div class="muted">${tr('Some item costs are missing. Profit may be overstated.')}</div>`

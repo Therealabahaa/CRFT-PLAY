@@ -164,6 +164,7 @@ test('expenses attribute receipts, drawer entries, edits and monthly bills to th
   assert.ok(revised.edited_at);
   await call('PUT', '/api/permissions', { roles: { cashier: { expenses: true, inventory: true } } });
   const beans = await call('POST', '/api/ingredients', { name: 'Beans', unit: 'g', stock: 0, cost: 0 });
+  await call('POST', '/api/suppliers', { name: 'Roastery' });
   const receipt = await call('POST', '/api/purchases', {
     supplier: 'Roastery',
     on_account: true,

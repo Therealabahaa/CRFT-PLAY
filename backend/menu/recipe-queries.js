@@ -1,6 +1,7 @@
 'use strict';
 
 const { HttpError } = require('../validation');
+const DAILY_USE = require('../inventory/daily-use'); // how much of an item goes in a day (Inventory: "Lasts about")
 
 module.exports = function recipeQueries({
   db,
@@ -134,12 +135,10 @@ module.exports = function recipeQueries({
     return { rows, recipes: planAllows('pro') };
   }
 
-  // Daily usage is the average quantity sold per day over the last 14 days.
   function listIngredients({ user }) {
     const rows = db
       .prepare(
-        `SELECT g.*, COALESCE((SELECT -SUM(l.change) FROM inventory_log l WHERE l.ingredient_id = g.id
-    AND l.reason IN ('sale', 'sale_reversal') AND l.created_at >= datetime('now', '-14 days')), 0) / 14.0 AS daily_use,
+        `SELECT g.*, ${DAILY_USE('g')} AS daily_use,
     EXISTS(SELECT 1 FROM inventory_log h WHERE h.ingredient_id = g.id) AS has_history FROM ingredients g ORDER BY g.name`
       )
       .all();

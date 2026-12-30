@@ -131,6 +131,7 @@ test('Expense and drawer entry are recorded and reversed together', async (t) =>
 test('Supplier batch settlement, duplicate ids and changing the source of funds', async (t) => {
   const { post, state, faults, race } = await ledger(t);
   const { id } = await post('ingredients', { name: 'Beans', unit: 'g', cost: 2 });
+  await post('suppliers', { name: 'Test' });
   for (const total_cost of [21.12, 31.13])
     await post('purchases', {
       supplier: 'Test',

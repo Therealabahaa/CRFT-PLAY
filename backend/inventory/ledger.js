@@ -37,21 +37,22 @@ module.exports = function ledger({
     return out;
   }
   // what ONE unit of an item (as a recipe writes it: usable after trimming) costs: its price with the trim loss, or for a made-on-demand item
-  // what its ingredients cost per unit made
-  function useCost(id, depth = 0) {
+  // what its ingredients cost per unit made. `prices` (id → cost of a unit) asks "what if it cost this much": then a batch kept in stock is
+  // priced from its ingredients too, as the next one made will be
+  function useCost(id, depth = 0, prices = null) {
     const g = db
       .prepare(
         'SELECT id, cost, yield_pct, is_prepared, on_demand, batch_yield FROM ingredients WHERE id = ?'
       )
       .get(id);
     if (!g) return 0;
-    let base = g.cost;
-    if (g.is_prepared && g.on_demand && g.batch_yield > 0 && depth < 6)
+    let base = prices?.get(g.id) ?? g.cost;
+    if (g.is_prepared && (g.on_demand || prices) && g.batch_yield > 0 && depth < 6)
       base =
         db
           .prepare('SELECT component_id, qty FROM batch_components WHERE prepared_id = ?')
           .all(g.id)
-          .reduce((a, c) => a + c.qty * useCost(c.component_id, depth + 1), 0) / g.batch_yield;
+          .reduce((a, c) => a + c.qty * useCost(c.component_id, depth + 1, prices), 0) / g.batch_yield;
     return (base * 100) / (g.yield_pct > 0 ? g.yield_pct : 100);
   }
 
@@ -125,6 +126,7 @@ module.exports = function ledger({
     user_id = null,
     unit_cost = null,
     untracked = null,
+    cost_was = null, // a delivery: the average cost before it, so a wrong one can be taken back
   }) {
     change = q4(change);
     if (!change) return null;
@@ -138,8 +140,8 @@ module.exports = function ledger({
     const id = Number(
       db
         .prepare(
-          `INSERT INTO inventory_log(ingredient_id, change, reason, category, note, ref, order_id, order_item_id, purchase_id, count_id, shift_id, user_id, unit_cost, balance_after, untracked)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+          `INSERT INTO inventory_log(ingredient_id, change, reason, category, note, ref, order_id, order_item_id, purchase_id, count_id, shift_id, user_id, unit_cost, balance_after, untracked, cost_was)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
         )
         .run(
           ingredient_id,
@@ -156,7 +158,8 @@ module.exports = function ledger({
           user_id,
           unit_cost ?? g.cost,
           balance,
-          off ? 1 : 0
+          off ? 1 : 0,
+          cost_was
         ).lastInsertRowid
     );
     if (!off) {
@@ -166,7 +169,7 @@ module.exports = function ledger({
     return { id, balance, cost: -change * (unit_cost ?? g.cost) };
   }
   // Weighted-average cost: new cost per base unit = (value of stock on hand + cost of what arrives) / (quantity on hand + quantity arriving).
-  // Negative/zero stock counts as 0 on hand, so the new purchase price simply becomes the cost.
+  // Negative/zero stock counts as 0 on hand, so the new purchase price simply becomes the cost. Returns the cost before it.
   function applyAverageCost(ingredientId, addQty, totalCost) {
     const g = db
       .prepare('SELECT stock, cost, key_item, product_id FROM ingredients WHERE id = ?')
@@ -177,6 +180,7 @@ module.exports = function ledger({
       Math.round(cost * 1e6) / 1e6,
       ingredientId
     );
+    return g.cost;
   }
   function stockWarnings(ids) {
     const out = [];

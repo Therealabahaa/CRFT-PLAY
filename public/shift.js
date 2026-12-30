@@ -62,6 +62,7 @@ views.shift = {
   async render(el) {
     const { shift } = await api('/api/shifts/current');
     state.shift = shift;
+    if (state.view !== this || !el.isConnected) return; // another screen was opened meanwhile
     const t = shift?.totals;
     el.innerHTML =
       ui`<div class="page-head"><h2>Shift</h2></div>` +
@@ -84,7 +85,7 @@ views.shift = {
           ? ui`<div class="cards"><div class="card kpi"><div class="l">Orders</div><div class="v">${t.orders}</div><small class="muted">Count the drawer when you end the shift</small></div></div>`
           : ui`<div class="cards">
         <div class="card kpi"><div class="l">Sales</div><div class="v">${money(t.revenue)}</div><small class="muted">${ui`${t.orders} orders`}</small></div>
-        ${t.gross !== undefined ? ui`<div class="card kpi"><div class="l">Gross profit</div><div class="v">${money(t.gross)}</div><small class="muted">${tr('Drinks cost')} · ${money(t.cogs)}${t.missing_costs ? ' · ' + tr('Some item costs are missing. Profit may be overstated.') : ''}</small></div>` : ''}
+        ${t.gross !== undefined ? ui`<div class="card kpi"><div class="l">Gross profit</div><div class="v">${money(t.gross)}</div><small class="muted">${tr('Drinks cost')} · ${money(SalesBreakdown.goods(t))}${t.variance ? ' · ' + SalesBreakdown.countLine() + ' ' + signedMoney(t.variance) : ''}${t.missing_costs ? ' · ' + tr('Some item costs are missing. Profit may be overstated.') : ''}</small></div>` : ''}
         ${shift.needs_tenders ? `<div class="card kpi"><div class="l">${tr('To allocate')}</div><div class="v">${money(t.deferred)}</div><small class="muted">${tr('Recorded at shift close')}</small></div>` : ''}
         <div class="card kpi"><div class="l">Cash sales</div><div class="v">${money(t.cash)}</div></div>
         ${acceptsCard() || t.card ? ui`<div class="card kpi"><div class="l">💳 Card</div><div class="v">${money(t.card)}</div></div>` : ''}
@@ -161,6 +162,7 @@ views.shift = {
     const drawList = safe(async () => {
       $('#sh-title').textContent = tr('Shifts — ') + shPeriod();
       const list = await api(`/api/shifts?from=${shHist.from}&to=${shHist.to}`);
+      if (!$('#sh-list')) return; // another screen was opened meanwhile
       const showPaymentDiff = list.some((s) => s.payment_difference != null);
       $('#sh-list').innerHTML = list.length
         ? ui`<table><thead><tr><th>Shift</th><th>${list.some((s) => s.label) ? tr('Name') : tr('Cashier')}</th><th>Started</th><th>Ended</th><th class="right">Orders</th><th class="right">Takings</th>${list[0].totals.gross !== undefined ? ui`<th class="right">Drinks cost</th><th class="right">Gross profit</th>` : ''}<th class="right">Cash out</th><th class="right">Drawer</th><th class="right">Counted</th><th class="right">Over / short</th>${showPaymentDiff ? `<th class="right">${tr('Payment difference')}</th>` : ''}</tr></thead><tbody>
@@ -209,7 +211,7 @@ views.shift = {
 // drawer lines the server writes (deliveries / expenses paid from the counter, refunds) are saved in English: shown in the app's language
 function moveReason(r) {
   let m = /^Delivery #(\d+)(.*)$/.exec(r);
-  if (m) return ui`Delivery #${m[1]}` + m[2];
+  if (m) return ui`Delivery #${m[1]}` + m[2].replace(/\((part )?paid\)$/, (x) => tr(x));
   m = /^Refund of order #(\d+)(?: \(shift #(\d+)\))?$/.exec(r);
   if (m) return m[2] ? ui`Refund of order #${m[1]} (shift #${m[2]})` : ui`Refund of order #${m[1]}`;
   const i = r.indexOf(' · '),

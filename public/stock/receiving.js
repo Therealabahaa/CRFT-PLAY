@@ -4,25 +4,59 @@
 /* ------------------------------ receive a delivery ------------------------------ */
 // where the money came from (deliveries and expenses): from the counter = out of the open shift's drawer (a Cash OUT on that shift)
 // counterFirst: a delivery during a shift is usually paid from the till, so it is the first choice there; an expense (rent, salaries…) starts on Cash
+// 'bank:<id>' = one of the lounge's own payment methods
+const paidFrom = (v) => {
+  const [method, id] = String(v).split(':');
+  return id ? { method, paid_with: id } : { method };
+};
+// the lounge's own payment methods (Settings → Payments): the money leaves the bank / online balance, and it says which one it was
+const methodSources = () =>
+  paymentChoices(false)
+    .filter(([id]) => id !== 'cash')
+    .map(([id, label]) => ['bank:' + id, label]);
+const fromBank = () =>
+  loungeUI.t('This comes out of the bank / online balance.', 'المبلغ بيتخصم من رصيد البنك / الأونلاين.');
 const payFromOptions = (shift, counterFirst = true) => {
   const counter = shift
     ? ui`<option value="drawer">Cash from the counter (shift #${shift.id})</option>`
     : ui('<option value="drawer" disabled>Cash from the counter — no shift open</option>');
-  const rest = ui('<option value="cash">Cash from the owner</option>'); // the lounge pays everything in cash (no bank / online choice)
-  return shift && counterFirst ? counter + rest : rest + counter;
+  const rest = ui('<option value="cash">Cash from the owner</option>'),
+    methods = methodSources()
+      .map(([v, label]) => `<option value="${esc(v)}">${esc(label)}</option>`)
+      .join('');
+  return (shift && counterFirst ? counter + rest : rest + counter) + methods;
 };
+// preId: one item to start with, a whole order from the shopping list: { supplier, lines: [{ id, qty, about }] }, or a delivery to correct:
+// { fix: what /api/purchases/:id says }
 const receiveModal = safe(async (preId) => {
+  const order = preId?.lines ? preId : null,
+    fix = preId?.fix || null;
+  if (order || fix) preId = null;
   const list = activeIngs().filter((g) => !g.is_prepared);
   if (!list.length)
     return toast(
       tr('Add an ingredient first (＋ New ingredient), or set up a ready-made product in the Menu'),
       'err'
     );
-  const [{ suppliers }, { shift }] = await Promise.all([
-    api('/api/purchases?from=9999-12-31&to=9999-12-31'),
-    api('/api/shifts/current'),
-  ]); // suppliers used before (for "pay later"); the open shift (for "from the counter")
-  let mode = 'now'; // 'now' = paid when it arrives, 'later' = on account (paid at the end of the month)
+  const [accounts, { shift }] = await Promise.all([api('/api/suppliers'), api('/api/shifts/current')]); // the supplier accounts; the open shift (for "from the counter")
+  let mode = fix?.account ? 'later' : 'now'; // 'now' = paid when it arrives, 'later' = on account (paid at the end of the month)
+  const paidSoFar = fix ? roundMoney(fix.payments.reduce((a, p) => a + p.amount, 0)) : 0,
+    // paid in parts, or from a drawer that was counted since: how it was paid is not changed here
+    settled =
+      !fix || (!(fix.account && paidSoFar) && !fix.payments.some((p) => p.closed))
+        ? ''
+        : fix.account
+          ? loungeUI.t(
+              `${moneyN(paidSoFar)} is already paid on this delivery, so the total can’t be less than that. Payments are changed in Bills to pay.`,
+              `اتدفع ${moneyN(paidSoFar)} من التوريد ده، فالإجمالي ماينفعش يقل عنهم. الدفعات بتتعدل من «فواتير للدفع».`
+            )
+          : loungeUI.t(
+              `It was paid from a drawer that is counted and closed, so the total has to stay ${moneyN(paidSoFar)}. If that is wrong, remove the delivery and receive it again.`,
+              `اتدفع من درج اتعد واتقفل، فالإجمالي لازم يفضل ${moneyN(paidSoFar)}. لو المبلغ غلط، امسح التوريد واستلمه من جديد.`
+            );
+  // who it came from is needed when it is owed; otherwise it is only asked, for the prices and the shopping list
+  const supplierLabel = () =>
+    mode === 'later' ? tr('Supplier') : loungeUI.t('Supplier (optional)', 'المورد (اختياري)');
   const blank = () => ({ ingredient_id: '', qty: '', factor: 1, cost: '' });
   const prefill = (g) => ({ ingredient_id: g.id, qty: '', factor: (bigUnit(g.unit) || [0, 1])[1], cost: '' }); // kg / L by default, pieces for pieces
   const scans = list.some((g) => g.barcodes?.length),
@@ -31,13 +65,36 @@ const receiveModal = safe(async (preId) => {
       return c ? list.filter((g) => g.barcodes?.some((b) => b.toLowerCase() === c)) : [];
     };
   const lines = [preId && invById(preId) ? prefill(invById(preId)) : blank()];
+  if (order) {
+    // the amounts that were ordered; what each one cost is typed from the supplier's bill (its box shows what the last price comes to)
+    const ordered = order.lines.filter((l) => list.some((g) => g.id === l.id));
+    if (ordered.length)
+      lines.splice(
+        0,
+        1,
+        ...ordered.map(({ id, qty, about }) => {
+          const [n, factor] = splitQty(invById(id).unit, qty);
+          return { ingredient_id: id, qty: +n.toFixed(4), factor, cost: '', about: roundMoney(about || 0) };
+        })
+      );
+  }
+  if (fix)
+    lines.splice(
+      0,
+      1,
+      ...fix.lines.map((l) => {
+        const [n, factor] = splitQty(invById(l.ingredient_id).unit, l.qty);
+        return { ingredient_id: l.ingredient_id, qty: +n.toFixed(4), factor, cost: l.cost, free: !l.cost };
+      })
+    );
   let stopScanning;
   const m = modal({
     onClose: () => stopScanning?.(),
     wide: true,
-    title: tr('Receive delivery'),
+    title: fix ? loungeUI.t(`Correct delivery #${fix.id}`, `تعديل التوريد #${fix.id}`) : tr('Receive delivery'),
     body: ui`<div class="receive-form">
-      
+      ${fix ? `<p>${loungeUI.t('Change what was entered wrong. The stock, the cost and the money follow, as if it had been right from the start.', 'عدّل اللي اتكتب غلط. المخزون والتكلفة والفلوس هيتعدلوا كأنه متسجل صح من الأول.')}</p>` : ''}
+      ${settingOn('count_profit') && !fix ? `<div class="existing row wrap spread" id="delivery-check" hidden><span></span><button class="btn small" id="before-receive">${tr('Count stock')}</button></div>` : ''}
       <h3>Delivery items</h3>
       <p class="muted">Enter the total cost for each item. Unit costs are calculated automatically.</p>
       <table><thead><tr><th>Item</th><th>Quantity</th><th>Line total</th><th>Adds to stock</th><th></th></tr></thead><tbody id="pl"></tbody></table>
@@ -54,23 +111,39 @@ const receiveModal = safe(async (preId) => {
           <select id="p-source" name="pay_from" aria-describedby="p-hint">${payFromOptions(shift)}</select>
           <small class="muted" id="p-hint"></small>
         </div>
-        <div class="hidden" id="p-sup"><label for="p-supplier">Supplier</label>
-          <input id="p-supplier" name="supplier" list="sups" placeholder="supplier name" autocomplete="off" required aria-describedby="p-bill">
-          <datalist id="sups">${suppliers.map((s) => `<option value="${esc(s)}">`).join('')}</datalist>
-          <small class="muted" id="p-bill">The stock goes in now. It shows under Inventory → Bills to pay until you pay it.</small>
+        <div id="p-sup"><label for="p-supplier" id="p-sup-label">${supplierLabel()}</label>
+          ${SupplierAccounts.picker('p-supplier')}
+          <small class="muted hidden" id="p-bill">The stock goes in now. It shows under Inventory → Bills to pay until you pay it.</small>
         </div>
+        ${settled ? `<p class="muted" id="p-settled">${settled}</p>` : ''}
       </div>
     </div>`,
     footer: ui`<div class="receive-total" aria-live="polite"><span id="p-total-label"></span><b id="ptot"></b></div>
-      <button class="btn" data-close>Cancel</button><button class="btn primary" id="p-go">Receive stock</button>`,
+      <button class="btn" data-close>Cancel</button><button class="btn primary" id="p-go">${fix ? loungeUI.t('Save the correction', 'احفظ التعديل') : tr('Receive stock')}</button>`,
   });
+  const supplier = SupplierAccounts.bind(
+    m.el,
+    'p-supplier',
+    accounts,
+    order?.supplier || fix?.supplier || ''
+  );
   const source = $('#p-source', m.el);
+  if (fix?.payments.length) {
+    const [p] = fix.payments,
+      was = p.paid_with ? 'bank:' + p.paid_with : p.method;
+    // it was paid in a way that is not on the list any more
+    if (![...source.options].some((o) => o.value === was))
+      source.add(new Option(ExpenseUI.source(p.method, p.paid_with), was));
+    source.value = was;
+  }
   const updatePaymentHint = () => {
     $('#p-hint', m.el).textContent = !shift
       ? tr('No shift is open, so it can’t be paid from the counter now.')
       : source.value === 'drawer'
         ? tr('This payment comes out of the shift’s cash drawer.')
-        : tr('The shift’s cash drawer stays unchanged.');
+        : paidFrom(source.value).method === 'bank'
+          ? fromBank()
+          : tr('The shift’s cash drawer stays unchanged.');
   };
   source.onchange = updatePaymentHint;
   updatePaymentHint();
@@ -92,7 +165,7 @@ const receiveModal = safe(async (preId) => {
             </select>` : ''}
           </div></td>
           <td><label for="p-cost-${i}">Line total</label>
-            <input id="p-cost-${i}" data-f="cost" type="number" inputmode="decimal" step="any" min="0" value="${l.cost}" placeholder="${currency()}">
+            <input id="p-cost-${i}" data-f="cost" type="number" inputmode="decimal" step="any" min="0" value="${l.cost}" placeholder="${l.about ? '≈ ' + l.about : currency()}">
           </td>
           <td id="pb-${i}"></td>
           <td><button class="btn" data-rm="${i}" aria-label="Remove item" title="Remove item">×</button></td>
@@ -113,6 +186,26 @@ const receiveModal = safe(async (preId) => {
           ? `<b>${fmtQty(base, g.unit)}</b>${cost > 0 ? ui`<br><small class="muted">${moneyN(cost / (bigUnit(g.unit) ? base / bigUnit(g.unit)[1] : base))} per ${tr(bigUnit(g.unit) ? bigUnit(g.unit)[0] : 'piece')}</small>` : ''}`
           : '';
     });
+    const banner = $('#delivery-check', m.el);
+    if (banner) {
+      const low = lines.map((l) => invById(l.ingredient_id)).filter((g) => g && hasStock(g) && g.stock <= 0);
+      banner.hidden = !low.length;
+      $('span', banner).textContent =
+        low.map((g) => g.name + ' ' + fmtQty(g.stock, g.unit)).join(' · ') +
+        ' — ' +
+        loungeUI.t(
+          'If some is still on the shelf, count it before adding the new stock.',
+          'لو لسه فيه منه على الرف، اجرده قبل ما تضيف الجديد.'
+        );
+      $('#before-receive', banner).onclick = safe(() =>
+        countModal({
+          done: async () => {
+            await loadIngs();
+            derived();
+          },
+        })
+      );
+    }
     $('#ptot', m.el).textContent = moneyN(total);
     $('#p-total-label', m.el).textContent = mode === 'later' ? tr('Total owed') : tr('Total paid');
   };
@@ -155,19 +248,26 @@ const receiveModal = safe(async (preId) => {
       redraw();
     }
   };
+  const showMode = () => {
+    $$('#p-mode button', m.el).forEach((x) => {
+      x.classList.toggle('on', x.dataset.m === mode);
+      x.setAttribute('aria-pressed', String(x.dataset.m === mode));
+    });
+    $('#p-sup-label', m.el).textContent = supplierLabel();
+    $('#p-supplier', m.el).required = mode === 'later';
+    $('#p-bill', m.el).classList.toggle('hidden', mode !== 'later' || !!fix);
+    $('#p-from', m.el).classList.toggle('hidden', mode === 'later' || !!settled);
+    $('#p-mode', m.el).parentElement.classList.toggle('hidden', !!settled);
+    derived();
+  };
+  if (fix) showMode();
   $('#p-mode', m.el).onclick = (e) => {
     const c = e.target.closest('[data-m]');
     if (!c) return;
     mode = c.dataset.m;
-    $$('#p-mode button', m.el).forEach((x) => {
-      x.classList.toggle('on', x === c);
-      x.setAttribute('aria-pressed', String(x === c));
-    });
-    $('#p-sup', m.el).classList.toggle('hidden', mode !== 'later');
-    $('#p-from', m.el).classList.toggle('hidden', mode === 'later');
-    derived();
-    if (mode === 'later') $('#p-supplier', m.el).focus({ preventScroll: true });
+    showMode();
     $('.receive-payment', m.el).scrollIntoView({ block: 'nearest' });
+    if (mode === 'later') supplier.start();
   };
   $('#pl-add', m.el).onclick = () => {
     lines.push(blank());
@@ -343,14 +443,21 @@ const receiveModal = safe(async (preId) => {
     if (!send.length) throw new Error(tr('Choose what you received'));
     for (const l of send) {
       if (!(Number(l.qty) > 0)) throw new Error(ui`Say how much of ${invById(l.ingredient_id).name} you got`);
-      if (!(Number(l.cost) > 0))
+      if (!(Number(l.cost) > 0) && !(l.free && Number(l.cost) === 0))
+        // free = it cost nothing when it was received
         throw new Error(ui`Enter what you paid in total for ${invById(l.ingredient_id).name}`);
     }
-    if (mode === 'later' && !val(m.el, 'supplier').trim()) throw new Error(tr('Say which supplier you owe'));
-    await api('/api/purchases', 'POST', {
+    if (mode === 'later' && !supplier.get()) {
+      supplier.start();
+      throw new Error(tr('Say which supplier you owe'));
+    }
+    const from = paidFrom(val(m.el, 'pay_from'));
+    await api('/api/purchases' + (fix ? '/' + fix.id : ''), fix ? 'PUT' : 'POST', {
+      version: fix?.version,
       on_account: mode === 'later',
-      pay_method: val(m.el, 'pay_from'),
-      supplier: mode === 'later' ? val(m.el, 'supplier').trim() : '', // no date sent: the server stamps the delivery with today's date
+      pay_method: from.method,
+      paid_with: from.paid_with,
+      supplier: supplier.get(), // no date sent: the server stamps the delivery with today's date
       lines: send.map((l) => {
         const g = invById(l.ingredient_id),
           size = g.purchase_size > 0 ? g.purchase_size : 1;
@@ -364,6 +471,10 @@ const receiveModal = safe(async (preId) => {
       }),
     });
     m.close();
+    if (fix) {
+      toast(loungeUI.t(`Delivery #${fix.id} corrected ✔`, `التوريد #${fix.id} اتعدل ✔`));
+      return afterChange();
+    }
     toast(
       mode === 'later'
         ? tr('Delivery received — added to Bills to pay ✔')

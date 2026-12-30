@@ -101,6 +101,17 @@ document.addEventListener('keydown', (e) => {
 });
 const val = (el, name) => el.querySelector(`[name="${name}"]`)?.value ?? '';
 const checked = (el, name) => !!el.querySelector(`[name="${name}"]`)?.checked;
+// 📋 A phone opens the system over plain http, where the browser's own clipboard is not available
+async function copyText(text) {
+  if (navigator.clipboard) return navigator.clipboard.writeText(text);
+  const box = document.createElement('textarea');
+  box.value = text;
+  ($('.modal') || document.body).appendChild(box);
+  box.select();
+  const done = document.execCommand('copy');
+  box.remove();
+  if (!done) throw Error(tr('Could not copy — select the text and copy it'));
+}
 function confirmBox(msg, label = tr('Confirm')) {
   return new Promise((res) => {
     let yes = false;

@@ -18,7 +18,7 @@ module.exports = function stock({
   roundMoney,
   applyAverageCost,
   moveStock,
-  payMethod,
+  moneyFrom,
   drawerOut,
   purchaseNames,
   currentShift,
@@ -32,12 +32,22 @@ module.exports = function stock({
   fmtQ,
   stockAlert,
   driftRows,
+  priceRises,
+  itemsAffected,
+  logError,
+  supplierName,
 }) {
   // Purchases / receiving. The PURCHASE unit (Bag, Carton, Box) is separate from the BASE unit used for stock (g, ml, pcs):
   // base_qty = purchase_qty × size, where size = how many base units one purchase unit contains.
   function receivePurchase({ body, user }) {
     const id = tx(() => recordPurchase(body, user));
     broadcast('menu');
+    announceDelivery(id, body, user);
+    return { id };
+  }
+
+  // the owners' message about a delivery that was just saved, and the one about a dearer price
+  function announceDelivery(id, body, user) {
     const p = db.prepare('SELECT supplier, total_cost FROM purchases WHERE id = ?').get(id);
     const lines = db
       .prepare(
@@ -45,12 +55,72 @@ module.exports = function stock({
       )
       .all(id);
     const acct = body.on_account === true,
-      drawer = !acct && body.pay_method === 'drawer';
+      from = acct ? null : moneyFrom(body.pay_method, body.paid_with);
     waNotify(
       'important',
-      `📦 ${acct ? 'استلام بضاعة بالآجل (لم تُدفع بعد)' : 'شراء بضاعة'} — توريد #${id}${p.supplier ? ' من ' + p.supplier : ''}\n${lines.map((l) => `• ${l.name}: ${arQ(l.base_qty, l.unit)} — ${arMoney(l.total_cost)}`).join('\n')}\n${acct ? 'المستحق' : 'الإجمالي'}: ${arMoney(p.total_cost)}${drawer ? ' (اتدفع من درج الكاشير)' : ''}\nبواسطة ${user.name} · ${waWhen()}`
+      `📦 ${acct ? 'استلام بضاعة بالآجل (لم تُدفع بعد)' : 'شراء بضاعة'} — توريد #${id}${p.supplier ? ' من ' + p.supplier : ''}\n${lines.map((l) => `• ${l.name}: ${arQ(l.base_qty, l.unit)} — ${arMoney(l.total_cost)}`).join('\n')}\n${acct ? 'المستحق' : 'الإجمالي'}: ${arMoney(p.total_cost)}${from?.method === 'drawer' ? ' (اتدفع من درج الكاشير)' : from?.paid_with ? ` (${from.name})` : ''}\nبواسطة ${user.name} · ${waWhen()}`
     );
-    return { id };
+    try {
+      priceAlert(id, p.supplier);
+    } catch (e) {
+      logError('price alert', e); // the delivery itself is saved
+    }
+  }
+
+  // 📈 something in this delivery costs more than the time before: by how much, and what it does to the items sold
+  function priceAlert(id, supplier) {
+    const list = priceRises(id);
+    if (!list.length) return;
+    const per = (g) => (g.unit === 'g' || g.unit === 'ml' ? 1000 : 1),
+      unit = (g) => ({ g: 'الكيلو', ml: 'اللتر', kg: 'الكيلو', L: 'اللتر' })[g.unit] || 'القطعة',
+      items = itemsAffected(list),
+      shown = items.slice(0, 8);
+    waNotify(
+      'price_up',
+      `📈 سعر الشراء زاد — توريد #${id}${supplier ? ' من ' + supplier : ''}\n${list
+        .map(
+          (g) =>
+            `• ${g.name}: سعر ${unit(g)} كان ${arMoney(g.was * per(g))} وبقى ${arMoney(g.price * per(g))} (زيادة ${Math.round(g.percent)}%)`
+        )
+        .join('\n')}${
+        shown.length
+          ? `\n\nالأصناف المتأثرة بالسعر الجديد:\n${shown
+              .map(
+                (i) =>
+                  `• ${i.name}: التكلفة كانت ${arMoney(i.was)} وبقت ${arMoney(i.cost)} · السعر ${arMoney(i.price)} · المكسب ${arMoney(i.profit)}${i.profit < 0 ? ' 🔻' : ''}`
+              )
+              .join('\n')}${items.length > shown.length ? `\nو${items.length - shown.length} كمان` : ''}`
+          : ''
+      }`
+    );
+  }
+
+  // One line of a delivery as it was typed. known = the items already on a delivery that is being corrected (one may have been deleted since)
+  function purchaseLine(l, known) {
+    const g = known?.has(Number(l.ingredient_id)) ? ing(l.ingredient_id) : activeIng(l.ingredient_id);
+    if (
+      l.expected_product != null &&
+      (g.product_id !== +l.expected_product ||
+        !db
+          .prepare("SELECT 1 FROM items WHERE id=? AND active=1 AND inventory_mode='simple'")
+          .get(g.product_id))
+    )
+      throw new HttpError(409, messageText('Stock changed. Count again.'));
+    if ((l.expected_product != null || l.expiry) && !isTracked(g))
+      throw new HttpError(400, messageText('Barcode items need tracked stock before sale.'));
+    if (g.is_prepared)
+      throw new HttpError(
+        400,
+        messageText`${g.name} is made in-house — record a batch instead of a purchase`
+      );
+    const pq = num(l.purchase_qty),
+      size = num(l.size),
+      cost = num(l.total_cost),
+      baseQty = q4(pq * size);
+    if (!(pq > 0) || !(size > 0) || !(baseQty > 0) || pq > 1e7 || size > 1e9 || cost > 1e9)
+      throw new HttpError(400, messageText`Enter a sensible quantity, size and price for ${g.name}`);
+    if (cost < 0) throw new HttpError(400, messageText`Cost for ${g.name} cannot be negative`);
+    return { g, unit: str(l.purchase_unit, 20), pq, size, cost, baseQty };
   }
 
   // Records a delivery: purchase + stock movement(s) + weighted-average cost + an Expense. Must run inside a transaction.
@@ -60,46 +130,30 @@ module.exports = function stock({
     const date = new Date().toLocaleDateString('sv'); // always today — a delivery is recorded when it's received, never backdated
     {
       // on account: the goods arrive now (stock and cost go in) but nothing is paid yet — it is owed to the supplier until it is paid from Inventory → Bills to pay
-      const onAccount = body.on_account === true;
-      if (onAccount && !str(body.supplier))
-        throw new HttpError(400, messageText('Say which supplier you owe'));
+      const onAccount = body.on_account === true,
+        supplier = supplierName(body.supplier); // one of the supplier accounts, or nobody
+      if (onAccount && !supplier) throw new HttpError(400, messageText('Say which supplier you owe'));
+      // the number of a delivery that was removed is not given to another one
+      const next = db
+        .prepare(
+          'SELECT MAX(COALESCE((SELECT MAX(id) FROM purchases), 0), COALESCE((SELECT MAX(purchase_id) FROM delivery_changes), 0)) + 1 AS id'
+        )
+        .get().id;
       const pid = Number(
         db
           .prepare(
-            'INSERT INTO purchases(supplier, date, note, user_id, paid, recorded_name) VALUES (?,?,?,?,?,?)'
+            'INSERT INTO purchases(id, supplier, date, note, user_id, paid, recorded_name) VALUES (?,?,?,?,?,?,?)'
           )
-          .run(str(body.supplier, 80), date, str(body.note, 300), user.id, onAccount ? 0 : 1, user.name)
+          .run(next, supplier, date, str(body.note, 300), user.id, onAccount ? 0 : 1, user.name)
           .lastInsertRowid
       );
       let total = 0;
       for (const l of lines) {
-        const g = activeIng(l.ingredient_id);
-        if (
-          l.expected_product != null &&
-          (g.product_id !== +l.expected_product ||
-            !db
-              .prepare("SELECT 1 FROM items WHERE id=? AND active=1 AND inventory_mode='simple'")
-              .get(g.product_id))
-        )
-          throw new HttpError(409, messageText('Stock changed. Count again.'));
-        if ((l.expected_product != null || l.expiry) && !isTracked(g))
-          throw new HttpError(400, messageText('Barcode items need tracked stock before sale.'));
-        if (g.is_prepared)
-          throw new HttpError(
-            400,
-            messageText`${g.name} is made in-house — record a batch instead of a purchase`
-          );
-        const pq = num(l.purchase_qty),
-          size = num(l.size),
-          cost = num(l.total_cost);
-        if (!(pq > 0) || !(size > 0) || pq > 1e7 || size > 1e9 || cost > 1e9)
-          throw new HttpError(400, messageText`Enter a sensible quantity, size and price for ${g.name}`);
-        if (cost < 0) throw new HttpError(400, messageText`Cost for ${g.name} cannot be negative`);
-        const baseQty = q4(pq * size);
+        const { g, unit, pq, size, cost, baseQty } = purchaseLine(l);
         db.prepare(
           'INSERT INTO purchase_items(purchase_id, ingredient_id, purchase_unit, purchase_qty, size, base_qty, total_cost) VALUES (?,?,?,?,?,?,?)'
-        ).run(pid, g.id, str(l.purchase_unit, 20), pq, size, baseQty, roundMoney(cost));
-        applyAverageCost(g.id, baseQty, cost); // before the movement, so "stock on hand" is the quantity before this delivery
+        ).run(pid, g.id, unit, pq, size, baseQty, roundMoney(cost));
+        const cost_was = applyAverageCost(g.id, baseQty, cost); // before the movement, so "stock on hand" is the quantity before this delivery
         moveStock({
           ingredient_id: g.id,
           change: baseQty,
@@ -108,11 +162,12 @@ module.exports = function stock({
           purchase_id: pid,
           user_id: user.id,
           unit_cost: cost / baseQty,
-          ref: `Purchase #${pid}${body.supplier ? ' · ' + str(body.supplier, 40) : ''}`,
+          cost_was,
+          ref: `Purchase #${pid}${supplier ? ' · ' + str(supplier, 40) : ''}`,
           note: str(body.note, 200),
         });
         db.prepare('UPDATE ingredients SET purchase_unit = ?, purchase_size = ? WHERE id = ?').run(
-          str(l.purchase_unit, 20) || g.purchase_unit,
+          unit || g.purchase_unit,
           size,
           g.id
         );
@@ -121,20 +176,21 @@ module.exports = function stock({
       db.prepare('UPDATE purchases SET total_cost = ? WHERE id = ?').run(roundMoney(total), pid);
       if (total > 0 && !onAccount) {
         // the money paid for the delivery goes straight into Expenses (category Ingredients)
-        const method = payMethod(body.pay_method);
+        const { method, paid_with } = moneyFrom(body.pay_method, body.paid_with);
         const eid = Number(
           db
             .prepare(
-              'INSERT INTO expenses(date, category, amount, note, user_id, purchase_id, method, recorded_name) VALUES (?,?,?,?,?,?,?,?)'
+              'INSERT INTO expenses(date, category, amount, note, user_id, purchase_id, method, paid_with, recorded_name) VALUES (?,?,?,?,?,?,?,?,?)'
             )
             .run(
               date,
               'Ingredients',
               roundMoney(total),
-              `Delivery #${pid}${body.supplier ? ' · ' + str(body.supplier, 40) : ''}`,
+              `Delivery #${pid}${supplier ? ' · ' + str(supplier, 40) : ''}`,
               user.id,
               pid,
               method,
+              paid_with,
               user.name
             ).lastInsertRowid
         );
@@ -205,7 +261,9 @@ module.exports = function stock({
     return { ok: true };
   }
 
-  // Physical stock count: counted − system quantity (read at the moment of confirming) becomes an adjustment movement per item
+  // Physical stock count: counted − system quantity (read at the moment of confirming) becomes an adjustment movement per item.
+  // profit: the difference is really gone (or really there), so it goes into the cost of goods. Such a movement has the category 'portion',
+  // which is what the profit reports add up; without it the count corrects the stock and leaves the profit as it was.
   function countInventory({ body, user }) {
     const lines = (Array.isArray(body.lines) ? body.lines : []).filter(
       (l) => l && typeof l === 'object' && l.counted !== '' && l.counted !== null && l.counted !== undefined
@@ -215,10 +273,17 @@ module.exports = function stock({
     const cat = ADJUST_CATS.includes(body.category) ? body.category : null;
     if (!cat) throw new HttpError(400, messageText('Choose a reason for the differences'));
     const note = str(body.note, 200);
+    const profit = body.profit === true,
+      shift_id = profit ? (currentShift()?.id ?? null) : null;
     const result = tx(() => {
+      if (body.profit !== undefined)
+        db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES ('count_profit',?)").run(
+          profit ? '1' : '0'
+        ); // the next count starts with the same answer
       const cid = Number(
-        db.prepare('INSERT INTO stock_counts(category, note, user_id) VALUES (?,?,?)').run(cat, note, user.id)
-          .lastInsertRowid
+        db
+          .prepare('INSERT INTO stock_counts(category, note, user_id, profit, shift_id) VALUES (?,?,?,?,?)')
+          .run(cat, note, user.id, profit ? 1 : 0, shift_id).lastInsertRowid
       );
       const out = [];
       for (const l of lines) {
@@ -234,28 +299,37 @@ module.exports = function stock({
           throw new HttpError(409, messageText('Stock changed. Count again.') + ' ' + g.name);
         const diff = q4(counted - g.stock);
         db.prepare(
-          'INSERT INTO stock_count_items(count_id, ingredient_id, system_qty, counted_qty, difference) VALUES (?,?,?,?,?)'
-        ).run(cid, g.id, g.stock, counted, diff);
+          'INSERT INTO stock_count_items(count_id, ingredient_id, system_qty, counted_qty, difference, cost) VALUES (?,?,?,?,?,?)'
+        ).run(cid, g.id, g.stock, counted, diff, g.cost);
         if (diff)
           moveStock({
             ingredient_id: g.id,
             change: diff,
             type: 'count',
-            category: cat,
+            category: profit ? 'portion' : cat,
             note,
             ref: `Stock count #${cid}`,
             count_id: cid,
+            shift_id,
             user_id: user.id,
           });
-        out.push({ name: g.name, unit: g.unit, system: g.stock, counted, difference: diff });
+        // cost: what the difference is worth at the average cost now (minus = missing), as the movement above keeps it
+        out.push({
+          name: g.name,
+          unit: g.unit,
+          system: g.stock,
+          counted,
+          difference: diff,
+          cost: roundMoney(diff * g.cost),
+        });
       }
-      return { id: cid, lines: out };
+      return { id: cid, profit, lines: out };
     });
     const diffs = result.lines.filter((l) => l.difference);
     if (diffs.length)
       waNotify(
         'important',
-        `🔢 جرد المخزون — ${diffs.length} فرق\n${diffs.map((l) => `• ${l.name}: ${l.difference > 0 ? '+' : '−'}${arQ(Math.abs(l.difference), l.unit)} (في النظام ${arQ(l.system, l.unit)}، المعدود ${arQ(l.counted, l.unit)})`).join('\n')}\nبواسطة ${user.name} · ${waWhen()}`
+        `🔢 جرد المخزون — ${diffs.length} فرق\n${diffs.map((l) => `• ${l.name}: ${l.difference > 0 ? '+' : '−'}${arQ(Math.abs(l.difference), l.unit)} (في النظام ${arQ(l.system, l.unit)}، المعدود ${arQ(l.counted, l.unit)})`).join('\n')}${profit ? '\nالفرق داخل في الربح: ' + arMoney(roundMoney(diffs.reduce((a, l) => a + l.cost, 0))) : ''}\nبواسطة ${user.name} · ${waWhen()}`
       );
     broadcast('menu');
     return result;
@@ -337,5 +411,7 @@ module.exports = function stock({
     correctOpeningStock,
     reconcileInventory,
     recordPurchase,
+    announceDelivery,
+    purchaseLine,
   };
 };

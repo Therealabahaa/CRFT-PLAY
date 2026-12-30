@@ -44,7 +44,7 @@ const reasonLabel = (c) =>
   ([
     ...WASTE_REASONS,
     ...ADJUST_REASONS,
-    ['portion', tr('Verified measurement')],
+    ['portion', tr('Counted, in the profit')],
     ['packing_unit', tr('Packaging')],
     ['packing_once', tr('Packaging')],
     ['remake', tr('Remade order')],
@@ -129,6 +129,7 @@ const inv = {
   rtab: 'trace',
   rFrom: null,
   rTo: null,
+  account: null,
 };
 const invById = (id) => inv.ings.find((g) => g.id == id);
 const activeIngs = () => inv.ings.filter((g) => g.active);

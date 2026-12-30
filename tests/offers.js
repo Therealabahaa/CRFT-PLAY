@@ -34,6 +34,7 @@ test('monthly stock report separates deliveries, credit, historical costs and ov
     size,
     total_cost,
   });
+  for (const name of ['West', 'East']) await call('POST', '/api/suppliers', { name });
   await call('POST', '/api/purchases', {
     supplier: 'West',
     lines: [line(roast, 3, 2000, 600), line(milk, 2, 1000, 40)],

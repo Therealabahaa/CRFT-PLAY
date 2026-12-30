@@ -325,7 +325,7 @@ module.exports = function shifts({
         : `${label}: المتوقع ${arMoney(exp)}، المعدود ${arMoney(got)} — ${d === 0 ? 'مظبوط ✓' : (d < 0 ? 'عجز ' : 'زيادة ') + arMoney(Math.abs(d))}`;
     waNotify(
       'important',
-      `${bad ? '⚠️' : '✅'} انتهت ${s.label ? shiftLabelAr(s.label) : 'الوردية'} #${s.id} — ${s.label ? 'فتحها ' : ''}${sum.user_name}\nالبداية: ${waWhen(new Date(utcMs(s.opened_at)))}\nالنهاية: ${waWhen()}\nالمبيعات: ${arMoney(sum.totals.revenue)} (${sum.totals.orders} طلب)${paymentNote}\nتكلفة البضاعة: ${arMoney(sum.totals.cogs)} · إجمالي الربح: ${arMoney(sum.totals.gross)}${sum.totals.missing_costs ? ' (تكلفة بعض الأصناف غير مسجلة)' : ''}\n${line('الكاش', expCash, cash, diff)}\n${line('الفيزا', expCard, card, cdiff)}\n${counts.length ? counts.map((m) => line(paymentNames()[m.id] || (m.id === 'talabat_online' ? 'تحويل توصيل' : m.id), m.expected, m.counted, m.difference)).join('\n') : line('التحويلات والمحافظ', expOther, other, xdiff)}${tables.length ? `\n🎮 حسابات مفتوحة اتنقلت للوردية الجاية: ${tables.map((t) => `${t.name} (${arMoney(t.total)})`).join('، ')}` : ''}`
+      `${bad ? '⚠️' : '✅'} انتهت ${s.label ? shiftLabelAr(s.label) : 'الوردية'} #${s.id} — ${s.label ? 'فتحها ' : ''}${sum.user_name}\nالبداية: ${waWhen(new Date(utcMs(s.opened_at)))}\nالنهاية: ${waWhen()}\nالمبيعات: ${arMoney(sum.totals.revenue)} (${sum.totals.orders} طلب)${paymentNote}\nتكلفة البضاعة: ${arMoney(sum.totals.cogs)}${sum.totals.variance ? ` (منها ${sum.totals.variance < 0 ? 'عجز' : 'زيادة'} الجرد ${arMoney(Math.abs(sum.totals.variance))})` : ''} · إجمالي الربح: ${arMoney(sum.totals.gross)}${sum.totals.missing_costs ? ' (تكلفة بعض الأصناف غير مسجلة)' : ''}\n${line('الكاش', expCash, cash, diff)}\n${line('الفيزا', expCard, card, cdiff)}\n${counts.length ? counts.map((m) => line(paymentNames()[m.id] || (m.id === 'talabat_online' ? 'تحويل توصيل' : m.id), m.expected, m.counted, m.difference)).join('\n') : line('التحويلات والمحافظ', expOther, other, xdiff)}${tables.length ? `\n🎮 حسابات مفتوحة اتنقلت للوردية الجاية: ${tables.map((t) => `${t.name} (${arMoney(t.total)})`).join('، ')}` : ''}`
     );
     {
       // on Telegram the full shift report follows as a PDF (everything sold, cash moves, waste), a few seconds after the message above
@@ -337,7 +337,7 @@ module.exports = function shifts({
         );
     }
     if (!showShiftProfit(user))
-      for (const key of ['sales', 'cogs', 'gross', 'missing_costs', 'breakdown'])
+      for (const key of ['sales', 'cogs', 'gross', 'missing_costs', 'variance', 'breakdown'])
         delete sum.totals[key];
     return { shift: blindShift(sum, user) };
   }

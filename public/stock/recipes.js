@@ -4,30 +4,75 @@
 TAB_RENDER.recipes = async (el) => {
   const { items, categories } = await api('/api/menu?all=1');
   state.menu = null;
-  el.innerHTML = ui`<div class="card"><div class="row wrap spread" style="margin-bottom:12px"><div><h3>What does each product use?</h3><p class="muted" style="margin:4px 0 0">Click a product to set its recipe. After that, every sale takes those amounts out of stock automatically — and you see what each product costs you.</p></div>
-    <input id="rc-q" placeholder="🔍 Search products…" style="width:220px"></div><div class="tbl-wrap"><table><thead><tr><th>Product</th><th>Stock tracking</th><th>Uses</th><th class="right">Costs you</th><th class="right">Price</th><th class="right">You make</th><th class="right">Cost %</th></tr></thead><tbody id="rc-rows"></tbody></table></div>
+  const t = loungeUI.t,
+    view = (inv.recipes ||= { sort: 'menu', show: 'all' });
+  // what each product costs and leaves, worked out once
+  for (const i of items) {
+    i.tracked = i.inventory_mode !== 'none';
+    i.costs = i.tracked
+      ? costOfLines(i.recipe.map((r) => ({ ingredient_id: r.ingredient_id, qty: r.qty })))
+      : null;
+    i.share = i.tracked && i.price > 0 ? i.costs / i.price : null;
+    // a recipe with nothing in it, or that costs nothing, says nothing about the profit
+    i.missing = !i.tracked || !(i.costs > 0);
+  }
+  const SHOW = [
+    ['all', t('All', 'الكل'), () => true],
+    ['missing', t('Not set up or no cost', 'من غير وصفة أو تكلفة'), (i) => i.missing],
+    ['dear', t('Cost over 40%', 'تكلفته فوق 40%'), (i) => i.share > 0.4],
+  ];
+  const SORT = [
+    ['menu', t('Menu order', 'ترتيب المنيو'), () => 0],
+    ['share', t('Highest cost % first', 'الأعلى تكلفة الأول'), (a, b) => (b.share ?? -1) - (a.share ?? -1)],
+    [
+      'profit',
+      t('Lowest profit first', 'الأقل ربح الأول'),
+      (a, b) => (a.missing ? 1e12 : a.price - a.costs) - (b.missing ? 1e12 : b.price - b.costs),
+    ],
+  ];
+  el.innerHTML = ui`<div class="card"><h3>What does each product use?</h3><p class="rp-about">Click a product to set its recipe. After that, every sale takes those amounts out of stock automatically — and you see what each product costs you.</p>
+    <div class="row wrap stk-tools"><input id="rc-q" type="search" placeholder="🔍 Search products…"><div class="seg" id="rc-show" role="group">${SHOW.map(([k, name, is]) => `<button type="button" data-k="${k}">${name} ${items.filter(is).length}</button>`).join('')}</div><select id="rc-sort" aria-label="${t('Sort', 'الترتيب')}">${SORT.map(([k, name]) => `<option value="${k}" ${k === view.sort ? 'selected' : ''}>${name}</option>`).join('')}</select></div>
+    <div class="tbl-wrap"><table class="tbl-cards stk-press stk-recipes"><thead><tr><th>Product</th><th>Stock tracking</th><th>Uses</th><th class="right">Costs you</th><th class="right">Price</th><th class="right">You make</th><th class="right">Cost %</th></tr></thead><tbody id="rc-rows"></tbody></table></div>
     <p class="muted" style="font-size:13px;margin:12px 0 0">“Costs you” uses what you paid for each ingredient. Changing a recipe only affects future sales — past sales keep what was already recorded.</p></div>`;
   const draw = () => {
-    const q = $('#rc-q').value.trim().toLowerCase();
-    $('#rc-rows').innerHTML =
-      items
-        .filter((i) => !q || i.name.toLowerCase().includes(q))
+    const q = $('#rc-q', el).value.trim().toLowerCase();
+    for (const b of $$('#rc-show button', el)) {
+      b.classList.toggle('on', b.dataset.k === view.show);
+      b.setAttribute('aria-pressed', String(b.dataset.k === view.show));
+    }
+    const list = items
+      .filter((i) => !q || i.name.toLowerCase().includes(q))
+      .filter(SHOW.find(([k]) => k === view.show)[2])
+      .sort(SORT.find(([k]) => k === view.sort)[2]);
+    $('#rc-rows', el).innerHTML =
+      list
         .map((i) => {
-          const tracked = i.inventory_mode !== 'none',
-            cost = tracked
-              ? costOfLines(i.recipe.map((r) => ({ ingredient_id: r.ingredient_id, qty: r.qty })))
-              : null;
+          const { tracked, costs: cost } = i;
           return `<tr data-id="${i.id}" style="cursor:pointer"><td><b>${esc(i.name)}</b><br><small class="muted">${esc(categories.find((c) => c.id === i.category_id)?.name || '')}</small></td>
         <td>${i.inventory_mode === 'recipe' ? pill('new', tr('Ingredients')) : i.inventory_mode === 'simple' ? pill('preparing', tr('Ready-made')) : pill('unpaid', tr('Not set up'))}</td>
-        <td><small>${i.inventory_mode === 'simple' ? ui`Own stock: ${fmtQty(invById(i.recipe[0]?.ingredient_id)?.stock ?? 0, 'pcs')}` : tracked ? esc(i.recipe.map((r) => `${r.name} ${fmtQty(r.qty, r.unit)}`).join(' · ')) || ui('<span class="muted">nothing yet</span>') : '<span class="muted">—</span>'}</small></td>
+        <td class="wide"><small>${i.inventory_mode === 'simple' ? ui`Own stock: ${fmtQty(invById(i.recipe[0]?.ingredient_id)?.stock ?? 0, 'pcs')}` : tracked ? i.recipe.map((r) => `<bdi>${esc(r.name)}</bdi> <bdi>${fmtQty(r.qty, r.unit)}</bdi>`).join(' · ') || ui('<span class="muted">nothing yet</span>') : '<span class="muted">—</span>'}</small></td>
         <td class="right">${tracked ? moneyN(cost) : '—'}</td><td class="right">${moneyN(i.price)}</td>
-        <td class="right" style="color:${tracked && i.price - cost < 0 ? 'var(--bad)' : ''}">${tracked ? moneyN(i.price - cost) : '—'}</td><td class="right">${tracked && i.price > 0 ? Math.round((cost / i.price) * 100) + '%' : '—'}</td></tr>`;
+        <td class="right" style="color:${tracked && i.price - cost < 0 ? 'var(--bad)' : ''}">${tracked ? moneyN(i.price - cost) : '—'}</td><td class="right">${tracked && i.price > 0 ? `${i.share > 0.4 ? '<b class="rp-warn">⚠ ' : ''}${Math.round((cost / i.price) * 100)}%${i.share > 0.4 ? '</b>' : ''}` : '—'}</td></tr>`;
         })
-        .join('') || ui('<tr><td colspan="7" class="empty">No products yet — add them in Menu</td></tr>');
+        .join('') ||
+      (items.length
+        ? `<tr><td colspan="7" class="empty">${tr('Nothing matches')}</td></tr>`
+        : ui('<tr><td colspan="7" class="empty">No products yet — add them in Menu</td></tr>'));
+    StockPages.label(el);
   };
-  $('#rc-q').oninput = draw;
+  $('#rc-show', el).onclick = (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    view.show = b.dataset.k;
+    draw();
+  };
+  $('#rc-sort', el).onchange = (e) => {
+    view.sort = e.target.value;
+    draw();
+  };
+  $('#rc-q', el).oninput = draw;
   draw();
-  $('#rc-rows').onclick = (e) => {
+  $('#rc-rows', el).onclick = (e) => {
     const tr = e.target.closest('tr[data-id]');
     if (tr) recipeModal(items.find((i) => i.id == tr.dataset.id));
   };

@@ -9,6 +9,7 @@ module.exports = function ingredients({
   tx,
   num,
   round2,
+  roundMoney,
   moveStock,
   waNotify,
   arQ,
@@ -21,6 +22,8 @@ module.exports = function ingredients({
   realUses,
   applyAverageCost,
   stockWarnings,
+  recordPurchase,
+  announceDelivery,
 }) {
   function createIngredientCategory({ body }) {
     const name = str(body.name, 40);
@@ -91,8 +94,13 @@ module.exports = function ingredients({
     };
   }
 
+  // stock: what there is of it. bought: it was bought now, so it goes in as a delivery and its money is recorded with it, in one go:
+  // { pay_method, paid_with } where the money is from, or { on_account: true } = owed to the supplier. Without it the stock was
+  // already there before the system: opening stock, and no money moves
   function createIngredient({ body, user }) {
-    const f = ingredientFields(body, null);
+    const f = ingredientFields(body, null),
+      bought = body.bought && typeof body.bought === 'object' ? body.bought : null;
+    let delivery = null;
     const id = tx(() => {
       const id = Number(
         db
@@ -101,7 +109,23 @@ module.exports = function ingredients({
           )
           .run(f.name, f.unit, f.min, f.cost, f.pu, f.size, f.cat, f.yieldPct, f.key).lastInsertRowid
       );
-      if (num(body.stock))
+      if (bought)
+        delivery = recordPurchase(
+          {
+            ...bought,
+            lines: [
+              {
+                ingredient_id: id,
+                purchase_unit: f.pu,
+                purchase_qty: num(body.stock) / f.size,
+                size: f.size,
+                total_cost: roundMoney(num(body.stock) * f.cost),
+              },
+            ],
+          },
+          user
+        );
+      else if (num(body.stock))
         moveStock({
           ingredient_id: id,
           change: num(body.stock),
@@ -111,13 +135,14 @@ module.exports = function ingredients({
         });
       return id;
     });
-    if (num(body.stock) > 0)
+    if (delivery) announceDelivery(delivery, bought, user);
+    else if (num(body.stock) > 0)
       waNotify(
         'important',
         `📥 صنف جديد بمخزون — ${f.name}: ${arQ(num(body.stock), f.unit)}\nبواسطة ${user.name} · ${waWhen()}`
       );
     broadcast('menu');
-    return { id };
+    return delivery ? { id, purchase_id: delivery } : { id };
   }
 
   function editIngredient({ params, body }) {

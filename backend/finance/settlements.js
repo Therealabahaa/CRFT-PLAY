@@ -1,5 +1,8 @@
 'use strict';
 
+const crypto = require('node:crypto');
+const { LEFT, ON_ACCOUNT } = require('./supplier-owed');
+
 module.exports = function settlements({
   db,
   tx,
@@ -18,8 +21,24 @@ module.exports = function settlements({
   moneyFlows,
   moneyOffset,
   moneyPosition,
+  validMethods,
+  paymentNames,
+  AR_METHOD,
 }) {
-  const payMethod = (m) => (['bank', 'drawer'].includes(m) ? m : 'cash');
+  // Where the money for a delivery or an expense came from: the cashier's drawer, the owner's cash or the bank / online balance. For the
+  // last one, paid_with says which of the lounge's payment methods it was (Settings → Payments)
+  function moneyFrom(chosen, paidWith) {
+    const method = ['bank', 'drawer'].includes(chosen) ? chosen : 'cash';
+    if (method !== 'bank' || !paidWith)
+      return {
+        method,
+        paid_with: null,
+        name: { drawer: 'من درج الكاشير', cash: 'كاش من المالك', bank: 'تحويل بنكي / محفظة' }[method],
+      };
+    if (paidWith === 'cash' || !validMethods().includes(paidWith))
+      throw new HttpError(400, messageText('Choose a payment method'));
+    return { method, paid_with: paidWith, name: AR_METHOD[paidWith] || paymentNames()[paidWith] };
+  }
   function drawerOut(expenseId, amount, reason, user) {
     const s = currentShift();
     if (!s)
@@ -46,7 +65,9 @@ module.exports = function settlements({
   function movePurchaseToDrawer({ params, user }) {
     const pid = Number(params.id),
       p = db.prepare('SELECT * FROM purchases WHERE id = ?').get(pid);
-    const e = p && db.prepare('SELECT * FROM expenses WHERE purchase_id = ? ORDER BY id LIMIT 1').get(pid);
+    const [e, more] = p
+      ? db.prepare('SELECT * FROM expenses WHERE purchase_id = ? ORDER BY id').all(pid)
+      : [];
     if (!p || !e)
       throw new HttpError(
         400,
@@ -54,6 +75,11 @@ module.exports = function settlements({
       );
     if (e.method === 'drawer')
       throw new HttpError(400, messageText('This delivery is already paid from the counter'));
+    if (more || !p.paid)
+      throw new HttpError(
+        400,
+        messageText('This delivery is paid in parts. Each payment already says where its money came from')
+      );
     const s = currentShift(),
       opened = s && db.prepare('SELECT opened_at FROM shifts WHERE id = ?').get(s.id).opened_at;
     if (!s || p.created_at < opened)
@@ -62,7 +88,7 @@ module.exports = function settlements({
         messageText('Only a delivery recorded during the shift that is open now can be moved to the counter')
       );
     const shiftId = tx(() => {
-      db.prepare("UPDATE expenses SET method = 'drawer' WHERE id = ?").run(e.id);
+      db.prepare("UPDATE expenses SET method = 'drawer', paid_with = NULL WHERE id = ?").run(e.id);
       return drawerOut(e.id, e.amount, `Delivery #${pid} · ${purchaseNames(pid)}`, user);
     });
     waNotify(
@@ -73,45 +99,135 @@ module.exports = function settlements({
     return { ok: true, shift_id: shiftId, amount: e.amount };
   }
 
+  // a supplier is paid from 'drawer', 'cash' or with one of the lounge's payment methods. 'transfer' is what older pages send
+  function supplierSource(chosen = 'cash') {
+    if (['drawer', 'cash'].includes(chosen)) return moneyFrom(chosen);
+    return chosen === 'transfer' ? moneyFrom('bank') : moneyFrom('bank', chosen || 'none');
+  }
+
+  // The whole of the chosen deliveries, or an amount: then the oldest is paid first and the last one reached keeps what is left of it.
+  // owed = what the page showed as left on them: if somebody paid meanwhile (or the button was pressed twice) nothing is paid again
   function paySuppliers({ body, user }) {
     const ids = [
       ...new Set(
         (Array.isArray(body.purchase_ids) ? body.purchase_ids : []).map(Number).filter(Number.isInteger)
       ),
-    ];
+    ].sort((a, b) => a - b);
     if (!ids.length) throw new HttpError(400, messageText('Choose which bills are being paid'));
-    const today = new Date().toLocaleDateString('sv');
+    const from = supplierSource(body.method),
+      today = new Date().toLocaleDateString('sv');
     const out = tx(() => {
-      let total = 0;
-      const names = new Set();
-      for (const id of ids) {
-        const p = db.prepare('SELECT * FROM purchases WHERE id = ?').get(id);
-        if (!p || p.paid) throw new HttpError(400, messageText`Delivery #${id} is not waiting to be paid`);
-        db.prepare("UPDATE purchases SET paid = 1, paid_at = datetime('now') WHERE id = ?").run(id);
-        if (p.total_cost > 0)
-          db.prepare(
-            'INSERT INTO expenses(date, category, amount, note, user_id, purchase_id, method, recorded_name) VALUES (?,?,?,?,?,?,?,?)'
-          ).run(
-            today,
-            'Ingredients',
-            roundMoney(p.total_cost),
-            `Delivery #${id}${p.supplier ? ' · ' + p.supplier : ''} (paid)`,
-            user.id,
-            id,
-            body.method === 'transfer' ? 'bank' : 'cash',
-            user.name
-          );
-        total += p.total_cost;
-        names.add(p.supplier || 'a supplier');
+      const bill = db.prepare(
+          `SELECT p.id, p.supplier, p.paid, ${LEFT} AS owed FROM purchases p WHERE p.id = ?`
+        ),
+        bills = ids.map((id) => {
+          const p = bill.get(id);
+          if (!p || p.paid) throw new HttpError(400, messageText`Delivery #${id} is not waiting to be paid`);
+          return { ...p, owed: roundMoney(p.owed) };
+        });
+      const owed = roundMoney(bills.reduce((a, p) => a + p.owed, 0)),
+        part = body.amount !== undefined,
+        total = part ? roundMoney(num(body.amount)) : owed;
+      if ((part || body.owed !== undefined) && roundMoney(num(body.owed, -1)) !== owed)
+        throw new HttpError(
+          409,
+          messageText('What you owe on these bills changed. Check what is left, then pay again')
+        );
+      if (total < 0 || (!total && owed))
+        throw new HttpError(400, messageText('Enter how much you are paying'));
+      if (total > owed)
+        throw new HttpError(400, messageText`You owe ${owed} on these bills. Enter that or less`);
+      let rest = total;
+      const paid = [],
+        ref = crypto.randomUUID();
+      for (const p of bills) {
+        const amount = Math.min(rest, p.owed),
+          whole = amount === p.owed;
+        if (!amount && !whole) break;
+        rest = roundMoney(rest - amount);
+        paid.push(p.id);
+        if (whole)
+          db.prepare("UPDATE purchases SET paid = 1, paid_at = datetime('now') WHERE id = ?").run(p.id);
+        if (!amount) continue;
+        const eid = Number(
+          db
+            .prepare(
+              'INSERT INTO expenses(date, category, amount, note, user_id, purchase_id, method, paid_with, pay_ref, recorded_name) VALUES (?,?,?,?,?,?,?,?,?,?)'
+            )
+            .run(
+              today,
+              'Ingredients',
+              amount,
+              `Delivery #${p.id}${p.supplier ? ' · ' + p.supplier : ''} ${whole ? '(paid)' : '(part paid)'}`,
+              user.id,
+              p.id,
+              from.method,
+              from.paid_with,
+              ref,
+              user.name
+            ).lastInsertRowid
+        );
+        if (from.method === 'drawer')
+          drawerOut(eid, amount, `Delivery #${p.id}${p.supplier ? ' · ' + p.supplier : ''}`, user);
       }
-      return { total: roundMoney(total), suppliers: [...names] };
+      return {
+        total,
+        left: roundMoney(owed - total),
+        paid,
+        suppliers: [...new Set(bills.map((p) => p.supplier || 'a supplier'))],
+      };
     });
     waNotify(
       'important',
-      `✅ تم الدفع للمورد — ${out.suppliers.join('، ')}: ${arMoney(out.total)} (${body.method === 'transfer' ? 'تحويل بنكي / محفظة' : 'كاش'})\n${ids.length} توريد (#${ids.join('، #')})\nبواسطة ${user.name} · ${waWhen()}`
+      `✅ تم الدفع للمورد — ${out.suppliers.join('، ')}: ${arMoney(out.total)} (${from.name})\n${out.left ? `الباقي من الفواتير دي: ${arMoney(out.left)}\n` : ''}${out.paid.length} توريد (#${out.paid.join('، #')})\nبواسطة ${user.name} · ${waWhen()}`
     );
     broadcast('menu');
-    return out;
+    return { total: out.total, left: out.left, suppliers: out.suppliers };
+  }
+
+  // A payment to a supplier typed wrong is taken back whole: its amount is owed on the bills again and goes back to where it came from.
+  // ids, amount and at are the payment as the page showed it: anything else (undone meanwhile, another one) is left alone
+  function undoSupplierPayment({ body, user }) {
+    const ids = [...new Set((Array.isArray(body.ids) ? body.ids : []).map(Number).filter(Number.isInteger))];
+    const out = tx(() => {
+      const one = db.prepare(
+        `SELECT e.id, e.amount, e.created_at, e.method, e.paid_with, p.id AS bill, p.supplier, m.id AS move, s.closed_at
+        FROM expenses e JOIN purchases p ON p.id = e.purchase_id LEFT JOIN shift_moves m ON m.expense_id = e.id
+          LEFT JOIN shifts s ON s.id = m.shift_id WHERE e.id = ? AND ${ON_ACCOUNT}`
+      );
+      const rows = ids.map((id) => one.get(id)),
+        total = roundMoney(rows.reduce((a, r) => a + (r?.amount || 0), 0));
+      if (
+        !rows.length ||
+        rows.some((r) => !r) ||
+        total !== num(body.amount) ||
+        rows[0].created_at !== body.at
+      )
+        throw new HttpError(409, messageText('This payment changed or was already undone. Check the list'));
+      if (rows.some((r) => r.closed_at))
+        throw new HttpError(
+          400,
+          messageText('This was paid from a drawer that is already counted and closed, so it can’t be undone')
+        );
+      for (const r of rows) {
+        if (r.move) db.prepare('DELETE FROM shift_moves WHERE id = ?').run(r.move);
+        db.prepare('DELETE FROM expenses WHERE id = ?').run(r.id);
+        db.prepare('UPDATE purchases SET paid = 0, paid_at = NULL WHERE id = ?').run(r.bill);
+        // what else was paid on this bill no longer finishes it
+        db.prepare(
+          "UPDATE expenses SET note = substr(note, 1, length(note) - 6) || '(part paid)' WHERE purchase_id = ? AND note LIKE '% (paid)'"
+        ).run(r.bill);
+      }
+      return { total, first: rows[0], suppliers: [...new Set(rows.map((r) => r.supplier || 'a supplier'))] };
+    });
+    const { method, paid_with } = out.first;
+    waNotify(
+      'important',
+      `↩️ اتمسحت دفعة للمورد — ${out.suppliers.join('، ')}: ${arMoney(out.total)} (${paid_with ? AR_METHOD[paid_with] || paymentNames()[paid_with] : moneyFrom(method).name})\nالمبلغ رجع مستحق على الفواتير\nبواسطة ${user.name} · ${waWhen()}`
+    );
+    broadcast('menu');
+    broadcast('expenses');
+    return { total: out.total };
   }
 
   function recordExpense({ body, user }) {
@@ -119,7 +235,8 @@ module.exports = function settlements({
       ? body.date
       : new Date().toLocaleDateString('sv');
     const bill = expenseBook.payment(body, date);
-    const method = payMethod(body.method),
+    const from = moneyFrom(body.method, body.paid_with),
+      { method } = from,
       cat = bill?.category || str(body.category, 40);
     const note = bill
       ? str([bill.title, bill.month, str(body.note)].filter(Boolean).join(' · '), 200)
@@ -135,10 +252,19 @@ module.exports = function settlements({
       const id = Number(
         db
           .prepare(
-            'INSERT INTO expenses(date, category, amount, note, user_id, method,bill_id,recorded_name) VALUES (?,?,?,?,?,?,?,?)'
+            'INSERT INTO expenses(date, category, amount, note, user_id, method, paid_with, bill_id, recorded_name) VALUES (?,?,?,?,?,?,?,?,?)'
           )
-          .run(date, cat, roundMoney(num(body.amount)), note, user.id, method, bill?.id ?? null, user.name)
-          .lastInsertRowid
+          .run(
+            date,
+            cat,
+            roundMoney(num(body.amount)),
+            note,
+            user.id,
+            method,
+            from.paid_with,
+            bill?.id ?? null,
+            user.name
+          ).lastInsertRowid
       );
       if (method === 'drawer') drawerOut(id, num(body.amount), `${cat}${note ? ' · ' + note : ''}`, user);
       return id;
@@ -146,7 +272,7 @@ module.exports = function settlements({
     broadcast('expenses');
     waNotify(
       'important',
-      `💸 مصروف جديد — ${AR_EXPENSE[cat] || cat}: ${arMoney(num(body.amount))}${method === 'drawer' ? ' (من درج الكاشير)' : ''}${note ? '\n' + note : ''}\nبواسطة ${user.name} · ${waWhen()}`
+      `💸 مصروف جديد — ${AR_EXPENSE[cat] || cat}: ${arMoney(num(body.amount))}${method === 'drawer' || from.paid_with ? ` (${from.name})` : ''}${note ? '\n' + note : ''}\nبواسطة ${user.name} · ${waWhen()}`
     );
     return { id: eid };
   }
@@ -224,11 +350,12 @@ module.exports = function settlements({
   }
 
   return {
-    payMethod,
+    moneyFrom,
     drawerOut,
     purchaseNames,
     movePurchaseToDrawer,
     paySuppliers,
+    undoSupplierPayment,
     recordExpense,
     removeExpense,
     reconcileBalances,

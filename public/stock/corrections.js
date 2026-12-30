@@ -162,7 +162,57 @@ const wasteModal = safe(async (preId, done) => {
   });
 });
 /* ------------------------------ count the shelf ------------------------------ */
-function countModal() {
+// متوسط السعر under an item's name
+const averageLine = (g) =>
+  g.cost > 0
+    ? `${loungeUI.t('Average price', 'متوسط السعر')} ${StockPages.priceOf(g.cost, g.unit)}`
+    : loungeUI.t('No price recorded yet', 'لسه مفيش سعر مسجل');
+// What a difference is worth: at the item's average price now, the same as the server records. Minus = missing
+const countValue = (g, diff) => roundMoney(diff * (g.cost || 0));
+const signedMoney = (v) => `<bdi dir="ltr">${v < 0 ? '−' : v > 0 ? '+' : ''}${moneyN(Math.abs(v))}</bdi>`;
+// all the differences of a count together: what is missing, what was found, and the two against each other
+const countTotals = (values) => {
+  const t = loungeUI.t,
+    sum = (list) => roundMoney(list.reduce((a, v) => a + v, 0)),
+    missing = sum(values.filter((v) => v < 0)),
+    found = sum(values.filter((v) => v > 0));
+  return [
+    missing && `${t('Loss', 'الخسارة')} <b style="color:var(--bad)">${signedMoney(missing)}</b>`,
+    found && `${t('Found extra', 'زيادة')} <b style="color:var(--info)">${signedMoney(found)}</b>`,
+    missing && found && `${t('Net', 'الصافي')} <b>${signedMoney(roundMoney(missing + found))}</b>`,
+  ].filter(Boolean).join(' · ');
+};
+const countNote = (inProfit) =>
+  inProfit
+    ? loungeUI.t(
+        'Worked out at the average price now. What is missing is counted as a cost, so the profit goes down by it; extra raises it.',
+        'محسوبة بمتوسط السعر دلوقتي. الناقص بيتحسب تكلفة فالربح بيقل بقيمته، والزيادة بتزوّده.'
+      )
+    : loungeUI.t(
+        'Worked out at the average price now. This count corrects the stock; it does not change the reported profit.',
+        'محسوبة بمتوسط السعر دلوقتي. الجرد ده بيصحح المخزون ومش بيغيّر الربح في التقارير.'
+      );
+// Was it really used or lost, or was only the number wrong? The last answer is offered again (the server keeps it as count_profit).
+const profitBox = () =>
+  `<label class="check" style="margin:8px 0 4px"><input type="checkbox" name="profit" ${settingOn('count_profit') ? 'checked' : ''}> <b>${loungeUI.t('Put the difference in the profit', 'دخّل الفرق في الربح')}</b></label>`;
+const inProfit = (el) => !!$('[name=profit]', el)?.checked;
+// sent with a count
+function profitAnswer(el) {
+  state.settings.count_profit = inProfit(el) ? '1' : '0';
+  return { profit: inProfit(el) };
+}
+// after a count, wherever it was opened from (Inventory, a delivery)
+async function countSaved(done) {
+  if (state.view === views.inventory) await afterChange();
+  else {
+    await loadMenu(true);
+    if (state.view === views.pos) drawItems();
+    else await state.view?.refresh?.();
+  }
+  if (typeof done === 'function') await done();
+}
+async function countModal({ done } = {}) {
+  if (state.view !== views.inventory || !inv.ings.length) await loadIngs();
   const list = stockedIngs().sort(countOrder); // same order as the printed count sheet, so you can type it in from top to bottom (what is not tracked is not counted)
   if (!list.length) return toast(tr('No inventory items yet'), 'err');
   const m = modal({
@@ -170,14 +220,15 @@ function countModal() {
     title: tr('🔢 Count stock'),
     body: ui`<p class="muted" style="margin-top:0">Count what is really on the shelf and type it in. <b>Leave an item empty to skip it.</b> Best done when nobody is buying.</p>
     <input id="cnt-q" placeholder="🔍 Search…" style="width:220px;margin-bottom:8px">
-    <div class="tbl-wrap"><table><thead><tr><th>Item</th><th class="right">System says</th><th style="width:230px">You counted</th><th class="right">Difference</th></tr></thead><tbody id="cnt-rows">
-    ${list.map((g, i) => (inv.cats.length && catName(g) !== (i ? catName(list[i - 1]) : null) ? `<tr data-n="" class="cnt-cat"><td colspan="4" class="muted"><b>— ${esc(catName(g) || tr('Other'))} —</b></td></tr>` : '') + `<tr data-n="${esc(g.name.toLowerCase())}"><td><b>${esc(g.name)}</b></td><td class="right">${fmtQty(g.stock, g.unit)}</td><td><div class="row"><input data-id="${g.id}" type="number" step="any" min="0" inputmode="decimal" class="grow"><select data-cf="${g.id}" style="width:84px"><option value="1" ${Math.abs(g.stock) >= 1000 && bigUnit(g.unit) ? '' : 'selected'}>${esc(tr(g.unit))}</option>${bigUnit(g.unit) ? `<option value="1000" ${Math.abs(g.stock) >= 1000 ? 'selected' : ''}>${esc(tr(bigUnit(g.unit)[0]))}</option>` : ''}</select></div></td><td class="right" id="cd-${g.id}">—</td></tr>`).join('')}</tbody></table></div>
+    <div class="tbl-wrap"><table class="cnt-table"><thead><tr><th>Item</th><th class="right">System says</th><th style="width:230px">You counted</th><th class="right">Difference</th></tr></thead><tbody id="cnt-rows"></tbody></table></div>
+    <div class="existing" style="margin-top:10px"><div id="cnt-sum" aria-live="polite"></div>${profitBox()}<small class="muted" id="cnt-note">${countNote(settingOn('count_profit'))}</small></div>
     <div class="grid2" style="margin-top:12px"><div class="field"><label>If something doesn’t match, why?</label>${reasonSelect(ADJUST_REASONS)}</div>${fieldHTML(tr('Note (optional)'), 'note')}</div>`,
     footer: ui(
       '<button class="btn" data-close>Cancel</button><button class="btn primary big" id="cnt-go">Save the count</button>'
     ),
   });
   const el = m.el;
+  $('#cnt-rows', el).innerHTML = list.map((g, i) => (inv.cats.length && catName(g) !== (i ? catName(list[i - 1]) : null) ? `<tr data-n="" class="cnt-cat"><td colspan="4" class="muted"><b>— ${esc(catName(g) || tr('Other'))} —</b></td></tr>` : '') + `<tr data-n="${esc(g.name.toLowerCase())}"><td><b>${esc(g.name)}</b><br><small class="muted">${averageLine(g)}</small></td><td class="right" data-label="${esc(tr('System says'))}">${fmtQty(g.stock, g.unit)}</td><td><div class="row"><input data-id="${g.id}" type="number" step="any" min="0" inputmode="decimal" class="grow"><select data-cf="${g.id}" style="width:84px"><option value="1" ${Math.abs(g.stock) >= 1000 && bigUnit(g.unit) ? '' : 'selected'}>${esc(tr(g.unit))}</option>${bigUnit(g.unit) ? `<option value="1000" ${Math.abs(g.stock) >= 1000 ? 'selected' : ''}>${esc(tr(bigUnit(g.unit)[0]))}</option>` : ''}</select></div></td><td class="right" id="cd-${g.id}">—</td></tr>`).join('');
   const counted = (id) => {
     const i = el.querySelector(`input[data-id="${id}"]`),
       f = el.querySelector(`select[data-cf="${id}"]`);
@@ -193,20 +244,38 @@ function countModal() {
       return;
     }
     const d = Math.round((v - g.stock) * 10000) / 10000;
-    c.innerHTML = d === 0 ? tr('✓ matches') : `<b>${fmtSigned(d, g.unit)}</b>`;
+    c.innerHTML = d === 0 ? tr('✓ matches') : `<b>${fmtSigned(d, g.unit)}</b>${g.cost > 0 ? `<br>${signedMoney(countValue(g, d))}` : ''}`;
     c.style.color = d === 0 ? 'var(--ok)' : d < 0 ? 'var(--bad)' : 'var(--info)';
   };
-  $('#cnt-q', el).oninput = (e) => {
-    const q = e.target.value.trim().toLowerCase();
+  // what everything typed so far comes to
+  const values = () =>
+    $$('#cnt-rows input', el)
+      .filter((i) => i.value !== '')
+      .map((i) => invById(i.dataset.id))
+      .map((g) => countValue(g, Math.round((counted(g.id) - g.stock) * 10000) / 10000));
+  const showSum = () => {
+    $('#cnt-sum', el).innerHTML = countTotals(values()) || loungeUI.t('No difference in money yet', 'مفيش فرق في الفلوس لحد دلوقتي');
+  };
+  $('#cnt-q', el).oninput = () => {
+    const q = $('#cnt-q', el).value.trim().toLowerCase();
     $$('#cnt-rows tr', el).forEach((tr) =>
-      tr.classList.toggle('hidden', !!q && (tr.classList.contains('cnt-cat') || !tr.dataset.n.includes(q)))
+      tr.classList.toggle(
+        'hidden',
+        tr.classList.contains('cnt-cat')
+          ? !!q
+          : !!q && !tr.dataset.n.includes(q)
+      )
     );
   };
+  $('[name=profit]', el).onchange = () => ($('#cnt-note', el).textContent = countNote(inProfit(el)));
+  showSum();
   $('#cnt-rows', el).addEventListener('input', (e) => {
     if (e.target.dataset.id) showDiff(e.target.dataset.id);
+    showSum();
   });
   $('#cnt-rows', el).addEventListener('change', (e) => {
     if (e.target.dataset.cf) showDiff(e.target.dataset.cf);
+    showSum();
   });
   $('#cnt-go', el).onclick = safe(async () => {
     const lines = $$('#cnt-rows input', el)
@@ -216,7 +285,7 @@ function countModal() {
     const diffs = lines.filter((l) => Math.abs(l.counted - invById(l.ingredient_id).stock) > 0.00001).length;
     if (
       !(await confirmBox(
-        ui`Save this count? ${lines.length} item(s) counted, ${diffs} different from what the system expected. Each difference is recorded so it can be traced.`,
+        ui`Save this count? ${lines.length} item(s) counted, ${diffs} different from what the system expected. Each difference is recorded so it can be traced.` + (values().some(Boolean) ? ' ' + $('#cnt-sum', el).textContent + (inProfit(el) ? ' — ' + loungeUI.t('it goes into the profit.', 'داخل في الربح.') : '') : ''),
         tr('Save the count')
       ))
     )
@@ -224,16 +293,17 @@ function countModal() {
     const r = await api('/api/inventory/count', 'POST', {
       category: val(el, 'cat'),
       note: val(el, 'note'),
+      ...profitAnswer(el),
       lines,
     });
     m.close();
     toast(tr('Count saved ✔'));
     modal({
       title: tr('Count result'),
-      body: `<table><tbody>${r.lines.map((l) => `<tr><td><b>${esc(l.name)}</b></td><td class="right">${fmtQty(l.system, l.unit)} → ${fmtQty(l.counted, l.unit)}</td><td class="right" style="color:${l.difference < 0 ? 'var(--bad)' : l.difference > 0 ? 'var(--info)' : 'var(--ok)'}"><b>${l.difference ? fmtSigned(l.difference, l.unit) : '✓'}</b></td></tr>`).join('')}</tbody></table>`,
+      body: `<table><tbody>${r.lines.map((l) => `<tr><td><b>${esc(l.name)}</b></td><td class="right">${fmtQty(l.system, l.unit)} → ${fmtQty(l.counted, l.unit)}</td><td class="right" style="color:${l.difference < 0 ? 'var(--bad)' : l.difference > 0 ? 'var(--info)' : 'var(--ok)'}"><b>${l.difference ? fmtSigned(l.difference, l.unit) : '✓'}</b>${l.cost ? `<br>${signedMoney(l.cost)}` : ''}</td></tr>`).join('')}</tbody></table>${countTotals(r.lines.map((l) => l.cost || 0)) ? `<div class="existing" style="margin-top:10px">${countTotals(r.lines.map((l) => l.cost || 0))}<br><small class="muted">${countNote(r.profit)}</small></div>` : ''}`,
       footer: ui('<button class="btn" data-close>Close</button>'),
     });
-    afterChange();
+    await countSaved(done);
   });
 }
 
@@ -255,7 +325,7 @@ function fixModal(g) {
     $('#fwhy', m.el).classList.toggle('hidden', mode === 'entry');
     $('#fq', m.el).innerHTML =
       mode === 'exact'
-        ? ui`<div class="field"><label>How much is really there?</label>${qtyHTML('amt', g.unit, '')}</div>`
+        ? ui`<div class="field"><label>How much is really there?</label>${qtyHTML('amt', g.unit, '')}<small class="muted">${averageLine(g)}</small><div id="fx-diff" aria-live="polite"></div></div>${profitBox()}`
         : mode === 'entry'
           ? ui`<div class="existing" style="margin:0 0 12px">Use this when the number was <b>typed wrong</b> (for example when the item was added). The stock is set to the right number <b>as if it had been typed correctly from the start</b> — it is <b>not</b> counted as a loss or a gain, and doesn’t show under corrections. The change is still noted in the item’s history.</div>
           <div class="field"><label>What should it say? <span class="muted" style="font-weight:400">(how much there is now)</span></label>${qtyHTML('amt', g.unit, '')}</div>${fieldHTML(tr('Note (optional)'), 'enote', '', 'placeholder="e.g. typed 1049 instead of 49"')}`
@@ -270,6 +340,14 @@ function fixModal(g) {
     }
   };
   draw();
+  const showValue = () => {
+    const box = $('#fx-diff', m.el);
+    if (!box) return; // "entered wrong" is not a loss or a gain
+    const d = val(m.el, 'amt') === '' ? 0 : Math.round((readQty(m.el, 'amt') - g.stock) * 10000) / 10000;
+    box.innerHTML = d ? `${fmtSigned(d, g.unit)}${g.cost > 0 ? ' · ' + countTotals([countValue(g, d)]) : ''}` : '';
+  };
+  m.el.addEventListener('input', showValue);
+  m.el.addEventListener('change', showValue);
   $('#fx', m.el).onclick = safe(async () => {
     if (val(m.el, 'amt') === '') throw new Error(tr('Enter an amount'));
     const amt = readQty(m.el, 'amt');
@@ -282,6 +360,7 @@ function fixModal(g) {
     await api('/api/inventory/count', 'POST', {
       category: val(m.el, 'cat'),
       note: val(m.el, 'note'),
+      ...profitAnswer(m.el),
       lines: [{ ingredient_id: g.id, counted: amt }],
     });
     m.close();

@@ -63,7 +63,9 @@ module.exports = function drawer({
       const { cogs, missing_costs } = saleCosts("o.shift_id = ? AND o.payment_status = 'paid'", [id]);
       t.sales = roundMoney(t.revenue - t.tax);
       t.breakdown = reporting.totalFields("o.shift_id=? AND o.payment_status='paid'", [id]);
-      t.cogs = roundMoney(cogs);
+      const counted = reporting.variance('shift_id = ?', id); // what a stock count found, when it goes into the profit
+      if (counted) t.variance = counted;
+      t.cogs = roundMoney(cogs - counted);
       t.gross = roundMoney(t.sales - t.cogs);
       t.missing_costs = missing_costs;
     }

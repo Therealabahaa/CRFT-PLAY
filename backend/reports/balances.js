@@ -1,6 +1,7 @@
 'use strict';
 
 const { num } = require('../validation');
+const { LEFT, WAITING, ON_ACCOUNT } = require('../finance/supplier-owed');
 
 // Read recorded balances and movements. Posting and reconciliation stay with
 // the original transaction handlers, which also read these same balances.
@@ -61,22 +62,67 @@ module.exports = function balanceQueries({
       .all(from, to);
   }
 
+  // The last payments for deliveries received on account, each as it was made (one can cover several bills), so a wrong one can be undone
+  function supplierPayments() {
+    const rows = db
+      .prepare(
+        `WITH pays AS (
+          SELECT e.id, e.date, e.amount, e.method, e.paid_with, e.created_at, COALESCE(e.recorded_name, u.name) AS by_name,
+            p.id AS bill, p.supplier, COALESCE(e.pay_ref, 'e' || e.id) || '/' || e.method AS k
+          FROM expenses e JOIN purchases p ON p.id = e.purchase_id LEFT JOIN users u ON u.id = e.user_id WHERE ${ON_ACCOUNT}
+        ), last AS (SELECT k, MAX(created_at) AS at, MAX(id) AS top FROM pays GROUP BY k ORDER BY at DESC, top DESC LIMIT 15)
+        SELECT pays.*, m.shift_id, s.closed_at FROM last JOIN pays ON pays.k = last.k
+          LEFT JOIN shift_moves m ON m.expense_id = pays.id LEFT JOIN shifts s ON s.id = m.shift_id
+        ORDER BY last.at DESC, last.top DESC, pays.id`
+      )
+      .all();
+    const by = new Map();
+    for (const r of rows) {
+      if (!by.has(r.k))
+        by.set(r.k, {
+          ids: [],
+          bills: [],
+          suppliers: [],
+          amount: 0,
+          at: r.created_at,
+          method: r.method,
+          paid_with: r.paid_with,
+          by_name: r.by_name,
+          shift_id: r.shift_id,
+          closed: false,
+        });
+      const x = by.get(r.k);
+      x.ids.push(r.id);
+      x.bills.push(r.bill);
+      if (r.supplier && !x.suppliers.includes(r.supplier)) x.suppliers.push(r.supplier);
+      x.amount = roundMoney(x.amount + r.amount);
+      x.closed ||= !!r.closed_at; // that drawer was counted: its payments stay
+    }
+    return [...by.values()];
+  }
+
   function supplierBalances() {
     const rows = db
       .prepare(
-        'SELECT p.id, p.date, p.supplier, p.total_cost FROM purchases p WHERE p.paid = 0 ORDER BY p.supplier, p.id'
+        `SELECT p.id, p.date, p.supplier, p.total_cost, ${LEFT} AS owed FROM purchases p WHERE ${WAITING} ORDER BY p.supplier, p.id`
       )
       .all();
     const lines = db.prepare(
       'SELECT g.name, g.unit, pi.base_qty FROM purchase_items pi JOIN ingredients g ON g.id = pi.ingredient_id WHERE pi.purchase_id = ?'
     );
+    const payments = db.prepare(
+      'SELECT e.date, e.amount, e.method, e.paid_with, COALESCE(e.recorded_name, u.name) AS by_name FROM expenses e LEFT JOIN users u ON u.id = e.user_id WHERE e.purchase_id = ? ORDER BY e.id'
+    );
+    const account = db.prepare('SELECT id FROM suppliers WHERE name = ?'); // finance/suppliers.js
     const by = new Map();
     for (const p of rows) {
+      p.owed = roundMoney(p.owed);
+      p.payments = payments.all(p.id); // the parts of it paid so far
       p.lines = lines.all(p.id).map((l) => ({ name: l.name, unit: l.unit, qty: l.base_qty }));
       const k = p.supplier || '(no name)';
-      if (!by.has(k)) by.set(k, { supplier: k, owed: 0, bills: [] });
+      if (!by.has(k)) by.set(k, { id: account.get(p.supplier)?.id ?? null, supplier: k, owed: 0, bills: [] });
       const s = by.get(k);
-      s.owed = roundMoney(s.owed + p.total_cost);
+      s.owed = roundMoney(s.owed + p.owed);
       s.bills.push(p);
     }
     const suppliers = [...by.values()];
@@ -158,7 +204,7 @@ module.exports = function balanceQueries({
       cash: roundMoney(f.cash_net + moneyOffset('cash')),
       bank: roundMoney(f.bank_net + moneyOffset('bank')),
       suppliers_owed: roundMoney(
-        db.prepare('SELECT COALESCE(SUM(total_cost), 0) s FROM purchases WHERE paid = 0').get().s
+        db.prepare(`SELECT COALESCE(SUM(${LEFT}), 0) s FROM purchases p WHERE p.paid = 0`).get().s
       ),
       // FIN-001: what is left on each open tab order after its part payments, as the account balances show.
       tabs_owed: roundMoney(
@@ -174,6 +220,7 @@ module.exports = function balanceQueries({
     accountHistory,
     expenseHistory,
     supplierBalances,
+    supplierPayments,
     moneyOffset,
     moneyFlows,
     moneyPosition,

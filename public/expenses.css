@@ -197,6 +197,25 @@
   display: block;
   margin-top: 4px;
 }
+.x-ledger .x-items {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.x-items li {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 2px 0;
+}
+.x-items li > :last-child {
+  white-space: nowrap;
+}
+.x-bought {
+  margin: 0 0 6px;
+}
 .x-person {
   min-width: 126px;
 }

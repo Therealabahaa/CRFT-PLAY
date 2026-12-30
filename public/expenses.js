@@ -17,12 +17,15 @@ const ExpenseUI = (() => {
   ];
   const cat = (c) =>
     c === 'Cleaning' ? t('Cleaning', 'نظافة') : c === 'Transport' ? t('Transport', 'نقل') : tr(c);
-  const source = (v) =>
-    ({
+  // paid_with: the payment method it was made with, for money that left the bank / online balance
+  const source = (v, paidWith) =>
+    (paidWith && paymentName(paidWith)) ||
+    {
       cash: t('Owner cash', 'نقدًا من المالك'),
       bank: tr('Bank / online'),
       drawer: t('Cash drawer', 'درج الكاشير'),
-    })[v] || v;
+    }[v] ||
+    v;
   const label = (k) =>
     ({
       manual: t('Cash out', 'سحب مصروف'),
@@ -175,7 +178,10 @@ const ExpenseUI = (() => {
     const sources =
       opt('cash', source('cash')) +
       opt('bank', source('bank')) +
-      (shift ? opt('drawer', source('drawer') + ' #' + shift) : '');
+      (shift ? opt('drawer', source('drawer') + ' #' + shift) : '') +
+      methodSources()
+        .map(([v, name]) => opt(v, name))
+        .join('');
     const start = view.month >= today().slice(0, 7) ? today() : view.month + '-01';
     const el = form(
       b ? t('Record payment', 'تسجيل السداد') : tr('Add expense'),
@@ -185,12 +191,11 @@ const ExpenseUI = (() => {
       ${select(tr('Paid from'), 'method', sources)}</div>${input(tr('Note'), 'note', '', 'maxlength="200"')}
       <p class="muted" data-x-hint></p>`,
       async (box) => {
-        const date = val(box, 'date'),
-          method = val(box, 'method');
+        const date = val(box, 'date');
         if (!b && !val(box, 'cat')) throw Error(t('Choose a category.', 'اختر الفئة.'));
         await api(endpoint, 'POST', {
           date,
-          method,
+          ...paidFrom(val(box, 'method')),
           amount: b ? b.amount : val(box, 'amount'),
           category: b?.category || val(box, 'cat'),
           bill_id: b?.id,
@@ -307,17 +312,49 @@ const ExpenseUI = (() => {
   function who(title, person, at) {
     return `<small>${esc(title)} · <bdi>${esc(person || missing())}</bdi>${at ? ' · ' + esc(stamp(at)) : ''}</small>`;
   }
+  // what a stock payment bought, under it in the list (the first few) and in its window (all of them)
+  const ITEMS = 4;
+  const itemLine = (l) =>
+    `<li><span><bdi>${esc(l.name)}</bdi> <bdi>${fmtQty(l.qty, l.unit)}</bdi></span><bdi>${money(l.cost)}</bdi></li>`;
+  const partOf = (e) =>
+    e.items_total - e.amount > 0.004
+      ? t(
+          `This payment is ${money(e.amount)} of ${money(e.items_total)}`,
+          `الدفعة دي ${money(e.amount)} من ${money(e.items_total)}`
+        )
+      : '';
+  function items(e) {
+    if (!e.items?.length) return '';
+    const more = e.items.length - ITEMS;
+    return `<ul class="x-items">${e.items.slice(0, ITEMS).map(itemLine).join('')}</ul>${more > 0 ? `<small>${t(`and ${more} more`, `و${more} كمان`)}</small>` : ''}${partOf(e) ? `<small>${partOf(e)}</small>` : ''}`;
+  }
+  function itemTable(e) {
+    if (!e.items?.length) return '';
+    return `<h3 class="x-bought">${t('What was bought', 'اتشرى إيه')}</h3><div class="tbl-wrap"><table class="rp-table stk-small" id="x-bought"><thead><tr><th>${tr('Item')}</th><th class="right">${tr('Quantity')}</th><th class="right">${t('Price', 'السعر')}</th><th class="right">${tr('Total')}</th></tr></thead><tbody>${e.items
+      .map(
+        (l) =>
+          `<tr><td><b dir="auto">${esc(l.name)}</b></td><td class="right nowrap">${fmtQty(l.qty, l.unit)}</td><td class="right">${l.cost > 0 && l.qty > 0 ? StockPages.priceOf(l.cost / l.qty, l.unit) : '—'}</td><td class="right nowrap">${moneyN(l.cost)}</td></tr>`
+      )
+      .join(
+        ''
+      )}<tr class="b"><td colspan="3">${tr('Total')}</td><td class="right nowrap">${moneyN(e.items_total)}</td></tr></tbody></table></div>${partOf(e) ? `<p class="muted">${partOf(e)}</p>` : ''}`;
+  }
   function receipt(e) {
     const row = (title, value) =>
       `<div><dt>${esc(title)}</dt><dd dir="auto">${esc(value || missing())}</dd></div>`;
+    // the name and the date each keep their own direction
     const person = (title, staff, at) =>
-      row(title, [staff || missing(), stamp(at)].filter(Boolean).join(' · '));
-    modal({
+      `<div><dt>${esc(title)}</dt><dd>${[staff || missing(), stamp(at)]
+        .filter(Boolean)
+        .map((x) => `<bdi>${esc(x)}</bdi>`)
+        .join(' · ')}</dd></div>`;
+    const m = modal({
       title: t('Payment details', 'تفاصيل الدفعة'),
       body: `<div class="x-callout"><b>${esc(heading(e))}</b><strong>${money(e.amount)}</strong></div>
+      ${itemTable(e)}
       <dl class="x-facts">
         ${row(recorder(), e.staff)}${row(t('Recorded at', 'وقت التسجيل'), stamp(e.recorded_at))}
-        ${row(t('Payment date', 'تاريخ السداد'), e.date)}${row(tr('Paid from'), source(e.method))}
+        ${row(t('Payment date', 'تاريخ السداد'), e.date)}${row(tr('Paid from'), source(e.method, e.paid_with))}
         ${e.shift_id ? row(tr('Shift'), '#' + e.shift_id) : ''}
         ${e.bill_id ? person(scheduled(), e.scheduled_by, e.scheduled_at) : ''}
         ${e.bill_edited_by ? person(t('Bill edited by', 'عدّل الفاتورة'), e.bill_edited_by, e.bill_edited_at) : ''}
@@ -326,7 +363,13 @@ const ExpenseUI = (() => {
         ${e.edited_by ? person(edited(), e.edited_by, e.edited_at) : ''}
         ${e.note ? row(tr('Note'), moveReason(e.note)) : ''}
       </dl>`,
+      footer: `${e.purchase_id && hasPerm('inventory') ? `<button type="button" class="btn" id="x-delivery">${t('Open the delivery', 'افتح التوريد')}</button><span class="grow"></span>` : ''}<button type="button" class="btn" data-close>${tr('Close')}</button>`,
     });
+    if ($('#x-delivery', m.el))
+      $('#x-delivery', m.el).onclick = () => {
+        m.close();
+        DeliveryWindow.open(e.purchase_id);
+      };
   }
   function bills(x) {
     if (!x.bills.length)
@@ -350,7 +393,7 @@ const ExpenseUI = (() => {
       x.bills.map(
         (b) => `<tr>
       <td class="nowrap">${b.due}</td><td><b>${esc(b.title)}</b><small>${esc(cat(b.category))} · ${b.spread ? t('Daily cost', 'تكلفة يومية') : t('Cost on payment', 'تكلفة عند السداد')}</small></td>
-      <td>${status(b)}${b.paid_on ? `<small>${b.paid_on} · ${esc(source(b.method))}</small>` : ''}</td>
+      <td>${status(b)}${b.paid_on ? `<small>${b.paid_on} · ${esc(source(b.method, b.paid_with))}</small>` : ''}</td>
       <td class="x-person">${who(scheduled(), b.scheduled_by)}${b.edited_name ? who(edited(), b.edited_name, b.edited_at) : ''}${b.expense_id ? who(t('Payment recorded by', 'سجّل السداد'), b.paid_by, b.payment_recorded_at) : ''}</td><td class="x-value">${money(b.amount)}</td>
       <td><div class="row wrap">${b.expense_id ? action('show', b.id, t('View payment', 'عرض الدفعة')) : action('pay', b.id, t('Mark paid', 'تسجيل السداد'), 'primary') + action('bill', b.id, tr('Edit')) + action('skip', b.id, t('Skip', 'تخطي'))}</div></td></tr>`
       )
@@ -384,7 +427,7 @@ const ExpenseUI = (() => {
     );
   }
   function entries(x) {
-    const hint = t('Search by category, note or staff', 'ابحث بالفئة أو الملاحظة أو الموظف');
+    const hint = t('Search by item, category, note or staff', 'ابحث بالصنف أو الفئة أو الملاحظة أو الموظف');
     const filter = t('Payment type', 'نوع الدفع');
     const cats = [...new Set(x.entries.map(heading))].sort();
     const staff = new Map(x.entries.map((e) => [staffKey(e), e.staff || missing()]));
@@ -425,6 +468,7 @@ const ExpenseUI = (() => {
           heading(e),
           label(e.kind),
           e.note,
+          ...(e.items || []).map((l) => l.name),
           e.staff,
           e.edited_by,
           e.scheduled_by,
@@ -432,7 +476,7 @@ const ExpenseUI = (() => {
           e.received_by,
           e.drawer_by,
           e.shift_id,
-          source(e.method),
+          source(e.method, e.paid_with),
           e.date,
           e.amount,
         ]
@@ -458,12 +502,12 @@ const ExpenseUI = (() => {
     const rows = list.map((e) => {
       const locked = e.purchase_id || e.payroll_id || e.closed_at || e.move_id;
       const note = moveReason(e.note || '');
-      return `<tr><td class="nowrap">${esc(e.date)}</td><td class="x-description"><b>${esc(heading(e))}</b>${note ? `<small>${esc(note)}</small>` : ''}</td>
+      return `<tr><td class="nowrap">${esc(e.date)}</td><td class="x-description"><b>${esc(heading(e))}</b>${note ? `<small>${esc(note)}</small>` : ''}${items(e)}</td>
         <td class="x-person"><button type="button" class="x-recorder" data-x-action="${e.move_id ? 'cash-details' : 'details'}" data-id="${e.move_id || e.id}" aria-label="${esc(t('View payment details', 'عرض تفاصيل الدفعة') + ' · ' + (e.staff || missing()) + ' · ' + heading(e))}"><bdi>${esc(e.staff || missing())}</bdi></button>
         <small>${esc(shortStamp(e))}</small>${e.edited_by ? who(edited(), e.edited_by) : ''}</td>
         <td>${tag(label(e.kind), ['owner', 'safe'].includes(e.kind) ? 'transfer' : '')}${e.spread ? `<small>${t('Daily cost', 'تكلفة يومية')}</small>` : ''}</td>
-        <td>${esc(source(e.method))}${e.shift_id ? ' #' + e.shift_id : ''}</td><td class="x-value">${money(e.amount)}</td>
-        <td>${locked ? (e.move_id && !e.closed_at && e.kind !== 'refund' && can(['cashier']) && able('drawer_moves') ? action('move', e.move_id, tr('Edit')) : '') : action('delete', e.id, tr('Delete'), 'x-delete')}</td></tr>`;
+        <td>${esc(source(e.method, e.paid_with))}${e.shift_id ? ' #' + e.shift_id : ''}</td><td class="x-value">${money(e.amount)}</td>
+        <td>${locked ? (e.move_id && !e.closed_at && e.kind !== 'refund' && can(['cashier']) && able('drawer_moves') ? action('move', e.move_id, tr('Edit')) : e.items?.length ? action('details', e.id, t('Details', 'التفاصيل')) : '') : action('delete', e.id, tr('Delete'), 'x-delete')}</td></tr>`;
     });
     box.innerHTML =
       table(
@@ -726,5 +770,6 @@ const ExpenseUI = (() => {
     stamp,
     recorder,
     missing,
+    category: cat,
   };
 })();

@@ -2,9 +2,29 @@
 
 // Ingredient editing, prepared products and batch production.
 /* ------------------------------ new / edit item ------------------------------ */
-function ingModal(g, opts = {}) {
-  // opts: { name, unit, single, onSaved(id) } — lets the Recipes window create an item and get it back
-  const isNew = !g;
+// opts: { name, unit, single, onSaved(id) } — lets the Recipes window create an item and get it back
+const ingModal = safe(async (g, opts = {}) => {
+  const isNew = !g,
+    t = loungeUI.t;
+  // stock it starts with was bought now (from the drawer, the owner or a payment method), is still owed, or was simply there already
+  const [{ shift }, accounts] = isNew
+      ? await Promise.all([api('/api/shifts/current'), api('/api/suppliers')])
+      : [{}, []],
+    unpaid = isNew && [
+      [
+        'later',
+        '🧾 ' + t('Not paid yet', 'لسه ما اتدفعش'),
+        tr('The stock goes in now; the amount waits under Inventory → Bills to pay until you pay it.'),
+      ],
+      [
+        'had',
+        '📦 ' + t('It was already here', 'موجود عندي من قبل كده'),
+        t(
+          'Only the stock is saved. No money is taken and no expense is added.',
+          'المخزون بس هيتسجل. مفيش فلوس هتطلع ومفيش مصروف هيتضاف.'
+        ),
+      ],
+    ];
   let unit = g?.unit || opts.unit || 'g';
   const locked = !!g && !!g.has_history; // the measuring unit can't change once stock has moved
   let priceDirty = false;
@@ -20,8 +40,13 @@ function ingModal(g, opts = {}) {
     <div class="grid2">${isNew ? ui('<div class="field"><label>How much do you have right now?</label><div data-slot="stock"></div></div>') : ''}
       <div class="field"><label>Warn me when it drops below</label><div data-slot="min"></div></div></div>
     <div class="existing"><div class="field" style="margin-bottom:0"><label id="pricelbl"></label><div class="row"><input name="price" type="number" step="any" min="0" inputmode="decimal" class="grow" placeholder="what you pay the supplier"><span class="muted">${currency()}</span></div>
-        <small class="muted" style="display:block;margin-top:4px">Not sure? Check the supplier’s invoice, or divide what you paid by how many you got. crft Play needs this to work out what each drink costs you and your profit. It updates by itself (average) every time you receive a delivery.</small>
-        ${isNew ? ui('<label class="check" style="margin:10px 0 0"><input type="checkbox" name="unpaid"> I haven’t paid for it yet <span class="muted">(add it to Bills to pay)</span></label><div id="unpaid-box" class="field hidden" style="margin:8px 0 0"><input name="supplier" list="sups-i" placeholder="Which supplier do you owe?" autocomplete="off"><datalist id="sups-i"></datalist><small class="muted">The stock goes in now; the amount waits under Inventory → Bills to pay until you pay it.</small></div>') : ''}</div></div>
+        <small class="muted" style="display:block;margin-top:4px">Not sure? Check the supplier’s invoice, or divide what you paid by how many you got. crft Play needs this to work out what each drink costs you and your profit. It updates by itself (average) every time you receive a delivery.</small></div></div>
+    ${
+      isNew
+        ? `<div class="field hidden" id="ng-money" style="margin-top:12px"><p id="ng-total" aria-live="polite" style="margin:0 0 8px;font-weight:700"></p>${MoneySource.html(shift, 'ng', unpaid)}
+      <div id="ng-sup" class="hidden" style="margin-top:8px"><label for="ng-supplier"></label>${SupplierAccounts.picker('ng-supplier')}</div></div>`
+        : ''
+    }
     <div class="field" style="margin-top:12px"><label>Usable after trimming / cooking</label><div class="row" style="max-width:220px"><input name="yield" type="number" min="1" max="100" step="any" inputmode="decimal" class="grow" value="${g?.yield_pct ?? 100}"><span class="muted">%</span></div>
       <small class="muted">1 kg of meat that loses 200 g when it is trimmed = 80%. Recipes then say how much ends up on the plate, and crft Play takes the extra off stock and counts it in the cost. Leave 100 if nothing is lost.</small></div>
     ${state.settings.stock_tracking === 'key' ? ui`<label class="check" style="margin-top:4px"><input type="checkbox" name="key" ${!g || g.key_item ? 'checked' : ''}> ⭐ Track and count this item <span class="muted">(you track only the important items)</span></label>` : ''}
@@ -59,26 +84,41 @@ function ingModal(g, opts = {}) {
     }
     built = true;
     label();
+    if (isNew) money();
   };
+  // what the stock it starts with comes to, and the question about its money: only when there is some
+  let from = '';
+  const worth = () => roundMoney(((Number(val(el, 'price')) || 0) / factor()) * readQty(el, 'stock'));
+  const money = () => {
+    const qty = readQty(el, 'stock');
+    $('#ng-money', el).classList.toggle('hidden', !(qty > 0));
+    $('#ng-total', el).textContent =
+      qty > 0 && worth() > 0
+        ? t(
+            `${fmtQty(qty, unit)} = ${moneyN(worth())} in total`,
+            `${fmtQty(qty, unit)} بإجمالي ${moneyN(worth())}`
+          )
+        : '';
+    $('#ng-sup', el).classList.toggle('hidden', !from || from === 'had');
+    $('#ng-sup label', el).textContent =
+      from === 'later' ? tr('Supplier') : t('Supplier (optional)', 'المورد (اختياري)');
+  };
+  const supplier = isNew && SupplierAccounts.bind(el, 'ng-supplier', accounts);
+  const source =
+    isNew &&
+    MoneySource.bind(el, shift, 'ng', unpaid, (picked) => {
+      from = picked;
+      money();
+      if (from === 'later') supplier.start();
+    });
   slots();
   if (g) {
     const p = g.cost * factor();
     el.querySelector('[name=price]').value = p ? roundMoney(p) : '';
   }
   if (isNew) {
-    // the unpaid box: show the supplier field, and suggest suppliers used before
-    el.addEventListener('change', (e) => {
-      if (e.target.name === 'unpaid') {
-        $('#unpaid-box', el).classList.toggle('hidden', !e.target.checked);
-        if (e.target.checked) el.querySelector('[name=supplier]').focus();
-      }
-    });
-    api('/api/purchases?from=9999-12-31&to=9999-12-31')
-      .then((r) => {
-        const dl = $('#sups-i', el);
-        if (dl) dl.innerHTML = r.suppliers.map((s) => `<option value="${esc(s)}">`).join('');
-      })
-      .catch(() => {});
+    el.addEventListener('input', money);
+    el.addEventListener('change', money); // the unit next to the amount
   }
   $('#kinds', el).onclick = (e) => {
     const c = e.target.closest('.chip');
@@ -99,12 +139,14 @@ function ingModal(g, opts = {}) {
       if (!(price > 0)) throw new Error(ui`Enter what 1 ${perName()} costs you`);
       cost = price / factor();
     }
-    const unpaid = isNew && checked(el, 'unpaid'),
-      startStock = isNew ? readQty(el, 'stock') : 0,
-      supplier = isNew ? val(el, 'supplier').trim() : '';
-    if (unpaid && !(startStock > 0))
-      throw new Error(tr('Say how much you received (it can’t be on account with 0 in stock)'));
-    if (unpaid && !supplier) throw new Error(tr('Say which supplier you owe'));
+    const startStock = isNew ? readQty(el, 'stock') : 0,
+      paid = startStock > 0 ? source.get() : 'had',
+      who = isNew ? supplier.get() : '',
+      total = isNew ? worth() : 0;
+    if (paid === 'later' && !who) {
+      supplier.start();
+      throw new Error(tr('Say which supplier you owe'));
+    }
     const b = {
       name,
       unit,
@@ -113,39 +155,37 @@ function ingModal(g, opts = {}) {
       cost,
       purchase_unit: g?.purchase_unit || DEF_PU[unit] || tr('Pack'),
       purchase_size: g?.purchase_size || factor(),
-      stock: isNew && !unpaid ? startStock : isNew ? 0 : undefined,
+      stock: isNew ? startStock : undefined,
     };
+    if (paid === 'later') b.bought = { on_account: true, supplier: who };
+    else if (paid !== 'had') {
+      const { method, ...rest } = MoneySource.send(paid);
+      b.bought = { pay_method: method, ...rest, supplier: who };
+    }
     if (g) b.active = checked(el, 'active');
     const yp = Number(val(el, 'yield'));
     if (!(yp >= 1 && yp <= 100)) throw new Error(tr('Usable after trimming is a % from 1 to 100'));
     b.yield_pct = yp;
     if (el.querySelector('[name=key]')) b.key_item = checked(el, 'key');
     const saved = await api(g ? '/api/ingredients/' + g.id : '/api/ingredients', g ? 'PUT' : 'POST', b);
-    if (unpaid) {
-      // the stock it starts with was received but not paid for: record it as a delivery on account, so it waits in Bills to pay
-      const size = b.purchase_size;
-      await api('/api/purchases', 'POST', {
-        on_account: true,
-        supplier,
-        lines: [
-          {
-            ingredient_id: saved.id,
-            purchase_unit: b.purchase_unit,
-            purchase_qty: startStock / size,
-            size,
-            total_cost: roundMoney(cost * startStock),
-          },
-        ],
-      });
-    }
     state.menu = null;
     m.close();
     toast(
-      unpaid
+      paid === 'later'
         ? name + tr(' added — the bill is under Bills to pay')
-        : isNew
-          ? name + tr(' added')
-          : tr('Saved')
+        : b.bought
+          ? paid === 'drawer'
+            ? t(
+                `${name} added — ${moneyN(total)} taken from the cashier’s drawer`,
+                `${name} اتضاف — ${moneyN(total)} طلعت من درج الكاشير`
+              )
+            : t(
+                `${name} added — ${moneyN(total)} recorded as an expense`,
+                `${name} اتضاف — ${moneyN(total)} اتسجلت مصروف`
+              )
+          : isNew
+            ? name + tr(' added')
+            : tr('Saved')
     );
     afterChange();
     if (opts.onSaved) await opts.onSaved(saved.id);
@@ -163,7 +203,7 @@ function ingModal(g, opts = {}) {
       batchSetupModal(g);
     };
   }
-}
+});
 
 /* a ready-made product's stock (a can of Pepsi): only its cost and warning level can be edited here — its name follows the menu item */
 function readyModal(g) {

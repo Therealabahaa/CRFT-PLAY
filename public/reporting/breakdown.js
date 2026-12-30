@@ -30,12 +30,16 @@ const SalesBreakdown = (() => {
       [t('Loyalty points', 'نقاط الولاء'), c.points_saving],
     ].filter(([, v]) => v);
   }
+  // the cost of what was sold, without what the stock counts found (that has a line of its own; minus = missing)
+  const goods = (c) => roundMoney(c.cogs + (c.variance || 0));
+  const countLine = () => t('Stock count difference', 'فرق الجرد');
   function statement(c) {
     return [
       [t('Playtime', 'وقت اللعب'), c.playtime],
       [t('Drinks & snacks', 'المشروبات والسناكس'), c.drinks],
       [t('Total income', 'إجمالي الإيراد'), c.sales, true],
-      [t('Cost of drinks & snacks', 'تكلفة المشروبات والسناكس'), -c.cogs],
+      [t('Cost of drinks & snacks', 'تكلفة المشروبات والسناكس'), -goods(c)],
+      [countLine(), c.variance],
       [tr('Gross profit'), c.gross, true],
       [tr('Waste'), -c.waste],
       [tr('Free drinks'), -c.staff_drink_cost],
@@ -210,7 +214,7 @@ const SalesBreakdown = (() => {
           .join(' '),
         qty(p.base_qty),
         p.total_cost,
-        p.paid ? tr('Paid') : tr('Unpaid'),
+        supplierPaid(p, false),
       ]),
       [5]
     );
@@ -784,7 +788,7 @@ const SalesBreakdown = (() => {
         p.base_qty,
         x.unit,
         p.total_cost,
-        p.paid ? tr('Paid') : tr('Unpaid'),
+        supplierPaid(p, false),
       ])
     );
     return [
@@ -895,7 +899,8 @@ const SalesBreakdown = (() => {
       [
         [tr('Discounts given'), c.discounts],
         [promo(), c.offer_saving],
-        [tr('Cost of goods sold'), c.cogs],
+        [tr('Cost of goods sold'), goods(c)],
+        ...(c.variance ? [[countLine(), c.variance]] : []),
         [tr('Free drinks'), c.staff_drink_cost],
         [tr('Tax'), c.tax],
         [tr('Tips'), c.tips],
@@ -983,5 +988,5 @@ const SalesBreakdown = (() => {
         .flatMap((g) => g.tables),
     ];
   }
-  return { draw, profit, drill, sheets, sources, bindStock };
+  return { draw, profit, drill, sheets, sources, bindStock, goods, countLine };
 })();

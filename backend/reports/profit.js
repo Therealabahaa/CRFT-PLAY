@@ -1,5 +1,7 @@
 'use strict';
 
+const { LEFT, WAITING } = require('../finance/supplier-owed');
+
 // Read historical revenue, costs and deductions using the existing sale-time records.
 module.exports = function profitReports({
   db,
@@ -45,7 +47,8 @@ module.exports = function profitReports({
   // ---- Reports ----------------------------------------------------------------------------------------------------------
   // Everything the owner acts on, for a period, plus the previous period of the same length for comparison.
   //   Net sales − Cost of goods sold = Gross profit;  Gross profit − Waste − Fees − Operating expenses − Manual cash out = Net profit.
-  // Cost of goods sold = the ingredient cost AT THE TIME of each sale (taken from the stock ledger). Stock deliveries are not an operating
+  // Cost of goods sold = the ingredient cost AT THE TIME of each sale (taken from the stock ledger), and what the stock counts found missing
+  // (or extra, taken off) when the count was marked "goes into the profit": `variance`, minus = missing. Stock deliveries are not an operating
   // expense (they become cost when the stock is sold), so buying drinks is never counted twice.
   function reportTotals(from, to, ex = expenseBook.period(from, to)) {
     const P = `o.payment_status = 'paid' AND ${inDays('o.paid_at')}`;
@@ -106,8 +109,9 @@ module.exports = function profitReports({
       )
       .get(from, to).n;
     const labour = ex.labour;
-    const sales = roundMoney(s.sales),
-      cost = roundMoney(cogs),
+    const variance = reporting.variance(inDays('created_at'), from, to),
+      sales = roundMoney(s.sales),
+      cost = roundMoney(cogs - variance),
       gross = roundMoney(sales - cost),
       wasteV = roundMoney(waste),
       op = roundMoney(ex.op);
@@ -146,6 +150,7 @@ module.exports = function profitReports({
       sales,
       avg: s.orders ? roundMoney(sales / s.orders) : 0,
       cogs: cost,
+      variance,
       gross,
       waste: wasteV,
       ...fees,
@@ -221,7 +226,7 @@ module.exports = function profitReports({
       previous_play: playtime.totals(pFrom, pTo),
       payables: db
         .prepare(
-          'SELECT COALESCE(SUM(total_cost), 0) AS owed, COUNT(DISTINCT supplier) AS suppliers, COUNT(*) AS bills FROM purchases WHERE paid = 0'
+          `SELECT COALESCE(SUM(${LEFT}), 0) AS owed, COUNT(DISTINCT p.supplier) AS suppliers, COUNT(*) AS bills FROM purchases p WHERE ${WAITING}`
         )
         .get(),
       tabs: db

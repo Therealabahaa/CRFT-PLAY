@@ -100,7 +100,7 @@ module.exports = function expenseBook({
     return money(+value);
   }
   const billQuery = `SELECT b.*,r.title,r.category,r.recorded_name scheduled_by,r.created_at scheduled_at,
-      e.id expense_id,e.date paid_on,e.method,e.recorded_name paid_by,e.created_at payment_recorded_at
+      e.id expense_id,e.date paid_on,e.method,e.paid_with,e.recorded_name paid_by,e.created_at payment_recorded_at
     FROM expense_bills b JOIN monthly_expenses r ON b.rule_id=r.id LEFT JOIN expenses e ON e.bill_id=b.id`;
   function unpaid(id) {
     const bill = db.prepare(billQuery + ' WHERE b.id=?').get(+id);
@@ -227,7 +227,7 @@ module.exports = function expenseBook({
   function ledger(from, to) {
     const list = db
       .prepare(
-        `SELECT e.id,e.date,e.amount,e.category,e.note,e.method,e.purchase_id,e.payroll_id,e.bill_id,
+        `SELECT e.id,e.date,e.amount,e.category,e.note,e.method,e.paid_with,e.purchase_id,e.payroll_id,e.bill_id,
      b.month,b.spread,e.user_id staff_id,COALESCE(e.recorded_name,u.name) staff,e.created_at recorded_at,
      r.recorded_name scheduled_by,r.created_at scheduled_at,b.edited_name bill_edited_by,b.edited_at bill_edited_at,
      p.recorded_name received_by,p.created_at received_at,m.recorded_name drawer_by,m.created_at drawer_at,
@@ -247,6 +247,21 @@ module.exports = function expenseBook({
       )
       .all(from, to);
     return list.concat(moves).sort((a, b) => b.date.localeCompare(a.date) || (b.id || b.move_id) - (a.id || a.move_id));
+  }
+  // what a stock payment bought: the items of its delivery and what each one cost
+  function withItems(entries) {
+    const lines = db.prepare(
+        `SELECT g.name, g.unit, SUM(i.base_qty) qty, SUM(i.total_cost) cost FROM purchase_items i JOIN ingredients g ON g.id=i.ingredient_id
+     WHERE i.purchase_id=? GROUP BY i.ingredient_id ORDER BY MIN(i.id)`
+      ),
+      known = new Map();
+    return entries.map((e) => {
+      if (!e.purchase_id) return e;
+      if (!known.has(e.purchase_id))
+        known.set(e.purchase_id, lines.all(e.purchase_id).map((l) => ({ ...l, cost: money(l.cost) })));
+      const items = known.get(e.purchase_id);
+      return { ...e, items, items_total: money(items.reduce((n, l) => n + l.cost, 0)) };
+    });
   }
   route('GET', '/api/expenses/reminder', [], () => {
     renew();
@@ -272,7 +287,7 @@ module.exports = function expenseBook({
     const rules = db.prepare("SELECT * FROM monthly_expenses WHERE status!='ended' ORDER BY title,id").all();
     return {
       month: m,
-      entries,
+      entries: withItems(entries),
       bills,
       rules,
       enabled: enabled(),

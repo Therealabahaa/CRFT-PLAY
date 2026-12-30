@@ -26,6 +26,11 @@ const core = [
   'waiters',
   'permissions',
   'recipes',
+  'supplier-accounts',
+  'supplier-payments',
+  'delivery-fixes',
+  'inventory-pages',
+  'count-profit',
   'service-charge',
   'table-bills',
   'vat-shifts',
@@ -38,7 +43,16 @@ const core = [
   'payment-integrity',
   'frontend-assets',
 ];
-const ui = ['settings-home', 'till-ui', 'lounge-ui', 'consoles-ui'];
+const ui = [
+  'settings-home',
+  'till-ui',
+  'lounge-ui',
+  'consoles-ui',
+  'inventory-ui',
+  'suppliers-ui',
+  'delivery-fixes-ui',
+  'count-ui',
+];
 const mode = process.argv[2] || '--core';
 const groups = {
   '--core': core,
