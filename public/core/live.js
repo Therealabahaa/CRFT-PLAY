@@ -15,7 +15,15 @@ function startSSE() {
     dot(true);
     if ($('#b-list')) onLive('prep'); // catch any cancellations missed while offline
   };
-  sse.onerror = () => dot(false);
+  const line = sse;
+  sse.onerror = () => {
+    dot(false);
+    // the browser gives up when the server answered with an error (it was restarting): try again, or this screen would stand still
+    if (line.readyState === 2)
+      setTimeout(() => {
+        if (sse === line && state.user) startSSE();
+      }, 5000);
+  };
   const due = new Set(); // every kind of news that came in during the short wait is handled (a phone order must never be lost behind a menu update)
   const fire = (type) => {
     due.add(type);
@@ -30,6 +38,8 @@ function startSSE() {
     sse.addEventListener(t, () => fire(t))
   );
   sse.addEventListener('expenses', () => fire('expenses'));
+  sse.addEventListener('device', () => safe(DeviceUI.changed)()); // the owner changed what a linked device is for, or removed one
+  sse.addEventListener('till', () => safe(Till.refresh)()); // the internet went, or is back
   sse.addEventListener('waiter', (e) => {
     // a waiter sent an order from a tablet: the cashier hears it (the buffet ticket prints by itself)
     if (!can(['cashier'])) return;
@@ -66,6 +76,9 @@ async function onLive(type) {
       const me = await api('/api/me');
       state.settings = me.settings;
       state.plan = me.plan || 'max';
+      if (me.user.role === 'kitchen' && me.settings.language !== document.documentElement.lang)
+        return location.reload(); // nobody goes to another screen there, which is when the language changes
+      Till.take(me);
       drawNav();
     } catch {
       /* ignore */

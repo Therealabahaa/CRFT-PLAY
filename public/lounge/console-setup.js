@@ -7,7 +7,7 @@ const consoleSetup = (() => {
 
   const page = () => `<div class="set-page" data-spage="consoles" hidden><div class="set-grid"><section class="card">
       <label class="check"><input type="checkbox" data-ps="ps_control" ${state.settings.ps_control === '1' ? 'checked' : ''}> ${t('Turn PlayStations on and off with the room’s clock', 'البلايستيشن يشتغل ويقفل مع وقت الأوضة')}</label>
-      <small class="muted">${t('For PS4 and PS5 that are online, on the same network as this PC. If yours are not, leave this off: everything else works the same.', 'للـ PS4 والـ PS5 المتوصلين بالإنترنت وعلى نفس شبكة الجهاز ده. لو أجهزتك مش كده سيبه مقفول، وكل حاجة تانية شغالة زي ما هي.')}</small>
+      <small class="muted">${t('For PS4 and PS5 on the same network as this PC. The internet is needed only once, to link each one. If yours are not on the network, leave this off: everything else works the same.', 'للـ PS4 والـ PS5 المتوصلين على نفس شبكة الجهاز ده. النت مطلوب مرة واحدة بس، وقت ربط كل جهاز. لو أجهزتك مش على الشبكة سيبه مقفول، وكل حاجة تانية شغالة زي ما هي.')}</small>
       <div id="ps-more" ${state.settings.ps_control === '1' ? '' : 'hidden'}><label class="check"><input type="checkbox" data-ps="ps_time_up_off" ${state.settings.ps_time_up_off !== '0' ? 'checked' : ''}> ${t('Turn it off when the agreed time ends', 'يقفل لوحده لما الوقت المتفق عليه يخلص')}</label>
       <small class="muted">${t('The till warns 5 minutes before, and the clock stops with it.', 'الكاشير بيتنبه قبلها بـ ٥ دقايق، والوقت بيقف معاه.')}</small></div></section>
     <section class="card" id="ps-rooms" ${state.settings.ps_control === '1' ? '' : 'hidden'}></section></div></div>`;
@@ -23,11 +23,11 @@ const consoleSetup = (() => {
   }
 
   function drawRooms(box) {
-    const { rooms } = state_;
+    const { rooms, here } = state_, away = !here && rooms.length; // only the lounge PC can reach them: seen from elsewhere, linking and trying are left out
     const html = `<h3>${t('PlayStations', 'أجهزة البلايستيشن')}</h3>${rooms.length ? `<div class="ps-list">${rooms.map(r => `<div class="ps-row"><span><b>${icon(r.kind)} ${esc(r.name)}</b><small>${r.console ? `${esc(r.console.name)} · ${r.status === 'maintenance' ? t('Maintenance: left alone', 'صيانة: مش بنلمسه') : says(r.console, false, true)}` : t('No PlayStation linked', 'مفيش بلايستيشن مربوط')}</small></span>
-        ${r.console ? `<button type="button" class="btn small" data-try="${r.id}" data-on="${r.console.on ? '' : 1}" ${r.console.busy ? 'disabled' : ''}>${r.console.on ? t('Turn off', 'اقفله') : t('Turn on', 'شغله')}</button><button type="button" class="btn small" data-off="${r.id}">${t('Unlink', 'فك الربط')}</button>`
+        ${away ? '' : r.console ? `<button type="button" class="btn small" data-try="${r.id}" data-on="${r.console.on ? '' : 1}" ${r.console.busy ? 'disabled' : ''}>${r.console.on ? t('Turn off', 'اقفله') : t('Turn on', 'شغله')}</button><button type="button" class="btn small" data-off="${r.id}">${t('Unlink', 'فك الربط')}</button>`
           : `<button type="button" class="btn small primary" data-link="${r.id}">${t('Link', 'اربط')}</button>`}</div>`).join('')}</div>
-        <small class="muted">${t('A PlayStation that is on with no clock is turned off after half a minute, and you are told. To update games, put the room under maintenance: it is left alone.', 'أي بلايستيشن شغال من غير وقت بيتقفل بعد نص دقيقة ويوصلك تنبيه. عشان تحدّث الألعاب حط الأوضة في الصيانة ومش هنلمسه.')}</small>`
+        ${away ? `<small class="muted">${t('Linking a PlayStation and trying it are done on the lounge PC.', 'ربط البلايستيشن وتجربته بيتعملوا من جهاز المحل.')}</small><br>` : ''}<small class="muted">${t('A PlayStation that is on with no clock is turned off after half a minute, and you are told. To update games, put the room under maintenance: it is left alone.', 'أي بلايستيشن شغال من غير وقت بيتقفل بعد نص دقيقة ويوصلك تنبيه. عشان تحدّث الألعاب حط الأوضة في الصيانة ومش هنلمسه.')}</small>`
       : `<p class="muted">${t('Add a PS4 or PS5 room first.', 'ضيف أوضة PS4 أو PS5 الأول.')}</p><button type="button" class="btn" id="ps-add">${t('Set up rooms', 'إعداد الأوض')}</button>`}`;
     if (box.drawn !== html) box.innerHTML = box.drawn = html; // the same again keeps the button that has the focus
   }
@@ -82,7 +82,8 @@ const consoleSetup = (() => {
       body: `<ol class="ps-steps"><li><b>${t('On the PlayStation', 'على البلايستيشن')}</b><p>${five
         ? t('In <i dir="ltr">Settings → System</i>, turn on:', 'من <i dir="ltr">Settings → System</i> شغّل:') + `<br><span dir="ltr">Remote Play → Enable Remote Play<br>Power Saving → Features Available in Rest Mode → Stay Connected to the Internet, Enable Turning On PS5 from Network</span>`
         : t('In <i dir="ltr">Settings</i>, turn on:', 'من <i dir="ltr">Settings</i> شغّل:') + `<br><span dir="ltr">Remote Play Connection Settings → Enable Remote Play<br>Power Save Settings → Set Features Available in Rest Mode → Stay Connected to the Internet, Enable Turning On PS4 from Network</span>`}</p></li>
-        <li id="ps-account"></li><li id="ps-which"></li><li id="ps-code" hidden></li></ol><p class="ps-wrong" role="alert" hidden></p>`,
+        <li id="ps-account"></li><li id="ps-which"></li><li id="ps-code" hidden></li></ol>
+        <details class="ps-offline"><summary>${t('No internet in the lounge?', 'مفيش نت في المحل؟')}</summary><p>${t('Only linking needs it. Open a hotspot on a phone, connect this PC and the PlayStation to it, and link them. Then put both back on the lounge’s network: after that it works without internet.', 'النت مطلوب للربط بس. افتح هوت سبوت من موبايل، ووصّل عليه الجهاز ده والبلايستيشن، واربطهم. بعدها رجّع الاتنين لشبكة المحل وهيشتغل من غير نت.')}</p></details><p class="ps-wrong" role="alert" hidden></p>`,
       footer: `<button class="btn" data-close>${tr('Cancel')}</button><button class="btn primary" id="ps-ok" disabled>${t('Link', 'اربط')}</button>`,
     });
     const get = q => $(q, m.el), ok = get('#ps-ok'), wrong = get('.ps-wrong');

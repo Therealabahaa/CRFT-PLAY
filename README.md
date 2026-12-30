@@ -17,13 +17,14 @@ Rooms, till and management for **PlayStation lounges**: timed rooms, packages an
 - Settings → **Rooms & time**: rooms, packages, rounding, least time charged, free minutes, the sound and online booking.
 
 ## 🎮 The PlayStations go on and off by themselves (Settings → PlayStation control)
-Off by default, for lounges whose PlayStations are not on the network. Turn it on, then press **Link** next to each PS4 or PS5 room, once: sign in with the account on that PlayStation, choose it from the ones found on the network, and type the 8 numbers it shows (the window says where to find them on a PS4 and on a PS5). Any number of PlayStations.
+Off by default. It is for PS4 and PS5 on the same network as the lounge PC, by cable or Wi-Fi. Turn it on, then press **Link** next to each PS4 or PS5 room, once: sign in with the account on that PlayStation, choose it from the ones found on the network, and type the 8 numbers it shows (the window says where to find them on a PS4 and on a PS5). Any number of PlayStations.
 
 - **Starting** a room turns its PlayStation on. **Pausing** or **stopping** turns it off (rest mode). Moving a room turns the old one off and the new one on.
 - With a set time or a package, the till warns 5 minutes before the end. When the time is up the PlayStation goes off by itself; adding time turns it back on.
 - A PlayStation that is on in a room with no clock is turned off, and the till says so.
 - One that doesn't answer never holds up the clock or the bill: the till shows which one, with a button to try again.
 - Each PlayStation needs *Remote Play* and, in its rest mode settings, **Stay Connected to the Internet** and **Enable Turning On from Network**; the link window lists them. A network cable is safer than Wi-Fi.
+- **No internet?** It is needed only once, to link each PlayStation. After that the lounge PC talks to it over the lounge's own network. A lounge with no internet at all can connect the PC and the PlayStation to a phone's hotspot, link them there, and put both back: crft Play finds the PlayStation again by itself.
 
 ## Screens
 | Screen | What it does |
@@ -111,6 +112,26 @@ Stock is a **ledger**: every change is a movement (type, quantity, reason, user,
 - **Print stock** (Inventory → Stock, manager): a receipt with everything in stock and its worth, or a **count sheet** with a blank box per item to count by hand, then enter the counts with *Count stock*.
 - **History** is the record of what happened to stock: deliveries, waste and counts & fixes (who, when, how much, what it cost), with the money total on top and Excel export, plus a **Stock check** (started with + delivered − sold − wasted ± corrections = what you should have, next to the last physical count, with a one-click repair if a number ever disagrees with its history). What each product costs is in the **Recipes** tab; current stock levels are on the Stock tab (Print / Excel).
 - Existing data is migrated automatically on first start (old restocks/count fixes keep their history; stock that had no history gets an "opening balance" movement).
+
+## ☁️ The lounge in the cloud (Settings → Cloud & branches)
+Two switches, both off until the owner turns them on. The PC has to be signed in with a crft account, not an activation key.
+
+**1. The cloud copy.** crft Play locks the whole database on this PC (compressed, AES-256-GCM) and sends it to crft.live at most every 5 minutes when something changed, once a day even if nothing did, and when it closes. With no internet it waits, and sends when the line is back.
+- **A new or broken PC:** install the app and sign in with the crft account. It asks *What should this PC open?* and lists the account's lounges. Choose one and it opens as it was last saved. Data already on that PC is saved first as `backups\before-import-…`, and the lounge's old PC is signed out.
+- **Another lounge:** sign in with the same account on its PC and choose *Start a new branch*. It can start with another lounge's menu, rooms and settings, with its own stock, staff, customers and money. Max includes one lounge. Each extra one is paid for (the price is on crft.live/buy) and uses one of the subscription's PCs.
+- **Reports from anywhere:** Reports → **All branches** shows the lounges side by side and all together, playtime first. `crft.live/owner` shows the same on a phone, with who is playing now, even when the PCs are off.
+- **The full system from anywhere:** from `crft.live/owner` the owner opens a lounge in a browser and changes its menu, prices, stock, staff and settings with their usual password. A change reaches the lounge PC within 2 minutes, or waits until it is on. If the same thing was changed at the lounge meanwhile, the lounge's change stays and the owner sees why. Selling and room clocks stay at the lounge, unless it is always on.
+
+**2. Always on (Max plan).** The lounge itself runs on crft's server, and the lounge PC becomes one of its tills.
+- **Any tablet or phone** starts rooms and sells with a link from Settings, without an app, also when the lounge PC is off. The online menu and booking go on too.
+- **No internet at the lounge:** the PC goes on by itself with the rooms, sales and shifts. When the line is back, both sides are joined.
+- **The same room used in both places while the line was down:** no playtime is lost. One clock stopped on both sides is one bill. Two clocks started for the same time are both kept, and the owner is asked to check them, because only the lounge knows whether it was one group or two.
+- **PlayStations and printing** go through the lounge PC. While it is off the clocks go on, but no PlayStation is switched and nothing prints, and the tablets say so. With the internet down, the PC keeps switching the PlayStations.
+- **A lounge with no PC:** the owner opens `play.crft.live` on a tablet, signs in with the crft account and starts there. A PC can join later.
+
+**Who can read it:** the key is on the lounge's PC (`data\cloud.key`) and with the crft account, locked with a secret of crft's server. That is what lets the owner sign in on a new PC, and it means crft's server is able to open the copies. The app says so before it is switched on, and so does the privacy policy. Switching the cloud copy off deletes it from crft.live, and the data on this PC stays. crft.live keeps the latest copy and one per day for 7 days. After a subscription has ended, a copy that has not been sent for 60 days is deleted.
+
+How the server works is in [cloud-host/README.md](cloud-host/README.md).
 
 ## Telegram — alerts and the owners' bot (Settings → Telegram)
 One Telegram bot (made free with @BotFather) talks to one chat: the owner's own chat with the bot, or a group with the owners in it (make the bot an **admin** of the group, or it only sees messages starting with "/"). Paste the token, press **Find my chat**, Save, and *Send a test message*. crft Play must be open and online; turn on "Start crft Play by itself" so it comes back after a restart.

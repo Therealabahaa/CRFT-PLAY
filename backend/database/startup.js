@@ -20,7 +20,13 @@ module.exports = function openDatabase({ DATA_DIR, logError, fs, path, crypto, D
       logError('could not switch to the chosen data file', e);
     }
   }
-  for (const f of [IMPORT_STAGED, IMPORT_CHECK, IMPORT_CHECK + '-wal', IMPORT_CHECK + '-shm']) {
+  for (const f of [
+    IMPORT_STAGED,
+    IMPORT_CHECK,
+    IMPORT_CHECK + '-wal',
+    IMPORT_CHECK + '-shm',
+    path.join(DATA_DIR, 'cloud-snapshot.db'),
+  ]) {
     try {
       fs.rmSync(f, { force: true });
     } catch {
@@ -212,6 +218,7 @@ CREATE TABLE IF NOT EXISTS shift_moves (
       )
         db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
     }
+    addCol('devices', 'job', `TEXT NOT NULL DEFAULT ''`); // what it is for: '' = cashier, 'waiter', 'kitchen' (backend/runtime/devices.js)
     addCol('orders', 'shift_id', 'INTEGER');
     addCol('orders', 'service_rate', 'REAL NOT NULL DEFAULT 0'); // the service charge % on this order, fixed when it was made
     addCol('orders', 'service', 'REAL NOT NULL DEFAULT 0'); // the service charge amount

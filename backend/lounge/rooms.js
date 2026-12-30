@@ -15,6 +15,7 @@ module.exports = function rooms({
   db, tx, route, addCol, broadcast, getSettings, roundMoney, OPEN_TABLE, OWED,
   recalc, nextOrderNumber, enforceDiscountCap, needAbility, can, requireOwnShift, customerForSale, orderFull,
   removeTable, sameTableName, waNotify, discountGiven, arMoney, waWhen, planAllows, guestBase, qrDataUri, consoles,
+  nowMs = Date.now, // the time the clocks go by (server.js)
 }) {
   addCol('cafe_tables', 'kind', "TEXT NOT NULL DEFAULT ''"); // '' = a plain table: drinks only, no clock
   addCol('cafe_tables', 'rate', 'REAL NOT NULL DEFAULT 0'); // price per hour
@@ -48,7 +49,7 @@ module.exports = function rooms({
   function newCode() {
     for (;;) {
       const code = String(randomInt(1000, 10000));
-      if (!db.prepare("SELECT 1 FROM play_sessions WHERE code = ? AND (status != 'ended' OR ended_at > ?)").get(code, Date.now() - 86400000)) return code;
+      if (!db.prepare("SELECT 1 FROM play_sessions WHERE code = ? AND (status != 'ended' OR ended_at > ?)").get(code, nowMs() - 86400000)) return code;
     }
   }
   for (const s of db.prepare("SELECT id FROM play_sessions WHERE status != 'ended' AND code = ''").all()) db.prepare('UPDATE play_sessions SET code = ? WHERE id = ?').run(newCode(), s.id); // rooms already playing when this version was installed
@@ -76,7 +77,7 @@ module.exports = function rooms({
   }
   const openSegment = (sid, r, at) => db.prepare('INSERT INTO play_segments(session_id, table_id, rate, start_at) VALUES (?,?,?,?)').run(sid, r.id, r.rate, at);
   const closeSegment = (sid, at) => db.prepare('UPDATE play_segments SET end_at = MAX(start_at, ?) WHERE session_id = ? AND end_at IS NULL').run(at, sid);
-  const priced = (s, at = Date.now()) => { const p = Pricing.compute(s, pricing(), at); return { ...s, minutes: p.minutes, amount: roundMoney(p.amount), net: roundMoney(Pricing.afterDiscount(s, p.amount)), overtime: p.overtime }; };
+  const priced = (s, at = nowMs()) => { const p = Pricing.compute(s, pricing(), at); return { ...s, minutes: p.minutes, amount: roundMoney(p.amount), net: roundMoney(Pricing.afterDiscount(s, p.amount)), overtime: p.overtime }; };
   // drinks a customer has just asked for from their phone go where the bill goes
   const phoneFollows = (from, to) => db.prepare("UPDATE phone_orders SET table_id = ?, tbl = (SELECT name FROM cafe_tables WHERE id = ?) WHERE table_id = ? AND status = 'pending'").run(to, to, from);
   const changed = () => { broadcast('tables'); broadcast('orders'); consoles()?.sync(); };
@@ -91,12 +92,12 @@ module.exports = function rooms({
     // a clock stopped by mistake can go on: while nothing of its playtime is paid and it is still this room's bill
     const last = live ? null : db.prepare(`SELECT s.id, s.ended_at, s.minutes, s.amount FROM play_sessions s JOIN orders o ON o.id = s.order_id
       WHERE s.table_id = ? AND s.ended_at > ? AND o.table_id = s.table_id AND ${OPEN_TABLE} AND NOT EXISTS (SELECT 1 FROM order_payments p WHERE p.order_id = o.id)
-      ORDER BY s.ended_at DESC LIMIT 1`).get(tableId, Date.now() - 30 * 60000) || null;
-    return { ...r, session: live ? priced(shown(live)) : null, last, now: Date.now(), pricing: pricing(), console: consoles()?.shown(tableId) ?? null };
+      ORDER BY s.ended_at DESC LIMIT 1`).get(tableId, nowMs() - 30 * 60000) || null;
+    return { ...r, session: live ? priced(shown(live)) : null, last, now: nowMs(), pricing: pricing(), console: consoles()?.shown(tableId) ?? null };
   }
 
   function floor() {
-    const now = Date.now(), live = new Map();
+    const now = nowMs(), live = new Map();
     for (const s of db.prepare("SELECT * FROM play_sessions WHERE status != 'ended'").all()) live.set(s.table_id, withSegments(shown(s)));
     const next = new Map();
     for (const b of db.prepare("SELECT id, table_id, customer_name, phone, start_at, end_at FROM reservations WHERE status = 'booked' AND end_at > ? AND start_at < ? ORDER BY start_at DESC").all(now, now + 3 * 3600000)) next.set(b.table_id, b);
@@ -134,7 +135,7 @@ module.exports = function rooms({
   }
   // when they really came in: someone forgot to start the clock. Never in the future, over 12 hours ago, or while others were playing in the room.
   function startTime(value, tableId, sid = 0, oldest = Infinity) {
-    const now = Date.now();
+    const now = nowMs();
     let at = Number(value);
     if (!Number.isFinite(at) || at <= 0) refuse(400, 'Check the start time', 'راجع وقت البداية');
     if (at > now + 60000) refuse(400, 'The start time can’t be in the future', 'وقت البداية مينفعش يكون لسه مجاش');
@@ -152,7 +153,7 @@ module.exports = function rooms({
   function start({ params, body, user }) {
     requireOwnShift(user, 'take orders');
     const id = tx(() => {
-      const r = freeRoom(params.id), now = body.started_at ? startTime(body.started_at, r.id) : Date.now();
+      const r = freeRoom(params.id), now = body.started_at ? startTime(body.started_at, r.id) : nowMs();
       const pkg = body.package_id ? packageFor(body.package_id, r) : null, off = discountOf(body, user);
       // the last group's playtime is still to be paid: never mix two groups on one bill without being told
       if (body.same_bill !== true && db.prepare(`SELECT 1 FROM orders o JOIN play_sessions s ON s.order_id = o.id WHERE o.table_id = ? AND ${OPEN_TABLE} LIMIT 1`).get(r.id))
@@ -171,27 +172,29 @@ module.exports = function rooms({
     return roomOf(id);
   }
   function pause({ params }) {
-    tx(() => { const s = mustBeLive(params.id); if (s.status !== 'active') refuse(409, 'The clock is already paused', 'الوقت متوقف بالفعل'); closeSegment(s.id, Date.now()); db.prepare("UPDATE play_sessions SET status = 'paused' WHERE id = ?").run(s.id); });
+    tx(() => { const s = mustBeLive(params.id); if (s.status !== 'active') refuse(409, 'The clock is already paused', 'الوقت متوقف بالفعل'); closeSegment(s.id, nowMs()); db.prepare("UPDATE play_sessions SET status = 'paused' WHERE id = ?").run(s.id); });
     changed(); return roomOf(Number(params.id));
   }
   function resume({ params }) {
-    tx(() => { const s = mustBeLive(params.id); if (s.status !== 'paused') refuse(409, 'The clock is already running', 'الوقت شغال بالفعل'); openSegment(s.id, roomRow(params.id), Date.now()); db.prepare("UPDATE play_sessions SET status = 'active' WHERE id = ?").run(s.id); });
+    tx(() => { const s = mustBeLive(params.id); if (s.status !== 'paused') refuse(409, 'The clock is already running', 'الوقت شغال بالفعل'); openSegment(s.id, roomRow(params.id), nowMs()); db.prepare("UPDATE play_sessions SET status = 'active' WHERE id = ?").run(s.id); });
     changed(); return roomOf(Number(params.id));
   }
   // ---- the agreed time is over and the room's console goes off by itself (consoles.js) ----
   const stoppedByTime = s => s.status === 'paused' && !!s.time_up && s.time_up === s.planned_minutes;
-  const overBy = s => (s.status === 'active' && s.planned_minutes && s.time_up !== s.planned_minutes ? Pricing.compute(s, pricing(), Date.now()).minutes - s.planned_minutes : -1);
+  const overBy = (s, now = nowMs()) => (s.status === 'active' && s.planned_minutes && s.time_up !== s.planned_minutes ? Pricing.compute(s, pricing(), now).minutes - s.planned_minutes : -1e6);
   // the rooms whose time has just run out, once for each time agreed
   const due = () => db.prepare("SELECT * FROM play_sessions WHERE status = 'active' AND planned_minutes > 0 AND time_up IS NOT planned_minutes").all().map(withSegments).filter(s => overBy(s) >= 0).map(s => s.table_id);
   // off = the console did go off: the clock waits with it. The seconds that took are not charged; when nobody was there to turn it off (this PC was
   // closed) they did play on, and that is. → false when more time was agreed meanwhile
-  function timeUp(tableId, off = true) {
+  // slack: minutes. The lounge PC says it is over, and its clock and the main copy's can be a few seconds apart.
+  function timeUp(tableId, off = true, slack = 0) {
     const done = tx(() => {
-      const s = liveOn(tableId), over = s ? overBy(s) : -1;
-      if (over < 0) return false;
+      const now = nowMs(), s = liveOn(tableId), left = s ? -overBy(s, now) : 1; // one “now”: a millisecond over the agreed time would cost a whole step of the rounding
+      if (left > slack || !s.planned_minutes) return false;
+      const over = Math.max(0, -left);
       db.prepare('UPDATE play_sessions SET time_up = planned_minutes WHERE id = ?').run(s.id);
       if (!off) return true;
-      closeSegment(s.id, over <= 2 ? Math.floor(Date.now() - over * 60000) : Date.now());
+      closeSegment(s.id, over <= 2 ? Math.floor(now - over * 60000) : now);
       db.prepare("UPDATE play_sessions SET status = 'paused' WHERE id = ?").run(s.id);
       return true;
     });
@@ -219,7 +222,7 @@ module.exports = function rooms({
       db.prepare('UPDATE play_sessions SET planned_minutes = ?, players = ?, customer_name = ?, note = ? WHERE id = ?').run(planned,
         body.players === undefined ? s.players : Math.min(99, Math.max(0, parseInt(body.players) || 0)), body.customer_name === undefined ? s.customer_name : str(body.customer_name || customer?.name, 60), body.note === undefined ? s.note : str(body.note, 200), s.id);
       if (stoppedByTime(s) && planned !== s.planned_minutes && (!planned || planned > priced(s).minutes)) { // more time for a room whose console went off: they play on
-        openSegment(s.id, r, Date.now());
+        openSegment(s.id, r, nowMs());
         db.prepare("UPDATE play_sessions SET status = 'active' WHERE id = ?").run(s.id);
       }
       return later;
@@ -244,7 +247,7 @@ module.exports = function rooms({
     tx(() => {
       const s = mustBeLive(from);
       if (from === to) refuse(400, 'Choose a different room', 'اختار أوضة تانية');
-      const r = freeRoom(to), now = Date.now();
+      const r = freeRoom(to), now = nowMs();
       if (db.prepare(`SELECT 1 FROM orders o WHERE o.table_id = ? AND ${OPEN_TABLE} LIMIT 1`).get(to)) refuse(409, 'That room still has an unpaid bill', 'الأوضة دي لسه عليها فاتورة مدفعتش');
       if (s.status === 'active') { closeSegment(s.id, now); openSegment(s.id, r, now); }
       db.prepare('UPDATE play_sessions SET table_id = ? WHERE id = ?').run(to, s.id);
@@ -256,7 +259,7 @@ module.exports = function rooms({
 
   // stop the clock; the playtime becomes an unpaid order on the room's bill
   function endClock(s, room, user, { at, expected, ...body } = {}) {
-    let now = Date.now();
+    let now = nowMs();
     const lastStart = Math.max(...s.segments.map(g => g.start_at));
     if (at && at <= now && now - at < 15 * 60000 && at >= lastStart) now = at; // the moment the cashier was shown the price
     closeSegment(s.id, now);
@@ -279,6 +282,17 @@ module.exports = function rooms({
     }
     db.prepare("UPDATE play_sessions SET status = 'ended', ended_at = ?, minutes = ?, amount = ?, order_id = ?, closed_by = ? WHERE id = ?").run(now, done.minutes, done.amount, orderId, user.id, s.id);
     return { orderId, room: room.name, by };
+  }
+  // Two clocks were running in one room when the lounge's two copies were joined (backend/sync/rooms.js): this one stops, and its time goes on the
+  // room's bill. → what the owner is told
+  function stopForJoin(sid, at) {
+    const s = withSegments(db.prepare("SELECT * FROM play_sessions WHERE id = ? AND status != 'ended'").get(sid));
+    if (!s) return null;
+    const room = db.prepare('SELECT id, name FROM cafe_tables WHERE id = ?').get(s.table_id) || { id: s.table_id, name: '' };
+    if (at) closeSegment(sid, at);
+    const { orderId } = endClock(withSegments(s), room, { id: s.opened_by, role: 'admin', owner: true });
+    if (at) db.prepare('UPDATE play_sessions SET ended_at = ? WHERE id = ?').run(at, sid);
+    return { room: room.name, started_at: s.started_at, order: orderId ? db.prepare('SELECT id, number, total FROM orders WHERE id = ?').get(orderId) : null };
   }
   // the owner hears of a discount once, when the clock stops: only then is it known how much money it is
   function tellDiscount({ orderId, room, by }, user) {
@@ -315,7 +329,7 @@ module.exports = function rooms({
       const orderId = db.prepare('SELECT order_id FROM play_sessions WHERE id = ?').get(last.id).order_id;
       db.prepare("UPDATE play_sessions SET status = 'active', ended_at = NULL, minutes = 0, amount = 0, order_id = NULL, closed_by = NULL WHERE id = ?").run(last.id);
       db.prepare('DELETE FROM orders WHERE id = ?').run(orderId);
-      openSegment(last.id, r, Date.now());
+      openSegment(last.id, r, nowMs());
     });
     changed(); return roomOf(Number(params.id));
   }
@@ -327,8 +341,8 @@ module.exports = function rooms({
       if (s.minutes > 5 && !can(user, 'refunds')) refuse(403, 'After 5 minutes only someone allowed to refund can cancel the time', 'بعد ٥ دقايق إلغاء الوقت لازم حد مسموح له بالمرتجع');
       const reason = str(body.reason, 200);
       if (!reason) refuse(400, 'Write why the time is cancelled', 'اكتب سبب إلغاء الوقت');
-      closeSegment(s.id, Date.now());
-      db.prepare("UPDATE play_sessions SET status = 'ended', ended_at = ?, minutes = ?, amount = 0, closed_by = ?, cancelled = ? WHERE id = ?").run(Date.now(), s.minutes, user.id, reason, s.id);
+      closeSegment(s.id, nowMs());
+      db.prepare("UPDATE play_sessions SET status = 'ended', ended_at = ?, minutes = ?, amount = 0, closed_by = ?, cancelled = ? WHERE id = ?").run(nowMs(), s.minutes, user.id, reason, s.id);
       return { s, r, reason };
     });
     waNotify('important', `❌ إلغاء وقت من غير حساب — ${out.r.name}\nلعب ${hm(out.s.minutes)} (${arMoney(out.s.amount)})\nالسبب: ${out.reason}\nبواسطة ${user.name} — ${waWhen()}`);
@@ -370,7 +384,7 @@ module.exports = function rooms({
   function deleteRoom({ params }) {
     const id = Number(params.id);
     if (liveOn(id)) refuse(409, 'Stop the clock in this room first', 'اقفل الوقت في الأوضة دي الأول');
-    if (db.prepare("SELECT 1 FROM reservations WHERE table_id = ? AND status = 'booked' AND end_at > ?").get(id, Date.now())) refuse(409, 'This room has reservations. Cancel or move them first.', 'الأوضة دي عليها حجوزات. الغيها أو انقلها الأول.');
+    if (db.prepare("SELECT 1 FROM reservations WHERE table_id = ? AND status = 'booked' AND end_at > ?").get(id, nowMs())) refuse(409, 'This room has reservations. Cancel or move them first.', 'الأوضة دي عليها حجوزات. الغيها أو انقلها الأول.');
     if (db.prepare('SELECT 1 FROM play_sessions WHERE table_id = ? UNION SELECT 1 FROM reservations WHERE table_id = ? UNION SELECT 1 FROM booking_requests WHERE table_id = ?').get(id, id, id)) {
       if (db.prepare(`SELECT 1 FROM orders o WHERE o.table_id = ? AND ${OPEN_TABLE}`).get(id)) refuse(400, 'This room has an open bill. Take the payment first.', 'الأوضة دي عليها فاتورة مفتوحة. حصّلها الأول.');
       db.prepare('UPDATE cafe_tables SET active = 0 WHERE id = ?').run(id); // its name stays on what was played
@@ -417,6 +431,8 @@ module.exports = function rooms({
   route('PUT', '/api/rooms/:id', [], saveRoom);
   route('DELETE', '/api/rooms/:id', [], deleteRoom);
   for (const [name, run] of Object.entries({ start, pause, resume, change })) route('POST', `/api/rooms/:id/${name}`, TILL, ctx => { needAbility(ctx.user, 'rooms_clock'); return run(ctx); });
+  // the lounge PC, when the main copy is on the crft server: the agreed time is over and it turned the console off (consoles.js)
+  route('POST', '/api/rooms/:id/time-up', 'public', ({ params, body, till }) => { if (!till) refuse(404, 'Not found', 'مش موجود'); return { done: timeUp(Number(params.id), body.off !== false, 0.2) }; });
   route('POST', '/api/rooms/:id/move', ['cashier'], ctx => { needAbility(ctx.user, 'move_tables'); return move(ctx); });
   route('POST', '/api/rooms/:id/join', ['cashier'], ctx => { needAbility(ctx.user, 'move_tables'); return join(ctx); });
   route('POST', '/api/rooms/:id/stop', ['cashier'], stop);
@@ -427,5 +443,5 @@ module.exports = function rooms({
   route('PUT', '/api/play-packages/:id', [], savePackage);
   route('DELETE', '/api/play-packages/:id', [], deletePackage);
   const isPlaytime = orderId => !!db.prepare('SELECT 1 FROM play_sessions WHERE order_id = ?').get(Number(orderId));
-  return { KINDS, roomOf, floor, playing, packages, saveSettings, isPlaytime, say, due, timeUp };
+  return { KINDS, roomOf, floor, playing, packages, saveSettings, isPlaytime, say, due, timeUp, stopForJoin };
 };

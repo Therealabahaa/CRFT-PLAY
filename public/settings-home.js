@@ -13,6 +13,7 @@ function settingsHome(el, initial) {
     telegram: 'M3 11 21 4l-4 16-6-5-4 2 1-5 9-5-7 7',
     printer: 'M6 8V3h12v5M6 17H3V8h18v9h-3M6 14h12v7H6zM17 11h1',
     wallet: 'M20 8V6H5a2 2 0 0 1 0-4h13v4M3 4v15a2 2 0 0 0 2 2h15V8M21 11h-6a2 2 0 0 0 0 5h6z',
+    cloud: 'M7 18a4.5 4.5 0 0 1-.6-9A6 6 0 0 1 18 8.6 4.7 4.7 0 0 1 17.5 18z',
     building: 'M3 21h18M5 21V9M19 21V9M3 9l2-6h14l2 6Q19 13 15 9Q12 13 9 9Q5 13 3 9M10 21v-7h4v7',
     alerts: 'M4 17h16l-2-4V9a6 6 0 0 0-12 0v4zM10 21h4M12 2v1',
     pos: 'M3 4h18v12H3zM7 21h10m-5-5v5M6 8h4m-4 4h2m8-3v3m-2-1h4',
@@ -127,6 +128,15 @@ function settingsHome(el, initial) {
       'notifications waste إشعارات هالك تليجرام',
     ],
     [
+      'cloud',
+      'cloud',
+      'Cloud & branches',
+      'السحابة والفروع',
+      'Your lounge on any PC, and all your branches',
+      'المحل على أي جهاز، وكل فروعك',
+      'cloud copy branch branches phone owner new pc restore account backup online always on tablet نسخة سحابية فرع فروع موبايل المالك جهاز جديد استرجاع حساب تابلت',
+    ],
+    [
       'devices',
       'devices',
       'Linked devices',
@@ -151,7 +161,7 @@ function settingsHome(el, initial) {
       'حساب CRFT',
       'Subscription, activation and updates',
       'الاشتراك والتفعيل والتحديثات',
-      'license ترخيص renewal تجديد',
+      'license ترخيص renewal تجديد log out logout sign out switch branch خروج تسجيل الخروج تبديل الفرع',
     ],
     [
       'owner',
@@ -162,12 +172,12 @@ function settingsHome(el, initial) {
       'أسعار حسابات الموظفين والصلاحيات',
       'access حماية discounts خصومات tabs',
     ],
-  ].filter(([key]) => el.querySelector(`[data-spage="${key}"]`));
+  ].filter(([key]) => el.querySelector(`[data-spage="${key}"]`) && !Twin.hidesPage(key));
   const groups = [
     [t('Orders & checkout', 'الطلبات والدفع'), ['rooms', 'consoles', 'sales', 'tax', 'receipts']],
     [t('Daily operations', 'التشغيل اليومي'), ['staff', 'stock', 'expenses', 'online']],
     [t('Business & access', 'النشاط والصلاحيات'), ['general', 'owner', 'account']],
-    [t('Connections & data', 'الاتصال والبيانات'), ['devices', 'alerts', 'data']],
+    [t('Connections & data', 'الاتصال والبيانات'), ['cloud', 'devices', 'alerts', 'data']],
   ];
   const host = el.querySelector('#settings-home');
   el.classList.add('settings-view');
@@ -284,6 +294,7 @@ function settingsHome(el, initial) {
         .then(render)
         .catch(() => {});
   }
+  safe(() => crftAccountCard(el.querySelector('#crft-account-here')))();
   draw();
   open(initial, false);
 }

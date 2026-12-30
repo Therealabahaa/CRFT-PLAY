@@ -95,7 +95,7 @@ ipcMain.handle('kur:recoverOwner', async (e, input) => {
   } finally { recoveryBusy = false; }
 });
 ipcMain.handle('kur:licenseId', () => lic.machineId());
-ipcMain.handle('kur:licenseState', () => ({ ...licState(), packaged: app.isPackaged, version: app.getVersion() }));
+ipcMain.handle('kur:licenseState', () => ({ ...licState(), packaged: app.isPackaged, version: app.getVersion(), asked }));
 ipcMain.handle('kur:checkUpdates', async e => {
   if (!fromAppWindow(e) || !app.isPackaged || !licensed()) return;
   await startUpdater()?.check();
@@ -104,6 +104,32 @@ function fromActivationWindow(e) {
   return !!activationScreen && !activationScreen.isDestroyed() && e.sender === activationScreen.webContents &&
     e.senderFrame === activationScreen.webContents.mainFrame && e.senderFrame.url === require('node:url').pathToFileURL(path.join(__dirname, 'public', 'license.html')).href;
 }
+// the crft account from Settings, the owner only: another branch, or logging out. The app opens again on the crft sign-in screen; what for is
+// written down until then ('switch' = the lounge is still signed in, so there is a way back; 'out' = logged out).
+const askFile = () => path.join(app.getPath('userData'), 'crft-account');
+const myAccount = require('./desktop/crft-account.js')({
+  file: licFile, machine: () => lic.machineId(), readToken: lic.readToken, account, lounge: () => global.kurLounge, log: m => console.log(m),
+  reopen: why => { fs.writeFileSync(askFile(), why); setTimeout(() => global.kurRestart(), 300); }, // the answer reaches the page first
+});
+let asked = '';
+function takeAsked() {
+  try { const why = fs.readFileSync(askFile(), 'utf8'); fs.rmSync(askFile(), { force: true }); if (why === 'switch' || why === 'out') asked = why; } catch { /* an ordinary start */ }
+  if (asked === 'out') myAccount.forget(); // a renewal that was on its way can have put the sign-in back
+  return asked;
+}
+// asked of the lounge itself, so it holds wherever its main copy runs
+const ownerHere = async (e, token) => {
+  if (!fromAppWindow(e) || typeof token !== 'string' || !token) return false;
+  try { const r = await fetch(`http://127.0.0.1:${PORT}/api/me`, { headers: { authorization: 'Bearer ' + token } }); return r.ok && !!(await r.json()).user?.owner; } catch { return false; }
+};
+ipcMain.handle('kur:account', async (e, token) => await ownerHere(e, token) ? myAccount.info() : null);
+ipcMain.handle('kur:accountSwitch', async (e, token) => await ownerHere(e, token) ? myAccount.switchBranch() : { ok: false });
+ipcMain.handle('kur:accountLogout', async (e, token, username, password) => await ownerHere(e, token) ? myAccount.logOut(username, password) : { ok: false });
+ipcMain.handle('kur:licenseBack', e => {
+  if (!fromActivationWindow(e) || asked !== 'switch' || signingIn || (app.isPackaged && !licensed())) return false;
+  setImmediate(() => startApp());
+  return true;
+});
 ipcMain.handle('kur:licenseActivate', (e, key) => {
   if (!fromActivationWindow(e)) return false;
   if (!lic.verify(lic.machineId(), key) || account.isToken(key)) return false;
@@ -113,14 +139,28 @@ ipcMain.handle('kur:licenseActivate', (e, key) => {
 });
 ipcMain.handle('kur:licenseLogin', async (e, username, password) => {
   if (!fromActivationWindow(e)) return { ok: false };
-  const r = await account.activate('play', lic.machineId(), String(username || ''), String(password || ''), require('node:os').hostname());
-  if (!r.ok || !r.token) return { ok: false, error: r.error, error_ar: r.error_ar };
-  if (!lic.status(lic.machineId(), r.token).ok) return { ok: false, error: 'crft.live answered, but the answer was not valid for this PC.', error_ar: 'crft.live رد، بس الرد مش صالح للجهاز ده.' };
-  saveLicence(r.token);
-  guard.markReal(r.today);
-  setImmediate(() => startApp());
-  return { ok: true };
+  return signedIn(() => branches().signIn(username, password, require('node:os').hostname(), { switching: asked === 'switch' }));
 });
+// the account has branches already and this PC runs none of them: what the owner picked (public/license.html)
+ipcMain.handle('kur:licenseChoose', async (e, pick) => {
+  if (!fromActivationWindow(e)) return { ok: false };
+  return signedIn(() => branches().choose(pick));
+});
+let branchSetup, signingIn = false;
+const branches = () => branchSetup ||= require('./desktop/branch-setup')({
+  dataDir: process.env.KUR_DATA, machine: () => lic.machineId(), account, log: m => console.log(m),
+  licence: { valid: token => lic.status(lic.machineId(), token).ok, save: (token, today) => { saveLicence(token); myAccount.signedIn(); guard.markReal(today); },
+    account: token => lic.readToken(token)?.account || 0, before: () => myAccount.owner() },
+});
+async function signedIn(step) {
+  if (signingIn || started) return { ok: false };
+  signingIn = true;
+  try {
+    const r = await step();
+    if (r.ok && !r.choose) setImmediate(() => startApp());
+    return r;
+  } finally { signingIn = false; }
+}
 function activationWindow() {
   const w = new BrowserWindow({ width: 520, height: 600, resizable: false, title: 'Activate crft Play', autoHideMenuBar: true, icon: path.join(__dirname, 'build', 'icon.ico'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false } });
@@ -182,12 +222,13 @@ async function startApp() {
   if (identity) recoveryStore.bindRecoveryAccount(identity.accountId);
   // a crft account: keep its token renewed, and say so a week before the subscription ends
   if (app.isPackaged) {
-    account.keepFresh({ app: 'play', machineId: lic.machineId, file: licFile, log: m => console.log(m), onUpdateRequired: () => startUpdater()?.check(),
+    const fresh = account.keepFresh({ app: 'play', machineId: lic.machineId, file: licFile, log: m => console.log(m), onUpdateRequired: () => startUpdater()?.check(),
       valid: token => lic.status(lic.machineId(), token).ok, onRenewed: r => guard.markReal(r.today),
       // refused twice by crft.live (account deleted / switched off, PC removed, ended): say why, reopen on the sign-in screen
       onRevoked: r => dialog.showMessageBox(win && !win.isDestroyed() ? win : undefined, { type: 'warning', title: 'crft Play', buttons: ['حسنًا · OK'],
         message: [r.error_ar, r.error].filter(Boolean).join('\n') || 'crft.live refused this sign-in.', detail: 'كلّم crft. · Contact crft.' })
         .finally(() => { app.relaunch(); app.quit(); }), });
+    global.kurAccountCheck = () => fresh.once(); // crft.live said this branch was opened on another PC: asked again now, not in an hour
     // the subscription (or free trial) is checked again every 10 minutes while the app runs, not only when it opens:
     // once it has ended (or the PC's date was turned back) the app says so and reopens on the activation screen
     guard.markSeen();
@@ -226,10 +267,17 @@ app.whenReady().then(async () => {
     if (r.ok && r.token && lic.status(lic.machineId(), r.token).ok) { saveLicence(r.token); guard.markReal(r.today); }
     else if (r.update_required) updater?.check();
   }
-  if (!app.isPackaged || licensed()) startApp(); else activationWindow();
+  if (!takeAsked() && (!app.isPackaged || licensed())) startApp(); else activationWindow();
 });
 // a last, complete backup of today's data whenever the app closes
 let backedUp = false;
 app.on('before-quit', () => { if (!backedUp) { backedUp = true; try { global.kurBackupNow?.(); } catch { /* the server already logged it */ } } });
+// ☁️ the cloud copy: what changed since the last one is sent before the app closes (8 seconds at most; no internet = it goes next time)
+let cloudFlushed = false;
+app.on('before-quit', e => {
+  if (cloudFlushed || !global.kurCloudFlush) return;
+  cloudFlushed = true; e.preventDefault();
+  Promise.race([Promise.resolve().then(() => global.kurCloudFlush()), new Promise(r => setTimeout(r, 8000))]).catch(() => {}).finally(() => app.quit());
+});
 app.on('window-all-closed', () => app.quit());
 app.on('will-quit', () => { global.kurCloseDb?.(); }); // quitting for sure now (unlike before-quit): close the database cleanly

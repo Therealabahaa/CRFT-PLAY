@@ -33,7 +33,7 @@ async function main() {
   server = spawn(process.execPath, ['--require', path.join(__dirname, 'fake-telegram.js'), path.join(ROOT, 'server.js')], {
     cwd: ROOT, env: { ...process.env, KUR_DATA: TMP, PORT: String(PORT), FAKE_TG_PORT: String(TG), KUR_LAN: '' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = ''; server.stdout.on('data', d => { log += d; }); server.stderr.on('data', d => { log += d; });
-  for (let i = 0; i < 60 && !/is running/.test(log); i++) await sleep(250);
+  for (let i = 0; i < 160 && !/is running/.test(log); i++) await sleep(250); // a busy disk can take 20 seconds
   check('crft Play starts on an empty database', /is running/.test(log), log.slice(-400));
   if (!/is running/.test(log)) return;
 

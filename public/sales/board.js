@@ -17,29 +17,19 @@ views.board = {
   },
   hidden: () => !boardOn(), // with table service the buffet taps ☕ Start, which locks the order
   async render(el) {
-    el.innerHTML = ui`<div class="page-head"><h2>🔔 Orders board</h2><div class="row wrap" style="gap:8px${isWaiter() ? ';display:none' : ''}">
+    const kitchen = state.user.role === 'kitchen';
+    this.seen = null;
+    el.innerHTML = kitchen
+      ? ui`<div class="page-head"><h2>🔔 Orders board</h2><div><span class="conn"></span><b class="conn-off">${say('No connection. New orders may not show here', 'مفيش اتصال. الطلبات الجديدة ممكن ماتظهرش هنا')}</b> <span class="muted">${esc(state.settings.cafe_name)}</span></div></div>
+      <div id="b-cancellations" role="alert" aria-atomic="true"></div>
+      <div id="b-list"><div class="empty">Loading…</div></div>`
+      : ui`<div class="page-head"><h2>🔔 Orders board</h2><div class="row wrap" style="gap:8px${isWaiter() ? ';display:none' : ''}">
         <button class="btn" id="b-clear" title="Every order in Ready has been handed over">👋 All ready handed over</button>
         <button class="btn" id="b-all" title="Empty the board (e.g. it was not used for a while)">Clear board</button></div></div>
       <p class="muted" style="margin:-6px 0 12px;font-size:13px">${state.settings.qr_tracking === '1' ? ui`Tap each order along as you make it — a customer who scanned the QR on their receipt sees it change on their phone straight away, and their phone buzzes when it is <b>Ready</b>.` : say('Update each order as you prepare it.', 'حدّث حالة كل طلب أثناء تحضيره.')} ${say('Acknowledge a cancellation once the affected stations have stopped work.', 'أكّد استلام الإلغاء بعد توقف المحطات المعنية عن التحضير.')}</p>
       <div id="b-cancellations" role="alert" aria-atomic="true"></div>
       <div id="b-list"><div class="empty">Loading…</div></div>`;
-    $('#b-clear', el).onclick = safe(async () => {
-      const r = await api('/api/prep/clear', 'POST', { which: 'ready' });
-      toast(r.cleared ? ui`${r.cleared} handed over ✔` : tr('Nothing in Ready'));
-    });
-    $('#b-all', el).onclick = safe(async () => {
-      if (
-        !(await confirmBox(
-          tr(
-            'Take every order off the board? (Customers who scan an old receipt will see it as handed over.)'
-          ),
-          tr('Clear board')
-        ))
-      )
-        return;
-      await api('/api/prep/clear', 'POST', { which: 'all' });
-      toast(tr('Board cleared'));
-    });
+    if (!kitchen) this.clearing(el);
     $('#b-list', el).onclick = safe(async (e) => {
       const p = e.target.closest('[data-pay]');
       if (p) {
@@ -70,9 +60,30 @@ views.board = {
     });
     clearInterval(this.timer);
     this.timer = setInterval(() => {
-      if ($('#b-list')) this.draw();
+      if (!$('#b-list')) return;
+      this.draw();
+      if (kitchen) this.refresh().catch((e) => e.status === 401 && location.reload()); // never behind, whatever happened to the live line
     }, 30000); // the "x min ago" ages
     await this.refresh();
+  },
+  clearing(el) {
+    $('#b-clear', el).onclick = safe(async () => {
+      const r = await api('/api/prep/clear', 'POST', { which: 'ready' });
+      toast(r.cleared ? ui`${r.cleared} handed over ✔` : tr('Nothing in Ready'));
+    });
+    $('#b-all', el).onclick = safe(async () => {
+      if (
+        !(await confirmBox(
+          tr(
+            'Take every order off the board? (Customers who scan an old receipt will see it as handed over.)'
+          ),
+          tr('Clear board')
+        ))
+      )
+        return;
+      await api('/api/prep/clear', 'POST', { which: 'all' });
+      toast(tr('Board cleared'));
+    });
   },
   stop() {
     clearInterval(this.timer);
@@ -81,6 +92,9 @@ views.board = {
     if (!$('#b-list') || (type && !['orders', 'prep', 'settings'].includes(type))) return;
     await Promise.all([
       api('/api/prep').then((list) => {
+        // a screen in the kitchen: nobody is looking at the till's message
+        if (state.user?.role === 'kitchen' && this.seen && list.some((o) => !this.seen.has(o.id))) beep();
+        this.seen = new Set(list.map((o) => o.id));
         this.list = list;
         this.draw();
       }),
@@ -104,11 +118,13 @@ views.board = {
             ? btn('waiting', '↩', false) + btn('ready', tr('✅ Ready'), true)
             : btn('preparing', '↩', false) +
               (toPay(o) && !o.table_id
-                ? isWaiter() ? `<small class="muted">${say('The cashier takes the payment', 'الكاشير يحصّل الأول')}</small>` : `<button class="btn small primary" data-pay="${o.id}">${tr('💳 Take payment')}</button>`
+                ? state.user?.role === 'kitchen' || isWaiter() // the cashier takes the payment and hands it over
+                  ? `<small class="muted">${say('The cashier takes the payment', 'الكاشير يحصّل الأول')}</small>`
+                  : `<button class="btn small primary" data-pay="${o.id}">${tr('💳 Take payment')}</button>`
                 : btn('done', o.table_id && toPay(o) ? tr('✅ Served') : tr('👋 Handed over'), true));
       return `<div class="kcard ${PREP_COLS.find((c) => c[0] === o.prep)[2]} ${late ? 'late' : ''}">
-        <div class="hd"><span>${orderNo(o.number)}${o.guest_name ? ` <small style="font-weight:700">· ${esc(o.guest_name)}</small>` : ''}${o.guest_phone ? ` <small class="muted" dir="ltr">📞 ${esc(o.guest_phone)}</small>` : ''}</span><span class="muted" style="font-size:13px;font-weight:600" title="${esc(fmtDT(o.created_at))}">${o.prep === 'ready' && o.prep_ready_at ? 'ready ' + ago(mins(o.prep_ready_at)) : ago(m)}</span></div>
-        ${kindPill(o)}${o.account_id ? ui`<span class="pill unpaid">Tab · ${esc(o.account_name || '')}</span>` : ''}${o.online ? ui`<span class="pill new">📱 Online</span>` : ''}${o.table_name ? `<span class="pill new">🎮 ${esc(o.table_name)}</span>` : ''}${toPay(o) ? (o.table_id ? ui`<span class="pill unpaid">On the room’s bill · ${money(o.total)}</span>` : ui`<span class="pill unpaid">💳 Not paid · ${money(o.total)}</span>`) : ''}
+        <div class="hd"><span>${orderNo(o.number)}${o.guest_name ? ` <small style="font-weight:700">· ${esc(o.guest_name)}</small>` : ''}${o.guest_phone ? ` <small class="muted" dir="ltr">📞 ${esc(o.guest_phone)}</small>` : ''}</span><span class="muted" style="font-size:13px;font-weight:600" title="${esc(fmtDT(o.created_at))}">${o.prep === 'ready' && o.prep_ready_at ? say('ready ', 'جاهز ') + ago(mins(o.prep_ready_at)) : ago(m)}</span></div>
+        ${kindPill(o)}${o.account_id && state.user?.role !== 'kitchen' ? ui`<span class="pill unpaid">Tab · ${esc(o.account_name || '')}</span>` : ''}${o.online ? ui`<span class="pill new">📱 Online</span>` : ''}${o.table_name ? `<span class="pill new">🎮 ${esc(o.table_name)}</span>` : ''}${toPay(o) && state.user?.role !== 'kitchen' ? (o.table_id ? ui`<span class="pill unpaid">On the room’s bill · ${money(o.total)}</span>` : ui`<span class="pill unpaid">💳 Not paid · ${money(o.total)}</span>`) : ''}
         <ul>${o.items.map((i) => `<li><b>${i.qty}×</b> ${esc(i.name)}${i.offer_name ? ' · ' + esc(i.offer_name) : ''}${i.options.length ? `<br><small class="muted">+ ${esc(i.options.map((x) => x.name).join(', '))}</small>` : ''}${i.note ? `<br><small>“${esc(i.note)}”</small>` : ''}</li>`).join('')}</ul>
         ${o.note ? `<div style="font-size:13px;margin-bottom:6px">📝 ${esc(o.note)}</div>` : ''}
         <div class="row" style="gap:6px;justify-content:flex-end">${actions}</div></div>`;
@@ -120,7 +136,6 @@ views.board = {
     }).join('')}</div>`;
   },
 };
-
 async function drawCancellations() {
   const box = $('#b-cancellations');
   if (!box) return;
@@ -157,4 +172,16 @@ async function drawCancellations() {
     await api('/api/prep/cancellations/' + b.dataset.ack + '/ack', 'POST', {});
     await drawCancellations();
   });
+}
+// 🔗 A linked device that is the buffet's screen: the board and nothing else, with nobody signed in (backend/runtime/devices.js).
+function kitchenScreen(me) {
+  document.title = state.settings.cafe_name + tr(' — crft Play');
+  $('#root').innerHTML = '<div id="app" class="kitchen-only"><main class="main" id="main"></main></div>';
+  startSSE();
+  Till.take(me);
+  go('board');
+  const awake = () =>
+    document.visibilityState === 'visible' && navigator.wakeLock?.request('screen').catch(() => {}); // it does not go dark
+  awake();
+  document.onvisibilitychange = awake;
 }

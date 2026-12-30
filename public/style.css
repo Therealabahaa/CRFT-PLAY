@@ -80,6 +80,8 @@ input[type=checkbox], input[type=radio] { width: auto; flex: none; }
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
 .conn { width: 8px; height: 8px; border-radius: 50%; background: var(--bad); display: inline-block; margin-right: 6px; }
 .conn.on { background: #5bd38b; }
+.conn-off { color: var(--bad); margin-inline-end: 12px; } .conn.on + .conn-off { display: none; }
+.kitchen-only .kcard li { font-size: 19px; } .kitchen-only .kcard .btn.small { min-height: 48px; padding: 10px 18px; font-size: 16px; }
 
 /* cards & tables */
 .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; }
@@ -828,8 +830,14 @@ html[dir="rtl"] .nav a, html[dir="rtl"] .tile, html[dir="rtl"] .cat { text-align
 html[dir="rtl"] input[type="number"], html[dir="rtl"] input[type="date"], html[dir="rtl"] input[type="url"],
 html[dir="rtl"] input[type="email"], html[dir="rtl"] code { direction: ltr; unicode-bidi: isolate; }
 
+#rule-limit[hidden] { display: none; } #drink-options:not(:empty) { margin-top: 12px; } .drink-any { margin-top: 10px; } .drink-any p { margin: 0 0 8px; } .drink-any input[type=search] { width: 100%; }
+.drink-menu { max-height: 260px; margin-top: 8px; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; }
+.drink-menu label { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 12px; border-bottom: 1px solid var(--line); cursor: pointer; } .drink-menu label:last-child { border-bottom: 0; } .drink-menu label[hidden] { display: none; } .drink-menu label:has(:checked) { background: var(--bg); font-weight: 600; } .drink-menu small { margin-inline-start: auto; color: var(--muted); }
 .si-recovery { display: block; margin: 12px auto 0; padding: 6px; border: 0; background: transparent; color: inherit; text-decoration: underline; font: inherit; cursor: pointer; }
 .si-recovery[hidden] { display: none; }
+.acc-now { margin-bottom: 6px; } .acc-now small, .acc-now span { display: block; font-size: 13px; opacity: .7; } .acc-now b { font-size: 20px; }
+.acc-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 0; border-top: 1px solid var(--line); } .acc-row[hidden] { display: none; } .acc-row small { display: block; margin-top: 2px; line-height: 1.5; opacity: .7; } .acc-row .btn { flex: none; min-width: 96px; }
+.acc-status { min-height: 20px; margin: 8px 0 0; } .acc-status.bad { color: var(--bad); }
 
 /* ---------- phone layout (≤ 900px: a phone or a tablet, often the owner through crft remote) ----------
    The side menu splits in three: a slim header (name + account menu), the 📱 phone-orders button under it, and the screens
@@ -1152,3 +1160,10 @@ button.rp-tile:hover { border-color:var(--ink); }
   .stock-hub .stk-table td:nth-child(7) { grid-column:1/-1; }
 }
 .modal .stk-small td { padding-inline:6px; }
+/* ☁️🖥 the bar on top of the lounge's cloud copy (cloud/twin.js) */
+#twin-bar, #till-bar { position: fixed; inset: 0 0 auto 0; z-index: 40; padding: 7px 14px; font-size: 13px; line-height: 1.6; color: #fff; background: #3a3a3a; }
+#till-bar { background: #7b4606; }
+#twin-bar.on { background: #1f5130; }
+#twin-bar button { font: inherit; color: inherit; background: none; border: 0; padding: 0 4px; text-decoration: underline; cursor: pointer; }
+#twin-bar button:focus-visible { outline: 2px solid #fff; }
+body.twin #app { box-sizing: border-box; padding-top: var(--twin-bar, 34px); }

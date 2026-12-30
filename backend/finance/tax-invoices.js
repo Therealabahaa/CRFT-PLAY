@@ -3,7 +3,16 @@
 const currencyRules = require('../../public/currency.js');
 
 // Tax invoices and credit notes (Saudi e-invoicing): their numbers, amounts and QR codes.
-module.exports = function taxInvoices({ getSettings, VAT_NO, shopCurrency, roundMoney, db }) {
+module.exports = function taxInvoices({
+  getSettings,
+  VAT_NO,
+  shopCurrency,
+  roundMoney,
+  db,
+  offline = () => false, // sold on this PC with no internet: the main copy may give the order another number later
+}) {
+  const invoiceNo = (o) =>
+    o.invoice_ref || 'INV-' + String(o.id).padStart(6, '0') + (offline(o.id) ? '-P' : '');
   // 🇸🇦 ZATCA (Saudi e-invoicing, phase 1): the QR on a simplified tax invoice is base64 of 5 TLV fields — seller name, VAT number, time of the invoice,
   // total with VAT, VAT. Each field: tag (1 byte), length (1 byte), the UTF-8 value.
   function zatcaTlv(fields) {
@@ -49,7 +58,7 @@ module.exports = function taxInvoices({ getSettings, VAT_NO, shopCurrency, round
       total = roundMoney(o.paid_total || o.total),
       vat = roundMoney(o.tax);
     return {
-      invoice_no: 'INV-' + String(o.id).padStart(6, '0'),
+      invoice_no: invoiceNo(o),
       issued_at: when,
       total,
       vat,
@@ -70,7 +79,7 @@ module.exports = function taxInvoices({ getSettings, VAT_NO, shopCurrency, round
         )
         .run(
           o.id,
-          'INV-' + String(o.id).padStart(6, '0'),
+          invoiceNo(o),
           roundMoney(o.paid_total || o.total),
           roundMoney(o.tax),
           String(reason || ''),

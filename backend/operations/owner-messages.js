@@ -2,7 +2,18 @@
 
 // Two messages to the owners on Telegram: a discount someone gave, and the summary of each day.
 // The summary goes out just after midnight. If crft Play was closed then (or offline), it goes out when it is next open.
-module.exports = function ownerMessages({ db, playtime, reportTotals, arMoney, waWhen, waNotify, sendSure, wants, logError }) {
+module.exports = function ownerMessages({
+  db,
+  playtime,
+  reportTotals,
+  arMoney,
+  waWhen,
+  waNotify,
+  sendSure,
+  wants,
+  logError,
+  away = () => false, // another copy of the lounge sends the summary (backend/sync)
+}) {
   // ---- 🏷 a discount ----
   // order: as it is now (orderFull) · before: as it was, when it was edited · room + givenBy: the time of a room, when its clock stops
   function discountGiven(order, user, { before = null, room = '', givenBy = '' } = {}) {
@@ -82,7 +93,7 @@ module.exports = function ownerMessages({ db, playtime, reportTotals, arMoney, w
     waitUntil = 0;
   // Sends every finished day not sent yet, a week back at most. A day that did not go through is tried again in half an hour.
   async function sendDays(now = new Date()) {
-    if (busy || now.getTime() < waitUntil) return;
+    if (away() || busy || now.getTime() < waitUntil) return;
     busy = true;
     try {
       const yesterday = shift(dayOf(now), -1),

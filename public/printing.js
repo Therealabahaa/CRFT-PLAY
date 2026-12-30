@@ -19,6 +19,10 @@ async function printA4(inner, title = 'document') {
     toast(tr('Saved as a PDF in Documents › crft Play Reports — opening it'));
     return html;
   }
+  if (state.till?.main && !state.till.pc_on) {
+    printHere(html); // no café PC to make the file: this device's own print window, which can save it as a PDF too
+    return html;
+  }
   const r = await fetch('/api/pdf', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
@@ -36,6 +40,19 @@ async function printA4(inner, title = 'document') {
   downloadBlob(await r.blob(), `${title}-${today()}.pdf`);
   toast(tr('PDF downloaded'));
   return html;
+}
+function printHere(html) {
+  $('#print-page')?.remove();
+  const page = document.createElement('iframe');
+  page.id = 'print-page';
+  page.setAttribute('aria-hidden', 'true');
+  page.style.cssText = 'position:fixed;width:0;height:0;border:0;visibility:hidden';
+  page.onload = () => {
+    page.contentWindow.focus();
+    page.contentWindow.print();
+  };
+  page.srcdoc = html;
+  document.body.appendChild(page);
 }
 function downloadBlob(blob, filename) {
   const a = document.createElement('a');

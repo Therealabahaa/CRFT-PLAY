@@ -15,19 +15,25 @@ async function showLogin() {
     return;
   }
   if (info.language !== document.documentElement.lang) return location.reload();
+  if (info.job === 'kitchen') {
+    state.kitchen = true; // 🔗 a buffet screen: nobody signs in on it
+    return boot();
+  }
   const sh = info.open_shift;
   root.innerHTML = ui`<main class="signin">
     <section class="si-brand"><div class="si-grid"></div><div class="si-glow"></div>
       <div class="si-brandin"><img src="/crft-mark.png" alt="crft."><h1>crft Play</h1><p>Sales, shifts and stock — running on the counter, no network required.</p></div>
       <footer class="si-clock" id="si-clock">&nbsp;</footer></section>
     <section class="si-panel"><div class="si-inner">
-      <header><h2>Sign in</h2><p>Select your name and type your password. Cashiers start their shift here; managers sign in to manage.</p></header>
+      <header><h2>Sign in</h2>${info.job === 'waiter' ? `<p>${say('This device is for attendants: rooms and orders only.', 'الجهاز ده لعمال الصالة: الأوض والطلبات بس.')}</p>` : ui('<p>Select your name and type your password. Cashiers start their shift here; managers sign in to manage.</p>')}</header>
       ${
-        sh
-          ? sh.shift_name
-            ? ui`<p class="si-banner"><b>${esc(sh.shift_name)} #${sh.id}</b> is open since ${esc(fmtDT(sh.opened_at))}. Any cashier who signs in now works on this shift too (each sale under their own name).</p>`
-            : ui`<p class="si-banner">Shift <b>#${sh.id}</b> is open for <b>${esc(sh.owner_name)}</b> since ${esc(fmtDT(sh.opened_at))}. Any cashier who signs in now works on this shift too (each sale under their own name).</p>`
-          : ''
+        info.job === 'waiter'
+          ? ''
+          : sh
+            ? sh.shift_name
+              ? ui`<p class="si-banner"><b>${esc(sh.shift_name)} #${sh.id}</b> is open since ${esc(fmtDT(sh.opened_at))}. Any cashier who signs in now works on this shift too (each sale under their own name).</p>`
+              : ui`<p class="si-banner">Shift <b>#${sh.id}</b> is open for <b>${esc(sh.owner_name)}</b> since ${esc(fmtDT(sh.opened_at))}. Any cashier who signs in now works on this shift too (each sale under their own name).</p>`
+            : ''
       }
       <label class="si-field"><span>Staff</span><select id="si-staff">${info.staff.length ? info.staff.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join('') : ui('<option value="">No active staff</option>')}</select></label>
       <label class="si-field"><span>Password</span><input id="si-pw" type="password" maxlength="40" autocomplete="off" placeholder="Type your password"></label>
@@ -97,6 +103,7 @@ async function showLogin() {
   recover.onclick = safe(async () => {
     const owner = selected();
     if (owner?.role !== 'owner') return;
+    if (info.crft) return location.assign('/start'); // on crft's server: with the crft account (cloud-host/start.js)
     if (!window.kurDesktop?.ownerRecoveryAvailable)
       return setStatus(tr('Open the desktop app on the lounge PC to recover the owner password.'), true);
     if (!(await window.kurDesktop.ownerRecoveryAvailable()))
@@ -116,6 +123,84 @@ async function showLogin() {
   refresh();
   go.addEventListener('click', submit);
   pw.focus();
+}
+// Settings → CRFT account, the owner only: the crft account this device is on, another branch, or logging out.
+async function crftAccountCard(card) {
+  if (!card || !isOwner()) return;
+  if (state.till?.main) {
+    // on crft's server (cloud-host/start.js): it asks for the crft account
+    card.innerHTML = ui`<h3>crft account</h3><div class="acc-row"><div><b>Open another café on this device</b><small>With the username and password crft gave you.</small></div>
+      <button class="btn" id="acc-other">Open</button></div>`;
+    $('#acc-other', card).onclick = () => location.assign('/start');
+    card.hidden = false;
+    return;
+  }
+  const a = await window.kurDesktop?.account?.(state.token).catch(() => null);
+  if (!a || a.kind === 'key' || !card.isConnected) return; // opened with an activation key: there is no account
+  const plan = { starter: 'Starter', pro: 'Pro', max: 'Max' }[a.plan];
+  const none = a.kind === 'none',
+    why = {
+      plan: tr('Several branches on one account are in the Max plan. Ask crft to upgrade.'),
+      cloud: tr(
+        'To switch branches, first switch on Settings → Cloud & branches. Your sales are saved to your account there.'
+      ),
+      always: tr('This branch is “Always on”. Switch that off first in Settings → Cloud & branches.'),
+    }[a.no_switch];
+  card.innerHTML = ui`<h3>crft account</h3>
+    ${none ? ui`<p>This PC is not signed in to a crft account.</p>` : ui`<div class="acc-now"><small>Open on this PC</small><b>${esc(a.name)}</b><span>${ui`${plan} plan`}</span></div>`}
+    <div class="acc-row"><div><b>${none ? tr('Sign in') : tr('Switch branch')}</b><small>${none ? tr('With the username and password crft gave you.') : why || tr('Saves today’s sales to your account, then you pick the branch to open here.')}</small></div>
+      <button class="btn primary" id="acc-switch" ${why ? 'disabled' : ''}>${none ? tr('Sign in') : tr('Switch')}</button></div>
+    ${
+      none
+        ? ''
+        : ui`<div class="acc-row"><div><b>Log out</b><small>The café’s data stays on this PC. Nobody can sell here until you sign in again.</small></div>
+      <button class="btn" id="acc-out">Log out</button></div>
+    <form id="acc-form" hidden>
+      <p>Type the crft account’s password to log out.</p>
+      <div class="field"><label for="acc-user">crft account username</label><input id="acc-user" name="username" required maxlength="60" autocomplete="username"></div>
+      <div class="field"><label for="acc-pass">crft account password</label><input id="acc-pass" name="password" type="password" required maxlength="1024" autocomplete="current-password"></div>
+      <button class="btn danger" id="acc-yes">Log out of crft</button>
+    </form>`
+    }
+    <p id="acc-status" class="acc-status" role="status" aria-live="polite"></p>`;
+  card.hidden = false;
+  const status = $('#acc-status', card),
+    form = $('#acc-form', card),
+    buttons = () => [...card.querySelectorAll('button')];
+  // the app closes and opens again when it worked, so the buttons only come back after a refusal
+  const go = async (text, work) => {
+    const was = buttons().map((b) => b.disabled);
+    buttons().forEach((b) => (b.disabled = true));
+    status.classList.remove('bad');
+    status.textContent = text;
+    const r = await work().catch(() => ({ ok: false }));
+    if (r.ok) return void (status.textContent = tr('crft Café & Restaurant is opening again…'));
+    buttons().forEach((b, i) => (b.disabled = was[i]));
+    status.classList.add('bad');
+    status.textContent =
+      (document.documentElement.lang === 'ar' && r.error_ar) ||
+      r.error ||
+      tr('That did not work. Try again.');
+  };
+  $('#acc-switch', card).onclick = () =>
+    go(none ? '' : tr('Saving today’s sales to your account…'), () =>
+      window.kurDesktop.accountSwitch(state.token)
+    );
+  if (none) return;
+  $('#acc-out', card).onclick = () => {
+    card.querySelectorAll('.acc-row').forEach((x) => (x.hidden = true));
+    form.hidden = false;
+    form.elements.username.focus();
+  };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const { username, password } = form.elements;
+    go(tr('Checking…'), () =>
+      window.kurDesktop.accountLogout(state.token, username.value, password.value)
+    ).then(() => {
+      password.value = '';
+    });
+  };
 }
 function ownerRecoveryModal(owner, onReset) {
   const m = modal({
@@ -289,7 +374,7 @@ function linkScreen() {
     <section class="si-panel"><div class="si-inner">
       <header><h2>🔗 Link this device</h2><p>On the main PC, the owner opens <b>Settings → Linked devices</b> and presses <b>Link a device</b>. Type the code shown there.</p></header>
       <label class="si-field"><span>Link code</span><input id="ld-code" inputmode="numeric" maxlength="7" autocomplete="off" placeholder="000000" dir="ltr" style="letter-spacing:4px;font-size:20px"></label>
-      <label class="si-field"><span>Name for this device</span><input id="ld-name" maxlength="40" autocomplete="off" placeholder="e.g. Tablet 1"></label>
+      <label class="si-field"><span>Name for this device</span><input id="ld-name" maxlength="40" autocomplete="off" placeholder="e.g. Tablet 1"><small class="muted" id="ld-same"></small></label>
       <p class="si-status" id="ld-status" role="status">&nbsp;</p>
       <button class="si-btn" id="ld-go" disabled>Link this device</button>
     </div></section></main>`;
@@ -297,8 +382,12 @@ function linkScreen() {
     name = $('#ld-name'),
     go = $('#ld-go'),
     status = $('#ld-status');
+  $('#ld-same').textContent =
+    document.documentElement.lang === 'ar'
+      ? 'لو بياخد مكان جهاز قديم، سيب الاسم فاضي'
+      : 'Leave it empty if it takes the place of an old device';
   const refresh = () => {
-    go.disabled = code.value.replace(/\D/g, '').length !== 6 || !name.value.trim();
+    go.disabled = code.value.replace(/\D/g, '').length !== 6;
   };
   const submit = async () => {
     if (go.disabled) return;
@@ -315,8 +404,11 @@ function linkScreen() {
     } catch (e) {
       status.className = 'si-status bad';
       status.textContent = e.message;
-      code.value = '';
-      code.focus();
+      if (e.data?.needs_name) name.focus();
+      else {
+        code.value = '';
+        code.focus();
+      }
       refresh();
     }
   };

@@ -80,7 +80,9 @@ views.reports = {
       $('#rp-from', el).value = rep.from;
       $('#rp-to', el).value = rep.to;
       method.hidden = rep.section !== 'payments';
-      check.hidden = !!rep.method;
+      const all = rep.section === 'branches';
+      check.hidden = !!rep.method || all;
+      exports.hidden = all;
       $('#rp-share-note', el).hidden = !!rep.method || !planOk('max');
       $('#rp-export-label', el).textContent = rep.method
         ? salesMethodName(rep.method)
@@ -89,6 +91,7 @@ views.reports = {
     $('.rp-sections', el).onclick = (e) => {
       const section = e.target.closest('[data-section]')?.dataset.section;
       if (!section || section === rep.section) return;
+      if (section === 'branches' || rep.section === 'branches') rep.data = null; // those numbers come from crft.live
       rep.section = section;
       const reload = !!rep.method || !rep.data || $('#rep-body', el).getAttribute('aria-busy') === 'true';
       method.value = rep.method = '';
@@ -140,6 +143,16 @@ views.reports = {
     $('#rp-print').onclick = safe(() =>
       rep.method ? printA4(methodReport(rep.data, true), 'sales-report') : printReport()
     );
+    const branches = () => {
+      const b = document.createElement('button');
+      b.dataset.section = 'branches';
+      b.setAttribute('aria-controls', 'rep-body');
+      b.textContent = t('All branches', 'كل الفروع');
+      $('.rp-sections', el).append(b);
+      mark();
+    };
+    if (rep.section === 'branches') branches();
+    else Branches.many().then((yes) => yes && el.isConnected && branches());
     mark();
     await this.refresh();
   },
@@ -154,17 +167,24 @@ views.reports = {
     $('#rp-csv').disabled = $('#rp-print').disabled = true;
     try {
       const path = rep.method ? 'payments' : 'overview';
-      const data = await api(
-        '/api/reports/' +
-          path +
-          '?from=' +
-          rep.from +
-          '&to=' +
-          rep.to +
-          '&method=' +
-          encodeURIComponent(rep.method)
-      );
+      const all = rep.section === 'branches';
+      const data = await (all
+        ? Branches.load()
+        : api(
+            '/api/reports/' +
+              path +
+              '?from=' +
+              rep.from +
+              '&to=' +
+              rep.to +
+              '&method=' +
+              encodeURIComponent(rep.method)
+          ));
       if (!body.isConnected || request !== this.request) return;
+      if (all) {
+        $('#rp-sub').textContent = '';
+        return Branches.draw(data, body);
+      }
       rep.data = data;
       if (rep.method) {
         $('#rp-sub').innerHTML = '';

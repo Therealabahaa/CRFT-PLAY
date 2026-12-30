@@ -29,6 +29,17 @@ process.on('unhandledRejection', e => logError('unhandledRejection', e));
 const { db, DB_FILE, BACKUP_DIR, IMPORT_PENDING, IMPORT_STAGED, IMPORT_CHECK, initialize } = require('./backend/database/startup')({
   DATA_DIR, logError, fs, path, crypto, DatabaseSync,
 });
+// ☁️🖥 KUR_TWIN=1: this is the lounge's copy running on the crft server (twin.js) — no selling, no internet of its own, every change recorded
+const TWIN = process.env.KUR_TWIN === '1';
+const twinKit = require('./twin.js');
+if (TWIN) { twinKit.noInternet(); process.env.KUR_NO_TG_BOT = process.env.KUR_NO_CLOUD = '1'; process.env.KUR_REMOTE_LINK = ''; }
+if (TWIN && process.env.KUR_TWIN_PARENT === '1') { process.stdin.on('end', () => process.exit(0)); process.stdin.on('error', () => process.exit(0)); process.stdin.resume(); } // the crft host stopped
+// ☁️ KUR_MAIN=1: this is the lounge's MAIN copy, running all the time on the crft server (backend/sync/main.js). Everything works in it, selling too.
+// On the lounge's PC, once the owner moved the main copy there, this app is a till of it (backend/sync/till.js).
+const MAIN = process.env.KUR_MAIN === '1';
+let sync = null; // the main copy's side or the till's, set up once the routes are there
+const away = () => MAIN ? false : !!sync?.active(); // the main copy does the work that calls out (Telegram, the online menu): never twice
+if (MAIN) { const bye = () => { try { global.kurCloseDb?.(); } finally { process.exit(0); } }; process.stdin.on('end', bye); process.stdin.on('error', bye); process.stdin.resume(); process.on('SIGTERM', bye); } // the crft host stopped: the data is closed properly
 let phone = null; // the phone pages (phone.js), set up further down
 let lounge = null, bookings = null; // 🎮 rooms with a clock, 📅 reservations (backend/lounge), set up with the order modules
 let onlineMenu = null; // the online menu on crft.live (online-menu.js), set up after phone
@@ -70,6 +81,8 @@ const DEFAULT_SETTINGS = {
   auto_print: '1',     // print a customer receipt + a buffet ticket automatically after every sale (desktop app)
   staff_drinks_on: '1',
   remote_access: '0',  // '1' = other computers may open crft Play too (an owner from home through Tailscale, or on the lounge Wi-Fi) — takes effect when crft Play restarts
+  cloud_on: '0',       // '1' = ☁️ the lounge's data is kept with its crft account on crft.live (cloud-vault.js) — owner only
+  branch_name: '',     // 🏪 what the owner calls this branch among the account's branches ('' = the lounge name)
   open_drawer_on_cash: '1', // open the cash drawer by itself when a payment is taken in cash (desktop app)
   printer: '',         // '' = Windows default printer, '__ask' = show the print window each time, otherwise a printer name
   ticket_printer: '',  // where buffet tickets print: '' = the same printer as the receipts, otherwise a printer name (e.g. a second printer at the bar)
@@ -137,7 +150,7 @@ function nextOrderNumber(o = null) {
 const ORDERS_BEFORE = '(SELECT COALESCE(MAX(id), 0) FROM orders)';
 // Tax invoices and credit notes (Saudi e-invoicing): their numbers, amounts and QR codes.
 const { isTaxInvoice, zatcaInvoice, issueCreditNote, creditNoteOf } = require('./backend/finance/tax-invoices')({
-  getSettings, VAT_NO, shopCurrency: () => shopCurrency, roundMoney, db,
+  getSettings, VAT_NO, shopCurrency: () => shopCurrency, roundMoney, db, offline: id => !!sync?.offlineOrder?.(id),
 });
 // sizes: [{ name: 'Small', price: 60, factor: 1 }, { name: 'Large', price: 80, factor: 1.5 }] — each size has its own in-store price, and its
 // factor scales the item's recipe (a Large uses 1.5× of every ingredient). Empty = the item has no sizes. items.price is kept = the first size's price.
@@ -147,6 +160,9 @@ addCol('order_items', 'size_factor', 'REAL NOT NULL DEFAULT 1');       // the re
 // 🧾 tax: each order keeps the % and whether the prices already included it, so a later change in Settings never rewrites a bill
 addCol('orders', 'tax_rate', 'REAL');
 addCol('orders', 'tax_incl', 'INTEGER NOT NULL DEFAULT 0');
+addCol('orders', 'invoice_ref', "TEXT NOT NULL DEFAULT ''"); // the invoice number printed at the lounge with no internet, when the main copy gave the order its own number
+db.exec("CREATE TABLE IF NOT EXISTS till_notes (id INTEGER PRIMARY KEY, at TEXT NOT NULL DEFAULT (datetime('now')), en TEXT NOT NULL, ar TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0)"); // what the owner should look at after two copies of the lounge were joined (backend/sync)
+db.exec('CREATE TABLE IF NOT EXISTS till_state (k TEXT PRIMARY KEY, v TEXT NOT NULL)'); // backend/sync: where this copy stands with the main one
 // What every payment leaves behind: one row per payment, its fee, and the totals counted at the end of a shift.
 const {
   FEE_METHODS, paymentMethods, paymentNames, validMethods, findPaymentMethod, changePaymentMethod, hasPayments,
@@ -159,7 +175,8 @@ addCol('shifts', 'numbers_restart', 'INTEGER NOT NULL DEFAULT 0'); // 🔢 1 = o
 addCol('shifts', 'orders_before', 'INTEGER'); // the last order id when this shift opened: where its round of numbers starts
 addCol('shifts', 'moved_tables', "TEXT NOT NULL DEFAULT ''"); // 🍽 JSON [{ name, orders, total }]: unpaid tables handed on to the next shift when this one ended
 // Which bundle this PC has, and what each bundle opens.
-const { readPlan, currentPlan, planAllows, PLAN_NAME, planLocked, MAX_SETTINGS } = require('./backend/runtime/plans')();
+const thisMachine = () => (MAIN && process.env.KUR_MACHINE) || require('./license.js').machineId(); // the main copy carries on under the lounge PC's sign-in
+const { readPlan, currentPlan, planAllows, PLAN_NAME, planLocked, MAX_SETTINGS, readPlanAgain } = require('./backend/runtime/plans')(thisMachine);
 
 function hasFinancialRecords() {
   return !!db.prepare(`SELECT EXISTS(SELECT 1 FROM items) OR EXISTS(SELECT 1 FROM orders)
@@ -171,7 +188,7 @@ function hasFinancialRecords() {
 }
 // Slips go to the lounge PC's receipt printer when the till is used from ANOTHER device: Remote System Control (it reaches this PC as 127.0.0.1
 // with its marker) or a tablet / phone / laptop on the lounge Wi-Fi (or Tailscale). The crft Play window on this PC prints by itself, as always.
-const viaTillPrinter = req => !isLoopback(req.socket.remoteAddress) || req.headers['x-crft-remote-link'] === '1';
+const viaTillPrinter = req => (!isLoopback(req.socket.remoteAddress) || req.headers['x-crft-remote-link'] === '1') && (!MAIN || sync.printerOn()); // the main copy: only while the lounge PC is on
 function clientSettings(req) {
   const settings = getSettings();
   settings.has_shift_payments = !!db.prepare("SELECT 1 FROM order_payments WHERE method='shift' AND (amount>0 OR tip>0) LIMIT 1").get();
@@ -219,6 +236,10 @@ seed();
 // ---------- live updates (SSE) ----------
 const sseClients = new Set();
 function broadcast(type, data = {}) {
+  if (MAIN) sync?.said(type, data); // the tills tell their own screens
+  tellScreens(type, data);
+}
+function tellScreens(type, data = {}) { // only the ones open here
   const msg = `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
   for (const c of sseClients) c.write(msg);
 }
@@ -311,7 +332,7 @@ function recordPasswordFailure(uid, previous) {
   failures.set(uid, { count: (previous && now < previous.until ? previous.count : 0) + 1, until: now + 60000 });
 }
 const logLogin = (uid, name, action, success, reason = '', shiftId = null) => { try { db.prepare('INSERT INTO login_log(user_id, user_name, action, success, reason, shift_id) VALUES (?,?,?,?,?,?)').run(uid ?? null, name || '', action, success ? 1 : 0, reason, shiftId); db.prepare('DELETE FROM login_log WHERE id <= (SELECT MAX(id) FROM login_log) - 2000').run(); } catch (e) { logError('login log', e); } };
-route('POST', '/api/login', 'public', ({ body }) => {
+route('POST', '/api/login', 'public', ({ body, job }) => {
   const uid = Number(body.user_id);
   const f = failures.get(uid);
   const who = db.prepare('SELECT name FROM users WHERE id = ?').get(uid)?.name || `#${uid}`;
@@ -325,35 +346,39 @@ route('POST', '/api/login', 'public', ({ body }) => {
   }
   failures.delete(uid);
   if (u.role === 'staff') throw new HttpError(403, messageText('Employees don’t sign in to the till — tap your name on ⏰ Clock in / out in the side menu (once someone is signed in)'));
-  if (u.role === 'waiter' && !waitersOn()) { logLogin(uid, who, 'login', false, 'Attendant tablets are switched off'); throw new HttpError(403, messageText('Attendants can’t sign in: the owner has not switched on attendants with tablets (Settings → Sales → Service)')); }
+  const waiting = u.role === 'waiter' || job === 'waiter'; // an attendant's device: a cashier who signs in there serves rooms too, and starts no shift
+  if (waiting && !waitersOn()) { logLogin(uid, who, 'login', false, 'Attendant tablets are switched off'); throw new HttpError(403, messageText('Attendants can’t sign in: the owner has not switched on attendants with tablets (Settings → Sales → Service)')); }
   const arrival = (u.role === 'cashier' || u.role === 'waiter') ? clockIn(u.id) : null;
   if (arrival) broadcast('attendance'); // arriving at the till (or picking up a tablet) = arriving at work (signing out does not clock out)
   // A manager signs in to MANAGE, not to sell: no shift is opened or joined. A cashier starts a shift (always with 0 in the drawer) — or, when one is
   // already open (theirs or another cashier's), JOINS it: there is one till and one drawer, so they sell on that shift, each sale under their own name.
   let shift_started = false, joined = null;
-  if (u.role === 'cashier') {
+  if (u.role === 'cashier' && !waiting) {
     const open = currentShift();
     if (open && open.user_id !== u.id) { const lab = db.prepare('SELECT label FROM shifts WHERE id = ?').get(open.id)?.label; joined = db.prepare('SELECT name FROM users WHERE id = ?').get(open.user_id)?.name || 'another cashier'; waNotify('important', lab ? `👥 ${u.name} دخل على ${shiftLabelAr(lab)} #${open.id} — ${waWhen()}` : `👥 ${u.name} دخل على وردية #${open.id} (وردية ${joined}) — ${waWhen()}`); }
     if (!open) { const label = newShiftLabel(), sid = Number(db.prepare(`INSERT INTO shifts(user_id, opening_cash, label, numbers_restart, orders_before) VALUES (?, 0, ?, ?, ${ORDERS_BEFORE})`).run(u.id, label, restartsNumbers(label)).lastInsertRowid); shift_started = true; waNotify('important', label ? `▶️ بدأت ${shiftLabelAr(label)} #${sid} — فتحها ${u.name}\nالبداية: ${waWhen()}` : `▶️ بدأت الوردية #${sid} — ${u.name}\nالبداية: ${waWhen()}`); }
   }
   const token = crypto.randomBytes(24).toString('hex');
   db.prepare('INSERT INTO sessions(token, user_id) VALUES (?,?)').run(token, u.id);
-  logLogin(u.id, u.name, 'login', true, shift_started ? 'Started a new shift' : joined ? `Joined ${joined}'s shift` : '', u.role === 'cashier' ? currentShift()?.id ?? null : null);
-  return { token, shift_started, late_minutes: arrival?.late_minutes || 0, user: asSessionUser({ id: u.id, name: u.name, role: u.role, must_change_pin: u.must_change_pin, custom_role_id: u.custom_role_id }) };
+  logLogin(u.id, u.name, 'login', true, shift_started ? 'Started a new shift' : joined ? `Joined ${joined}'s shift` : '', u.role === 'cashier' && !waiting ? currentShift()?.id ?? null : null);
+  return { token, shift_started, late_minutes: arrival?.late_minutes || 0, user: onDevice(job, asSessionUser({ id: u.id, name: u.name, role: u.role, must_change_pin: u.must_change_pin, custom_role_id: u.custom_role_id })) };
 });
 // everything the sign-in screen needs: who can sign in, and whose shift is open (so whoever is at the till knows what signing in will do)
-route('GET', '/api/login-info', 'public', () => {
+route('GET', '/api/login-info', 'public', ({ job }) => {
+  if (job === 'kitchen') return { language: getSettings().language, job }; // the buffet's screen: nobody signs in on it
   const open = currentShift();
-  return { language: getSettings().language, staff: db.prepare(`SELECT id, name, role FROM users WHERE active = 1 AND role != 'staff' ORDER BY name`).all().filter(u => u.role !== 'waiter' || waitersOn()), // employees only clock in / out; waiters only while tablets are switched on
+  return { language: getSettings().language, job: job || '', ...(MAIN ? { crft: true } : {}), staff: db.prepare(`SELECT id, name, role FROM users WHERE active = 1 AND role != 'staff' ORDER BY name`).all().filter(u => u.role !== 'waiter' || waitersOn()), // employees only clock in / out; waiters only while tablets are switched on
     open_shift: open ? (r => r && { ...r, shift_name: shiftLabelText(r.label) })(db.prepare(`SELECT s.id, s.opened_at, s.label, u.name AS owner_name FROM shifts s JOIN users u ON u.id = s.user_id WHERE s.id = ?`).get(open.id)) : null };
 });
-// Tablets and other computers allowed to open crft Play.
-const { fromNetwork, linkedDevice, DEVICE_FREE, canLinkHere, requireMainPC } = require('./backend/operations/devices')({
-  isLoopback: (...a) => isLoopback(...a), db, messageText, route, waNotify, waWhen: (...a) => waWhen(...a), REMOTE: () => REMOTE,
+// 🔗 the linked devices, and what each one is for (cashier, attendant or buffet screen)
+const devices = require('./backend/runtime/devices')({
+  db, route, str, HttpError, messageText, main: MAIN, asSessionUser, broadcast,
+  isLoopback: ip => isLoopback(ip), remote: () => REMOTE, waitersOn: () => waitersOn(), waNotify: (...a) => waNotify(...a), waWhen: () => waWhen(),
 });
+const { fromNetwork, linkedDevice, deviceOf, as: onDevice, canLinkHere, requireMainPC, free: DEVICE_FREE } = devices;
 route('POST', '/api/logout', true,({ token, user }) => { db.prepare('DELETE FROM sessions WHERE token = ?').run(token); logLogin(user?.id, user?.name, 'logout', true, '', user?.role === 'cashier' ? currentShift()?.id ?? null : null); return { ok: true }; });
 route('GET', '/api/login-log', [], () => db.prepare('SELECT created_at, user_name, action, success, reason, shift_id FROM login_log ORDER BY id DESC LIMIT 150').all());
-route('GET', '/api/me', true, ({ user, req }) => ({ user, settings: clientSettings(req), plan: currentPlan(), alerts: can(user, 'settings') ? dataAlerts() : [] }));
+route('GET', '/api/me', true, ({ user, req, query }) => ({ user, device: (d => d && { job: d.job })(deviceOf(req, query)), settings: clientSettings(req), plan: currentPlan(), alerts: can(user, 'settings') && !TWIN ? dataAlerts() : [], twin: TWIN, cloud_ask: !MAIN && !away() && cloudService.ask(user), till: sync ? sync.status() : { on: false }, till_notes: user.owner ? mainCopy.notes() : [] }));
 // problems with the safety of the data, told to a manager as they sign in (otherwise they only show in Settings, where nobody looks every day)
 function dataAlerts() {
   const out = [];
@@ -381,14 +406,25 @@ function resetVerifiedOwner(accountId, ownerId, password) {
   if (!boundToAccount(accountId) || !validPin(password)) return false;
   const owner = db.prepare("SELECT id, name FROM users WHERE id=? AND active=1 AND role='owner'").get(ownerId);
   if (!owner) return false;
+  setOwnerPassword(owner, password, 'Owner password reset through the linked crft account');
+  return true;
+}
+// an owner's password, asked by the crft server before it links a new device (5 wrong tries, then a minute's wait, as at sign-in)
+function checkOwner(password) {
+  const owners = db.prepare("SELECT * FROM users WHERE role='owner' AND active=1").all(), now = Date.now();
+  if (owners.some(u => (f => f && f.count >= 5 && now < f.until)(failures.get(u.id)))) return { ok: false, wait: true };
+  const who = owners.find(u => pinMatches(u, password));
+  if (!who) { for (const u of owners) recordPasswordFailure(u.id, failures.get(u.id)); logLogin(null, '', 'login', false, 'Wrong password'); }
+  return { ok: !!who };
+}
+function setOwnerPassword(owner, password, why) {
   const salt = crypto.randomBytes(16).toString('hex'), hash = hashPin(password, salt);
   tx(() => {
     db.prepare('UPDATE users SET pin_hash=?, salt=?, must_change_pin=0 WHERE id=?').run(hash, salt, owner.id);
     db.prepare('DELETE FROM sessions WHERE user_id=?').run(owner.id);
   });
   failures.delete(owner.id);
-  logLogin(owner.id, owner.name, 'recovery', true, 'Owner password reset through the linked crft account');
-  return true;
+  logLogin(owner.id, owner.name, 'recovery', true, why);
 }
 
 // Every signed-in person can change their own password (4–40 characters, letters/numbers/anything). Other sessions of the user are signed out.
@@ -648,7 +684,7 @@ route('GET', '/api/orders/summary', ['cashier', 'waiter'], orderSummary);
 route('GET', '/api/orders', ['cashier', 'waiter'], listOrders);
 route('GET', '/api/kitchen', true, kitchenOrders);
 route('GET', '/api/orders/:id', ['cashier'], getOrder);
-const {startRemotePrinting, queueOrderSlips, queueNewOrder, queueChangeSlips, printEditedOrder, kitchenNotice} =
+const {startRemotePrinting, scheduleRemotePrint, queueOrderSlips, queueNewOrder, queueChangeSlips, printEditedOrder, kitchenNotice} =
   require('./order-printing')({
     db, addCol, route, tx, orderFull, getSettings, viaTillPrinter, broadcast, HttpError, messageText, logError, needBoard,
     printSlip: (document, options) => global.kurPrintOrderSlip(document, options),
@@ -796,9 +832,10 @@ route('POST', '/api/reports/telegram', [], async ({ body }) => {
 route('GET', '/api/reports/person', [], ctx => cashierSales(ctx));
 
 // ---------- HTTP server ----------
-const { send, handleApi, serveStatic } = require('./backend/runtime/http')({
-  routes, userFromToken, fromNetwork, DEVICE_FREE, linkedDevice, HttpError, messageText, sseClients,
+const { send, handleApi, serveStatic, execute, readBody } = require('./backend/runtime/http')({
+  routes, userFromToken, fromNetwork, DEVICE_FREE, linkedDevice, deviceOf, onDevice, HttpError, messageText, sseClients,
   planLocked, PLAN_NAME, checkArea, checkAbility, cashierMay, getSettings, path, PUBLIC_DIR, fs,
+  twin: TWIN ? twinKit.twin({ db, journalFile: process.env.KUR_TWIN_JOURNAL || path.join(DATA_DIR, 'twin-journal.db'), base: process.env.KUR_TWIN_BASE }) : { run: (...a) => sync.run(...a), blocked: () => false },
 });
 function userFromToken(token) {
   if (!token) return null;
@@ -821,7 +858,7 @@ const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 // listens on the network, but only answers addresses that can't come straight from the internet: this PC, the lounge Wi-Fi (private ranges) and
 // Tailscale (100.64.0.0/10 and fd7a:115c:a1e0::/48 — the private link between the lounge PC and the owner's laptop). The address typed must be a
 // plain IP, this PC's name or a Tailscale name (*.ts.net), so a web page's own domain name can never be pointed at crft Play. Read when crft Play starts.
-const REMOTE = process.env.KUR_LAN === '1' || db.prepare(`SELECT value FROM settings WHERE key = 'remote_access'`).get()?.value === '1';
+const REMOTE = !TWIN && !MAIN && (process.env.KUR_LAN === '1' || db.prepare(`SELECT value FROM settings WHERE key = 'remote_access'`).get()?.value === '1');
 const isLoopback = ip => /^(::1|127\.|::ffff:127\.)/.test(String(ip || ''));
 function privateIp(ip) {
   ip = String(ip || '').replace(/^::ffff:/, '');
@@ -845,6 +882,7 @@ const server = http.createServer(async (req, res) => {
       if (!req.headers['x-crft-guest'] || !isLoopback(req.socket.remoteAddress) || !phone) return send(res, 404, 'Not found', { 'Content-Type': 'text/plain' });
       return await phone.guestHandler(req, res, url.pathname.slice(6) || '/', url.searchParams);
     }
+    if (MAIN && url.pathname.startsWith('/till/')) return await sync.handle(req, res, url, readBody);
     if (url.pathname.startsWith('/api/')) await handleApi(req, res, url);
     else serveStatic(req, res, url);
   } catch (e) {
@@ -905,7 +943,7 @@ phone = require('./phone.js')({ currencyDigits, db, route, getSettings, HttpErro
 const { qrDataUri } = require('./qr.js');
 onlineMenu = require('./online-menu.js')({
   app: 'play',
-  machineId: () => require('./license.js').machineId(),
+  machineId: thisMachine, paused: away,
   key: () => fs.readFileSync(path.join(process.env.LOCALAPPDATA || os.homedir(), 'PlayStation Cyber', 'license.key'), 'utf8'), // where main.js saves it on activation
   config: () => ({ on: getSettings().online_menu === '1', slug: getSettings().online_slug }),
   photo: hash => {
@@ -939,7 +977,7 @@ const remoteLink = require('./remote-link.js')({
   port: () => PORT,
   token: () => fs.readFileSync(path.join(process.env.LOCALAPPDATA || os.homedir(), 'PlayStation Cyber', 'license.key'), 'utf8'), // the crft account's token, saved by main.js
   // the connection is up for "open from home", and for the customer pages (online menu with ordering / tracking); both are in Max
-  enabled: () => planAllows('max') && (websiteOwnerEnabled() || !!phone?.trackOn() || !!phone?.phoneOrdersOn() || !!phone?.invoiceLinkOn()),
+  enabled: () => !TWIN && !away() && planAllows('max') && (websiteOwnerEnabled() || !!phone?.trackOn() || !!phone?.phoneOrdersOn() || !!phone?.invoiceLinkOn()),
   owner: websiteOwnerEnabled,
   log: m => logError?.(m),
 });
@@ -1052,6 +1090,7 @@ function tgSendDoc(...a) { return tgCall('tgSendDoc', a); }
 const ownerMessages = require('./backend/operations/owner-messages')({
   db, playtime, reportTotals, arMoney, waWhen, waNotify, logError,
   sendSure: (...a) => telegram.waSendSure(...a), wants: kind => { const cfg = waConfig(); return waReady(cfg) && cfg[kind]; },
+  away: () => TWIN || away(), // the main copy sends it
 });
 const { discountGiven } = ownerMessages;
 function pdfShift(...a) { if (!telegram) throw new Error('Telegram is still starting'); return telegram.pdfShift(...a); }
@@ -1100,17 +1139,20 @@ const { cancelOrder } = require('./backend/orders/cancellation')({
   validMethods, roundMoney, returnLine, wasteReturned, restoreStock, isTaxInvoice, issueCreditNote, reporting,
 });
 // ---------- 🎮 the lounge: rooms with a clock, packages, reservations ----------
+const nowMs = () => Date.now() + (sync?.skew?.() || 0); // the rooms' clocks go by the main copy's time: a room started there and stopped here is charged right even when this PC's clock is wrong
 lounge = require('./backend/lounge/rooms')({
   db, tx, route, addCol, broadcast, getSettings, roundMoney, OPEN_TABLE, OWED,
   recalc, nextOrderNumber, enforceDiscountCap, needAbility, can, requireOwnShift, customerForSale, orderFull,
   removeTable, sameTableName, waNotify, discountGiven, arMoney, waWhen, planAllows, qrDataUri, guestBase: () => phone.guestBase(), consoles: () => consoles,
+  nowMs,
 });
 const consoles = require('./backend/lounge/consoles')({
-  db, tx, route, broadcast, getSettings, lounge: () => lounge, logError, waNotify, waWhen, needAbility,
+  db, tx, route, broadcast, tellScreens, getSettings, lounge: () => lounge, logError, waNotify, waWhen, needAbility,
+  here: !TWIN && !MAIN, copy: () => sync,
   ...(process.env.KUR_PS_TEST ? JSON.parse(process.env.KUR_PS_TEST) : {}), // the tests' own PlayStations, on this PC only
 });
 bookings = require('./backend/lounge/bookings')({
-  db, tx, route, broadcast, getSettings, planAllows, waNotify, waWhen, guestBase: () => phone.guestBase(), publicMenu: () => phone.publicMenu(),
+  db, tx, route, broadcast, getSettings, planAllows, waNotify, waWhen, nowMs, guestBase: () => phone.guestBase(), publicMenu: () => phone.publicMenu(),
 });
 const { createIngredientCategory, editIngredientCategory, deleteIngredientCategory, createIngredient, editIngredient, deleteIngredient, configureBatch, updateTracking, produceBatch } = require('./backend/inventory/ingredients')({
   db, str, HttpError, messageText, broadcast, tx, num, round2, roundMoney, moveStock, waNotify, arQ, waWhen, ing,
@@ -1120,7 +1162,7 @@ const { createIngredientCategory, editIngredientCategory, deleteIngredientCatego
 const { moneyFrom, drawerOut, purchaseNames, movePurchaseToDrawer, paySuppliers, undoSupplierPayment, recordExpense, removeExpense, reconcileBalances } = require('./backend/finance/settlements')({
   db, tx, currentShift, HttpError, messageText, roundMoney, str, num, waNotify, arMoney, waWhen, broadcast,
   expenseBook, AR_EXPENSE, moneyFlows,
-  moneyOffset, moneyPosition, validMethods, paymentNames, AR_METHOD,
+  moneyOffset, moneyPosition, validMethods, paymentNames, AR_METHOD, twin: TWIN,
 });
 const suppliers = require('./backend/finance/suppliers')({ db, tx, str, HttpError, messageText, roundMoney, broadcast });
 const { supplierName } = suppliers;
@@ -1144,9 +1186,61 @@ const { monthlyPayroll, payrollDetail, settleStaffTab, payrollProfile, savePayro
   messageText, tabOwed, staffTab, tabRules, tabGroup, tabDrinks, paidSoFar, arMoney, waNotify, waWhen, broadcast,
   num, str,
 });
-telegram = require('./telegram.js')({ playing: () => lounge.playing(), playtime, expenseBook, reporting, arabicCurrency, currencyDigits, db, route, routes, getSettings, HttpError, str, roundMoney, q4, logError, currentShift, ing, shiftSummary, reportTotals, todayMinutes, inDays, utcMs, REMAKE_REASONS, waConfig, waReady, arMoney, waWhen, arQ, AR_UNIT, AR_WASTE, AR_REMAKE, AR_EXPENSE, AR_METHOD });
+telegram = require('./telegram.js')({ away, playing: () => lounge.playing(), playtime, expenseBook, reporting, arabicCurrency, currencyDigits, db, route, routes, getSettings, HttpError, str, roundMoney, q4, logError, currentShift, ing, shiftSummary, reportTotals, todayMinutes, inDays, utcMs, REMAKE_REASONS, waConfig, waReady, arMoney, waWhen, arQ, AR_UNIT, AR_WASTE, AR_REMAKE, AR_EXPENSE, AR_METHOD });
 for (const [name, args] of telegramWaiting.splice(0)) { try { telegram[name](...args); } catch (e) { logError('telegram (queued)', e); } }
 ownerMessages.startClock();
+/* ---------- ☁️ the lounge on its crft account: cloud copy, branches, and the owner's changes from away ---------- */
+function rereadRows() { // rows changed underneath: what this process remembers of them is read again
+  shopCurrency = db.prepare("SELECT value FROM settings WHERE key = 'currency'").get()?.value || shopCurrency; readPlanAgain();
+  consoles.sync(); // a clock started or stopped somewhere else: its PlayStation follows now
+}
+if (TWIN) sync = null;
+else if (MAIN) {
+  sync = require('./backend/sync/main')({
+    db, dataDir: DATA_DIR, app: twinKit.APP_VERSION, secret: process.env.KUR_MAIN_SECRET, execute, recalc, moveStock, nextNumber: nextOrderNumber, broadcast, logError,
+    afterRows: () => { rereadRows(); for (const t of ['menu', 'orders', 'tables', 'settings', 'users', 'expenses', 'prep', 'phone']) broadcast(t); },
+    noPc: require('./backend/cloud/no-pc')({ db, validPin, setOwnerPassword, checkOwner,
+      linked: (name, device, replaced) => waNotify('important', `${replaced ? `🔁 جهاز جديد أخد مكان «${name}»` : `🔗 تم ربط جهاز جديد: ${name}`}${device ? ` (${device})` : ''} — ${waWhen()}`),
+      replaced: id => devices.replaced('t' + id), saved: () => { rereadRows(); broadcast('settings'); }, upload: () => cloud.uploadNow() }),
+    userOn: (job, id) => { const u = id ? db.prepare('SELECT id, name, role, must_change_pin, custom_role_id FROM users WHERE id = ? AND active = 1').get(Number(id)) : null; return onDevice(job, u ? asSessionUser(u) : null); }, // job: of the device at the lounge it was done on
+    tell: (en, ar) => { db.prepare('INSERT INTO till_notes(en, ar) VALUES (?, ?)').run(en, ar); waNotify('important', '⚠️ ' + ar); },
+    stopRoom: lounge.stopForJoin, consoles: list => consoles.told(list),
+  });
+  global.kurPdf = html => sync.pdf(html);
+} else {
+  sync = require('./backend/sync/till')({
+    db, dataDir: DATA_DIR, app: twinKit.APP_VERSION, HttpError, messageText, broadcast, afterRows: rereadRows, viaTillPrinter, logError,
+    printSoon: () => scheduleRemotePrint(), asked: what => consoles.asked(what),
+    makePdf: html => { if (!global.kurPdf) throw new Error('Only the crft Play app makes PDFs'); return global.kurPdf(html); },
+  });
+  sync.start();
+}
+const applyOwnerChange = require('./backend/cloud/changes')({
+  db, routes, twinKit, num, roundMoney, waNotify, arMoney, waWhen,
+  afterChangeset: () => {
+    rereadRows();
+    for (const t of ['menu', 'orders', 'tables', 'settings', 'users', 'expenses']) broadcast(t);
+  },
+});
+const cloud = require('./cloud-vault.js')({
+  db, dataDir: DATA_DIR,
+  token: () => fs.readFileSync(path.join(process.env.LOCALAPPDATA || os.homedir(), 'PlayStation Cyber', 'license.key'), 'utf8'),
+  on: () => getSettings().cloud_on === '1' && !away(), // the main copy sends the lounge to crft.live itself
+  // app and plan: the lounge's copy on the crft server runs the same version, with the same bundle. schema: the owner's page reads this layout; raise it when a table it reads changes shape
+  meta: () => ({ cafe_name: getSettings().cafe_name, branch_name: getSettings().branch_name || getSettings().cafe_name, currency: shopCurrency, schema: 1, tz_offset: -new Date().getTimezoneOffset(), tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    app: twinKit.APP_VERSION, plan: currentPlan() }),
+  branch: () => ({ name: getSettings().branch_name || getSettings().cafe_name, currency: shopCurrency }),
+  numbers: require('./backend/cloud/numbers')({ db, inDays, roundMoney, addDays, today: () => new Date().toLocaleDateString('sv'), reporting, reportTotals, paymentNames, playtime, playing: () => lounge.playing(), OPEN_TABLE, OPEN_TAB, OWED }),
+  apply: applyOwnerChange,
+  signedOut: () => global.kurAccountCheck?.(), // main.js asks crft.live at once, instead of within the hour
+  log: m => logError(m),
+});
+const cloudService = require('./backend/cloud/service')({ max: () => planAllows('max'), db, route, ownerOnly, HttpError, messageText, str, isDate, getSettings, cloud, twin: TWIN, broadcast, qrDataUri });
+const mainCopy = require('./backend/cloud/main-copy')({ devices, max: () => planAllows('max'), db, dataDir: DATA_DIR, app: twinKit.APP_VERSION, main: MAIN, twin: TWIN, route, ownerOnly, onThisPc: canLinkHere, HttpError, messageText, str,
+  getSettings, cloud, sync, broadcast, qrDataUri, logError });
+if (!process.env.KUR_NO_CLOUD) cloud.start();
+global.kurCloudFlush = () => cloud.flush();
+if (!TWIN && !MAIN) global.kurLounge = cloudService.here; // the crft account in Settings (desktop/crft-account.js)
 route('PUT', '/api/backup/copy', [], setBackupFolder);
 route('POST', '/api/backup/copy', [], copyNow);
 route('GET', '/api/backup/info', [], getBackupInfo);
@@ -1159,6 +1253,7 @@ global.kurBackupNow = () => { try { makeBackup(); } catch { /* already logged */
 // (someone copying just that one file to another PC gets the latest sales too)
 global.kurCloseDb = () => {
   remoteLink.stopPolling(); consoles.stop();
+  sync?.stop?.();
   try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); db.close(); } catch (e) { logError('closing the database', e); }
 };
 const broughtOver = require('./backend/lounge/old-play')({ db, tx, DATA_DIR, logError, roundMoney, q4, KINDS: lounge.KINDS }); // the first start on a PC that had crft Play 1

@@ -1,0 +1,9 @@
+{
+  "name": "crft Play",
+  "short_name": "crft Play",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#111111",
+  "theme_color": "#111111",
+  "icons": [{ "src": "/crft-icon.png", "sizes": "any", "type": "image/png" }]
+}

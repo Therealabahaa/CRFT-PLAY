@@ -17,9 +17,21 @@ button:disabled{opacity:.6;cursor:wait}
 details{margin-top:18px;border-top:1px solid #2a2a2a;padding-top:12px}summary{cursor:pointer;color:#b9b4ab}
 .ar{display:block;direction:rtl;font-size:13px;color:#8f8a82}
 .note{margin-top:18px;font-size:13px;color:#8f8a82}
+/* the account has branches: which one opens here */
+body.choosing{justify-content:flex-start}
+[hidden]{display:none!important}
+.card{border:1px solid #2a2a2a;background:#1c1c1c;border-radius:10px;padding:12px 14px;margin-top:10px}
+.card b{font-size:16px}.card small{display:block;color:#b9b4ab;margin-top:2px}
+.card button{margin-top:10px}
+button.quiet{background:none;border:1px solid #3a3a3a;color:#f3f1ec}
+button:focus-visible{outline:2px solid #f3f1ec;outline-offset:2px}
+select{width:100%;box-sizing:border-box;margin-top:6px;padding:10px 12px;border-radius:8px;border:1px solid #2a2a2a;background:#1c1c1c;color:#f3f1ec;font:15px Segoe UI,sans-serif}
+#working{margin-top:12px;color:#ffcfb8}
 </style></head><body>
 <img src="crft-mark.png" alt="crft.">
-<h2>Activate crft Play</h2>
+<div id="choose" hidden></div>
+<main id="signin-page">
+<h2 id="title">Activate crft Play</h2>
 <div id="why" class="why" hidden></div>
 <p>Sign in with your crft account.<span class="ar">ادخل بحساب crft بتاعك.</span></p>
 <form id="login">
@@ -28,23 +40,90 @@ details{margin-top:18px;border-top:1px solid #2a2a2a;padding-top:12px}summary{cu
   <button id="signin">Sign in</button>
   <div id="lerr" class="err"></div>
 </form>
-<p class="note">No account yet? Contact crft: every system has a free 7-day trial.<span class="ar">لسه معندكش حساب؟ كلّم crft: كل نظام عليه تجربة مجانية ٧ أيام.</span></p>
+<button id="tolounge" class="quiet" hidden>Back to the lounge · رجوع للمحل</button>
+<p class="note" id="noacc">No account yet? Contact crft: every system has a free 7-day trial.<span class="ar">لسه معندكش حساب؟ كلّم crft: كل نظام عليه تجربة مجانية ٧ أيام.</span></p>
+</main>
 <script>
 const $ = s => document.getElementById(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+let switching = false;
+$('tolounge').onclick = () => kurDesktop.licenseBack();
 kurDesktop.licenseState().then(s => {
   const why = s.reason === 'ended' ? `Your subscription ended on ${esc(s.endsOn)}. Once crft renews it, sign in again.<span class="ar">اشتراكك انتهى يوم ${esc(s.endsOn)}. بعد ما crft تجدده، ادخل تاني.</span>`
     : s.reason === 'check' ? 'crft Play needs to check your account. Connect this PC to the internet and sign in again.<span class="ar">البرنامج محتاج يتأكد من حسابك. وصّل الجهاز بالإنترنت وادخل تاني.</span>'
     : s.reason === 'clock' ? `This PC's date is wrong: it is earlier than ${esc(s.lastSeen)}, a date crft Play already saw. Set the correct date and time in Windows, then open crft Play again.<span class="ar">تاريخ الجهاز غلط. اظبط التاريخ والساعة في الويندوز وافتح البرنامج تاني.</span>`
     : s.reason === 'invalid' ?'Sign in again with your crft account.<span class="ar">ادخل تاني بحساب crft.</span>' : '';
-  if (why) { $('why').innerHTML = why; $('why').hidden = false; }
+  if (s.asked) { // from the lounge's Settings
+    $('noacc').hidden = true; $('title').textContent = s.asked === 'switch' ? 'Switch branch' : 'Logged out';
+    if (s.asked === 'switch') { switching = true; $('tolounge').hidden = false; }
+  }
+  const said = why || (s.asked === 'out' ? 'This PC is logged out of crft. The lounge’s data is still on it, and opens when you sign in again.<span class="ar">الجهاز ده خرج من حساب crft. بيانات المحل لسه عليه، وهتفتح لما تدخل تاني.</span>' : '');
+  if (said) { $('why').innerHTML = said; $('why').hidden = false; }
 });
 $('login').onsubmit = async e => {
   e.preventDefault();
   $('lerr').innerHTML = ''; $('signin').disabled = true;
   try {
     const r = await kurDesktop.licenseLogin($('user').value, $('pass').value);
-    if (!r.ok) $('lerr').innerHTML = `${esc(r.error)}${r.error_ar ? `<span class="ar">${esc(r.error_ar)}</span>` : ''}`;
+    if (r.choose) choosePage(r.choose);
+    else if (!r.ok) $('lerr').innerHTML = said(r);
   } finally { $('signin').disabled = false; }
 };
+const both = (en, ar) => `${en}<span class="ar">${ar}</span>`, said = r => both(esc(r.error), esc(r.error_ar || ''));
+function ago(at) {
+  const min = Math.max(0, Math.round((Date.now() - at) / 60000));
+  if (min < 1) return ['just now', 'دلوقتي'];
+  if (min < 60) return [`${min} min ago`, `من ${min} دقيقة`];
+  if (min < 48 * 60) return [`${Math.round(min / 60)} h ago`, `من ${Math.round(min / 60)} ساعة`];
+  return ['on ' + new Date(at).toLocaleDateString('en-GB'), 'يوم ' + new Date(at).toLocaleDateString('ar-EG')];
+}
+// one step at a time: the list, then (if needed) one question about what was picked
+function choosePage(c) {
+  const box = $('choose');
+  const show = html => {
+    box.innerHTML = html + '<div id="cerr" class="err" role="alert"></div>'; box.hidden = false; $('signin-page').hidden = true;
+    document.body.classList.add('choosing'); window.scrollTo(0, 0); box.querySelector('button:not(:disabled), input')?.focus();
+  };
+  const on = (id, fn) => { if ($(id)) $(id).onclick = fn; };
+  async function pick(p, en, ar) {
+    const buttons = [...box.querySelectorAll('button')], was = buttons.map(b => b.disabled);
+    buttons.forEach(b => { b.disabled = true; });
+    $('cerr').innerHTML = ''; $('cerr').insertAdjacentHTML('beforebegin', `<div id="working" role="status">${both(en, ar)}</div>`);
+    const r = await kurDesktop.licenseChoose(p);
+    if (r.ok) return; // the lounge opens
+    $('working').remove(); buttons.forEach((b, i) => { b.disabled = was[i]; });
+    $('cerr').innerHTML = said(r);
+  }
+  const open = b => pick({ kind: 'open', id: b.id }, 'Bringing the lounge down from your account…', 'بننزّل المحل من حسابك…');
+  function list() {
+    const full = !c.places;
+    show(`<h2>What should this PC open?</h2><p>${c.branches.some(b => b.here) ? both('Pick a branch. The one open now stays on your account, and you can come back to it any time.', 'اختار فرع. الفرع المفتوح دلوقتي هيفضل على حسابك، وتقدر ترجعله في أي وقت.')
+      : c.branches.length ? both('Your account already has a lounge. Pick one and it opens here just as you left it.', 'حسابك عليه محل بالفعل. اختاره وهيفتح هنا زي ما سبته.')
+      : both('This PC has a lounge from another crft account.', 'الجهاز ده عليه محل من حساب crft تاني.')}</p>`
+      + c.branches.map((b, i) => { const [en, ar] = ago(b.copy_at); return `<div class="card"><b>${esc(b.name || 'crft Play')}</b><small>${both(`Saved ${en}${b.pc ? ' · on ' + esc(b.pc) : ''}`, `آخر حفظ ${ar}`)}</small>${
+        b.here ? `<button id="b${i}" class="quiet">Open now: back to it · المفتوح دلوقتي: ارجعله</button>` : b.newer ? `<small>${both('Its PC has a newer version. Update crft Play on this PC first.', 'جهازه عليه نسخة أحدث. حدّث البرنامج على الجهاز ده الأول.')}</small>` : `<button id="b${i}">Open here · افتحه هنا</button>`}</div>`; }).join('')
+      + `<div class="card"><b>${both('Another branch', 'فرع تاني')}</b>${full ? `<small>${both(`Your account covers ${c.pcs} PC${c.pcs === 1 ? '' : 's'}, all in use. Contact crft to add a branch.`, `حسابك على ${c.pcs} جهاز وكلهم مستخدمين. كلّم crft تزوّد فرع.`)}</small>` : '<button id="new" class="quiet">Start a new branch · ابدأ فرع جديد</button>'}</div>`
+      + (c.local && !full ? `<div class="card"><b>${both('The lounge already on this PC', 'المحل اللي على الجهاز ده')}</b><small>${both(`${esc(c.local.name)} · ${c.local.orders} orders. It joins your account as a branch of its own.`, `${c.local.orders} طلب. هينضم لحسابك كفرع لوحده.`)}</small><button id="keep" class="quiet">Keep using it · كمّل عليه</button></div>` : '')
+      + '<button id="back" class="quiet">Back · رجوع</button>');
+    c.branches.forEach((b, i) => on('b' + i, () => b.here ? pick({ kind: 'open', id: b.id }, 'Opening…', 'بنفتح…') : (b.running && !b.this_pc) || c.local ? sure(b) : open(b)));
+    on('new', fresh); on('keep', () => pick({ kind: 'keep' }, 'Signing in…', 'بندخل…')); on('back', () => { box.hidden = true; $('signin-page').hidden = false; document.body.classList.remove('choosing'); $('pass').value = ''; });
+  }
+  function sure(b) {
+    show(`<h2>Open ${esc(b.name)} here?</h2>`
+      + (b.running && !b.this_pc ? `<p>${both(`It moves to this PC. ${esc(b.pc || 'The other PC')} is signed out and stops selling.${b.online ? ' <b>That PC is on right now:</b> close crft Play there first, so its last sales are saved.' : ''}`, `هينتقل للجهاز ده، والجهاز التاني هيخرج من الحساب ويقف عن البيع.${b.online ? ' <b>الجهاز التاني شغال دلوقتي:</b> اقفل البرنامج عليه الأول عشان آخر مبيعاته تتحفظ.' : ''}`)}</p>` : '')
+      + (c.local ? `<p>${both('The lounge on this PC now is kept as a backup.', 'المحل اللي على الجهاز ده دلوقتي هيتحفظ كنسخة احتياطية.')}</p>` : '')
+      + '<button id="yes">Open it here · افتحه هنا</button><button id="no" class="quiet">Back · رجوع</button>');
+    on('yes', () => open(b)); on('no', list);
+  }
+  function fresh() {
+    show(`<h2>New branch</h2><form id="nf"><label>${both('Branch name', 'اسم الفرع')}<input id="nname" maxlength="60" required></label>
+      <label>${both('Start with', 'ابدأ بـ')}<select id="nfrom">${c.branches.filter(b => !b.newer).map(b => `<option value="${esc(b.id)}">The menu and rooms of ${esc(b.name)} · منيو وأوض ${esc(b.name)}</option>`).join('')}<option value="">Empty · فاضي</option></select></label>
+      <p>${both('The menu, rooms, time packages and settings come along. Sales, stock and staff start from zero. The owner and managers keep their passwords.', 'المنيو والأوض وباقات الوقت والإعدادات بييجوا معاه. المبيعات والمخزون والموظفين بيبدأوا من الصفر. صاحب المكان والمديرين بنفس الباسورد.')}</p>
+      ${c.local ? `<p>${both('The lounge on this PC now is kept as a backup.', 'المحل اللي على الجهاز ده دلوقتي هيتحفظ كنسخة احتياطية.')}</p>` : ''}
+      <button>Start this branch · ابدأ الفرع</button><button type="button" id="no" class="quiet">Back · رجوع</button></form>`);
+    $('nname').focus(); on('no', list);
+    $('nf').onsubmit = e => { e.preventDefault(); pick({ kind: 'new', name: $('nname').value, id: $('nfrom').value }, 'Setting up the branch…', 'بنجهّز الفرع…'); };
+  }
+  list();
+}
 </script></body></html>

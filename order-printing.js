@@ -239,6 +239,7 @@ CREATE INDEX IF NOT EXISTS idx_kitchen_open ON kitchen_notices(created_at) WHERE
 
   return {
     startRemotePrinting,
+    scheduleRemotePrint,
     queueOrderSlips,
     queueNewOrder,
     queueChangeSlips,

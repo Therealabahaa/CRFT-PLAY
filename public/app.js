@@ -42,12 +42,15 @@ function lockedNote(el, title, need) {
     <p class="muted" style="margin:0;font-size:13px">What each bundle includes: <b class="selectable">crft.live/buy</b></p></div>`;
 }
 async function boot() {
-  if (!state.token) return showLogin();
+  if (!state.token && !state.kitchen) return showLogin();
+  let me;
   try {
-    const me = await api('/api/me');
+    me = await api('/api/me');
     state.user = me.user;
     state.settings = me.settings;
+    state.device = me.device || null; // 🔗 a linked device, and what it is for (configuration/devices.js)
     state.plan = me.plan || 'max';
+    state.twin = !!me.twin; // ☁️ the lounge's copy on crft's server (cloud/twin.js)
     const draft = sessionStorage.getItem('language-cart');
     if (draft) {
       sessionStorage.removeItem('language-cart');
@@ -60,8 +63,11 @@ async function boot() {
     }
     for (const a of me.alerts || []) toast('⚠ ' + tr(a), 'err', 15000); // data-safety problems, told to the manager at sign-in
   } catch {
+    if (state.kitchen) setTimeout(boot, 5000); // nobody stands at it to try again
     return;
   }
+  if (state.user.role === 'kitchen') return kitchenScreen(me);
+  DeviceUI.watch();
   document.title = state.settings.cafe_name + tr(' — crft Play');
   $('#root').innerHTML = ui`<div id="app"><aside class="side">
     <div class="brand"><img src="/crft-icon.png" alt=""><div><b>${esc(state.settings.cafe_name.toUpperCase())}</b><small>crft Play</small></div></div>
@@ -69,7 +75,7 @@ async function boot() {
     <div class="me"><span class="conn"></span><b>${esc(state.user.name)}</b> <small>· ${esc(tr(state.user.title || state.user.role))}</small><br><div id="me-shift" style="font-size:11px;color:var(--tan);margin:3px 0 8px"></div><button class="btn small block" id="clockbtn">⏰ Clock in / out</button><button class="btn small block" id="chpin">Change my password</button><button class="btn small block" id="logout">Sign out</button></div>
   </aside><main class="main" id="main"></main></div>`;
   drawNav();
-  if (!planOk('pro')) $('#clockbtn').style.display = 'none'; // clocking in and out (attendance) is in Pro
+  if (!planOk('pro') || state.twin) $('#clockbtn').style.display = 'none'; // clocking in and out (attendance) is in Pro, and done at the lounge
   $('.nav').onclick = (e) => {
     const a = e.target.closest('a');
     if (a) {
@@ -89,7 +95,6 @@ async function boot() {
   $('#chpin').onclick = () => pinChangeModal(false);
   $('#clockbtn').onclick = () => go('clock');
   startSSE();
-  loungeUI.watch();
   if (isOwner() && state.settings.old_play_failed === '1')
     toast(
       say(
@@ -99,13 +104,18 @@ async function boot() {
       'err',
       20000
     );
-  refreshShiftTag?.();
-  phoneCheck();
   clearInterval(phoneCheck.timer);
-  phoneCheck.timer = setInterval(phoneCheck, 60000); // in case a live update was missed
+  if (state.twin) Twin.bar();
+  else {
+    loungeUI.watch();
+    refreshShiftTag?.();
+    phoneCheck();
+    phoneCheck.timer = setInterval(phoneCheck, 60000); // in case a live update was missed
+    Till.take(me);
+  }
   const first = location.hash.slice(1);
-  let landing = tablesOn() ? 'tables' : 'pos';
-  if (can(['cashier'])) {
+  let landing = state.twin ? Twin.first() : tablesOn() ? 'tables' : 'pos';
+  if (can(['cashier']) && !state.twin) {
     try {
       const cur = (await api('/api/shifts/current')).shift;
       if (!cur) landing = 'shift';
@@ -130,7 +140,9 @@ async function boot() {
       go(state.view ? Object.keys(views).find((k) => views[k] === state.view) : landing);
     });
   }
-  if (state.user.must_change_pin) pinChangeModal(true); // factory / reset PINs must be replaced before working
+  if (state.user.must_change_pin)
+    pinChangeModal(true); // factory / reset PINs must be replaced before working
+  else if (me.cloud_ask && !state.settings.choose_currency) CloudPage.ask();
 }
 
 // the side menu: the screens this person may open (a screen can also hide itself, e.g. the Orders board while QR tracking is off).
@@ -138,7 +150,9 @@ async function boot() {
 function drawNav() {
   const el = $('.nav');
   if (!el) return;
-  el.innerHTML = NAV_ORDER.filter((k) => views[k] && canView(views[k]) && !views[k].hidden?.())
+  el.innerHTML = NAV_ORDER.filter(
+    (k) => views[k] && canView(views[k]) && !views[k].hidden?.() && !Twin.hides(k)
+  )
     .map(
       (k) =>
         `<a href="#${k}" data-view="${k}" class="${state.view === views[k] ? 'active' : ''}"><span class="ic" aria-hidden="true">${views[k].icon}</span>${views[k].title}${planOk(VIEW_PLAN[k]) ? '' : ui` <small style="opacity:.6" title="In the ${PLAN_NAMES[VIEW_PLAN[k]]} bundle">🔒</small>`}</a>`
@@ -397,6 +411,7 @@ async function go(name) {
     views.team.part = name;
     name = 'team';
   } // Staff, Attendance and Payroll are parts of the one Staff tab
+  if (Twin.hides(name)) name = Twin.first(); // selling is at the café, not in its cloud copy
   if (state.settings.language && state.settings.language !== document.documentElement.lang) {
     location.hash = name;
     return reloadLanguage();

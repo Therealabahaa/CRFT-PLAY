@@ -10,6 +10,7 @@
 const crypto = require('node:crypto');
 const { qrDataUri } = require('./qr.js');
 const { LOOK, PAD, THEME } = require('./backend/lounge/guest-look.js');
+const { forKitchen } = require('./backend/runtime/devices');
 
 
 module.exports = function phonePages({ currencyDigits, db, route, getSettings, HttpError, str, roundMoney, addCol, broadcast, orderFull, currentShift, logError, menuQuery, needBoard, boardOn, offers, booking }) {
@@ -51,7 +52,7 @@ function trackQr(url) {
 const BOARD = ['cashier', 'waiter'];
 route('GET', '/api/prep', BOARD, ({ user }) => { needBoard(user); return db.prepare(`SELECT id FROM orders WHERE prep IN ('waiting', 'preparing', 'ready') AND status != 'cancelled'
     AND payment_status != 'refunded' AND created_at >= datetime('now', '-12 hours') AND NOT (prep = 'ready' AND prep_ready_at < datetime('now', '-60 minutes')) ORDER BY id`).all()
-  .map(r => { const o = orderFull(r.id); delete o.track_qr; return o; }); });
+  .map(r => { const o = orderFull(r.id); delete o.track_qr; return user.role === 'kitchen' ? forKitchen(o) : o; }); });
 route('POST', '/api/orders/:id/prep', BOARD, ({ params, body, user }) => {
   needBoard(user);
   const id = Number(params.id), step = String(body.prep || ''), o = db.prepare('SELECT status, payment_status, account_id, table_id, type FROM orders WHERE id = ?').get(id);

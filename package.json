@@ -38,6 +38,8 @@
       "updater.js",
       "online-menu.js",
       "remote-link.js",
+      "cloud-vault.js",
+      "twin.js",
       "order-printing.js",
       "staff-drinks.js",
       "expenses.js",

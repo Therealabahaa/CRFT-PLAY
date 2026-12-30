@@ -18,17 +18,23 @@ async function until(what, check, ms = 12000) {
   for (const end = Date.now() + ms; Date.now() < end; await delay(60)) { const v = await check(); if (v) return v; }
   assert.fail('never happened: ' + what);
 }
-async function lounge(t, addresses, pace = {}) {
+async function lounge(t, addresses, pace = {}, { internet = true } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'play-consoles-')), port = 41000 + Math.floor(Math.random() * 8000);
   const env = { ...process.env, PORT: String(port), KUR_DATA: dir, KUR_LAN: '', KUR_PLAN: 'max', KUR_NO_TG_BOT: '1',
-    KUR_PS_TEST: JSON.stringify({ extra: addresses, near: false, pace: { tick: 150, look: 300, listen: 250, wake: 4000, rest: 1500, alone: 700, again: 1500, setup: 0, ...pace } }) };
+    KUR_PS_TEST: JSON.stringify({ extra: addresses, near: !internet, pace: { tick: 150, look: 300, listen: 250, wake: 4000, rest: 1500, alone: 700, again: 1500, setup: 0, ...pace } }) };
+  if (!internet) env.NODE_OPTIONS = `--require ${JSON.stringify(path.join(__dirname, 'no-internet.js').replaceAll('\\', '/'))}`; // and the whole network is asked, as in a lounge
   delete env.KUR_PLAIN;
-  let log = '';
-  const server = spawn(process.execPath, [path.join(__dirname, '../server.js')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
-  for (const s of [server.stdout, server.stderr]) s.on('data', x => { log += x; });
-  let db; t.after(async () => { db?.close(); if (server.exitCode === null) { const stopped = once(server, 'exit'); server.kill(); await stopped; } fs.rmSync(dir, { recursive: true, force: true }); });
-  for (let i = 0; !log.includes('is running') && i < 100 && server.exitCode === null; i++) await delay(100);
-  assert.ok(log.includes('is running'), log);
+  let log = '', server, db;
+  const open = async () => {
+    log = '';
+    server = spawn(process.execPath, [path.join(__dirname, '../server.js')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    for (const s of [server.stdout, server.stderr]) s.on('data', x => { log += x; });
+    for (let i = 0; !log.includes('is running') && i < 100 && server.exitCode === null; i++) await delay(100);
+    assert.ok(log.includes('is running'), log);
+  };
+  const close = async () => { if (server.exitCode !== null) return; const stopped = once(server, 'exit'); server.kill(); await stopped; };
+  t.after(async () => { db?.close(); await close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  await open();
   const as = token => async (method, endpoint, body, status = 200) => {
     const r = await fetch(`http://127.0.0.1:${port}${endpoint}`, { method, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: body === undefined ? undefined : JSON.stringify(body) });
     const data = await r.json();
@@ -50,7 +56,8 @@ async function lounge(t, addresses, pace = {}) {
     fake.showCode('13374201', ACCOUNT);
     return call('POST', `/api/rooms/${id}/console`, { console: fake.id, pin: '1337 4201', account: ACCOUNT });
   };
-  return { call, login, db, ago, room, pairWith, ACCOUNT, log: () => log };
+  const again = async () => { await close(); await open(); return login(1, '1234'); };
+  return { call, login, db, ago, room, pairWith, again, ACCOUNT, log: () => log };
 }
 const console_ = async (t, o) => { const c = await fakePlayStation(o); t.after(() => c.close()); return c; };
 
@@ -222,6 +229,30 @@ test('a console that does not answer, or does not go off, never holds up the clo
   await call('POST', `/api/rooms/${id}/stop`, {}); await delay(4000);
   assert.equal((await room(id)).console.alert.id, id_, 'said once, however often it is tried');
   one.stubborn = false; await until('and it goes off when it can', () => !one.on, 15000);
+});
+
+test('no internet at the lounge: linked with an account kept before, it follows the clock, also after crft Play is opened again', async t => {
+  const one = await console_(t, { address: '127.0.11.2', id: 'AA01', name: 'PS5-1', on: false });
+  const { call, ago, pairWith, again, log } = await lounge(t, ['127.0.11.2'], {}, { internet: false });
+  await call('PUT', '/api/settings', { ps_control: '1' });
+  const { id } = await call('POST', '/api/rooms', { name: 'Room 1', kind: 'PS5', rate: 60 });
+  const why = await call('POST', '/api/rooms/consoles/account', { address: 'https://remoteplay.dl.playstation.net/remoteplay/redirect?code=v3.abc' }, 502);
+  assert.match(why.error, /needs the internet, once/); assert.match(log(), /no internet: auth\.api\.sony/, 'the internet really is cut');
+  one.on = true; await pairWith(id, one);
+  await until('no clock: off', () => !one.on);
+  const follows = async use => {
+    await use('POST', `/api/rooms/${id}/start`, { planned_minutes: 60 }); await until('start: on', () => one.on);
+    await use('POST', `/api/rooms/${id}/pause`, {}); await until('pause: off', () => !one.on);
+    await use('POST', `/api/rooms/${id}/resume`, {}); await until('continue: on', () => one.on);
+    ago(id, 61); await until('the time is up: off', () => !one.on);
+  };
+  await follows(call);
+  const later = await again();
+  const { session } = (await later('GET', '/api/rooms')).rooms.find(r => r.id === id);
+  await later('POST', `/api/rooms/${id}/stop`, {}); assert.ok(session, 'its time waited for the cashier');
+  await until('seen again', async () => (await later('GET', '/api/rooms')).rooms.find(r => r.id === id).console.seen);
+  await later('POST', `/api/rooms/${id}/console/try`, { on: true }); assert.equal(one.on, true);
+  assert.doesNotMatch(log(), /no internet: .*(sony|playstation)/i, 'and it asks nothing of Sony');
 });
 
 test('the try buttons in Settings, and a new address from the router', async t => {

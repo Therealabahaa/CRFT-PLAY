@@ -1,0 +1,13 @@
+# /etc/caddy/sites/play.caddy: HTTPS for play.crft.live. The main Caddyfile (crft cafe's) already has the line: import sites/*.caddy
+play.crft.live {
+	encode gzip
+	reverse_proxy 127.0.0.1:8092 {
+		flush_interval -1
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+}

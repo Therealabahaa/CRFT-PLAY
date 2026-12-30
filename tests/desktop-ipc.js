@@ -26,6 +26,11 @@ const methods = {
   licenseState: [],
   checkUpdates: [],
   licenseLogin: ['', ''],
+  licenseChoose: [{ kind: 'keep' }],
+  licenseBack: [],
+  account: [''],
+  accountSwitch: [''],
+  accountLogout: ['', '', ''],
 };
 
 test('preload and main agree on every channel, parameter and return value', async (t) => {
@@ -113,8 +118,8 @@ test('preload and main agree on every channel, parameter and return value', asyn
   }
   assert.equal(calls.length, 0);
   assert.equal(process.env.KUR_DATA, path.join(process.env.APPDATA, 'PlayStation Cyber', 'dev-data'));
-  for (const name of ['before-quit', 'window-all-closed', 'second-instance'])
-    assert.equal(app.listenerCount(name), 1);
+  for (const name of ['window-all-closed', 'second-instance']) assert.equal(app.listenerCount(name), 1);
+  assert.equal(app.listenerCount('before-quit'), 2); // the last backup, and the last cloud copy
   assert.equal(app.listenerCount('will-quit'), 2);
 
   const event = {

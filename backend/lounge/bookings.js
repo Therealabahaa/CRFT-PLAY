@@ -7,7 +7,7 @@ const { HttpError, str } = require('../validation');
    A room is never booked twice for the same time. Times are kept in milliseconds. */
 const HOURS = [0.5, 1, 1.5, 2, 3, 4, 5, 6, 8], DAY = 86400000;
 
-module.exports = function bookings({ db, tx, route, broadcast, getSettings, planAllows, guestBase, publicMenu, waNotify, waWhen }) {
+module.exports = function bookings({ db, tx, route, broadcast, getSettings, planAllows, guestBase, publicMenu, waNotify, waWhen, nowMs = Date.now }) {
   db.exec(`CREATE TABLE IF NOT EXISTS reservations (id INTEGER PRIMARY KEY, table_id INTEGER NOT NULL REFERENCES cafe_tables(id), customer_name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '',
       start_at INTEGER NOT NULL, end_at INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'booked', notes TEXT NOT NULL DEFAULT '', user_id INTEGER, session_id INTEGER, created_at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS reservations_start ON reservations(start_at);
@@ -33,12 +33,12 @@ module.exports = function bookings({ db, tx, route, broadcast, getSettings, plan
   function save({ params, body, user }) {
     const id = Number(params?.id) || 0, name = str(body.customer_name, 60), [start, end] = times(body), room = Number(body.table_id);
     if (!name) refuse(400, 'Write the customer’s name', 'اكتب اسم العميل');
-    if (!id && end < Date.now()) refuse(400, 'Choose a time that has not passed', 'اختار وقت لسه مجاش');
+    if (!id && end < nowMs()) refuse(400, 'Choose a time that has not passed', 'اختار وقت لسه مجاش');
     const saved = tx(() => {
       available(room, start, end, id);
       const f = [room, name, str(body.phone, 30), start, end, str(body.notes, 200)];
       if (id) { if (!db.prepare("UPDATE reservations SET table_id=?, customer_name=?, phone=?, start_at=?, end_at=?, notes=? WHERE id=? AND status='booked'").run(...f, id).changes) refuse(409, 'This reservation can no longer be changed', 'الحجز ده مينفعش يتغير'); return id; }
-      return Number(db.prepare('INSERT INTO reservations(table_id, customer_name, phone, start_at, end_at, notes, user_id, created_at) VALUES (?,?,?,?,?,?,?,?)').run(...f, user.id, Date.now()).lastInsertRowid);
+      return Number(db.prepare('INSERT INTO reservations(table_id, customer_name, phone, start_at, end_at, notes, user_id, created_at) VALUES (?,?,?,?,?,?,?,?)').run(...f, user.id, nowMs()).lastInsertRowid);
     });
     broadcast('tables'); return { id: saved };
   }
@@ -56,14 +56,14 @@ module.exports = function bookings({ db, tx, route, broadcast, getSettings, plan
   const list = ({ query }) => {
     const from = Number(query.from) || new Date().setHours(0, 0, 0, 0), to = Number(query.to) || from + 7 * DAY;
     return { reservations: db.prepare('SELECT r.*, t.name room, t.kind FROM reservations r JOIN cafe_tables t ON t.id = r.table_id WHERE r.end_at > ? AND r.start_at < ? ORDER BY r.start_at, r.id').all(from, to),
-      requests: db.prepare("SELECT b.id, b.table_id, b.name, b.phone, b.start_at, b.end_at, b.notes, t.name room FROM booking_requests b JOIN cafe_tables t ON t.id = b.table_id WHERE b.status = 'pending' AND b.start_at >= ? ORDER BY b.start_at, b.id").all(Date.now()),
+      requests: db.prepare("SELECT b.id, b.table_id, b.name, b.phone, b.start_at, b.end_at, b.notes, t.name room FROM booking_requests b JOIN cafe_tables t ON t.id = b.table_id WHERE b.status = 'pending' AND b.start_at >= ? ORDER BY b.start_at, b.id").all(nowMs()),
       rooms: rooms() };
   };
 
   // ---- asked for from the customer's phone ----
   function request(data, ip) {
     const fail = (status, code) => { throw Object.assign(new Error(code), { status }); }; // the page has its own words for each
-    const now = Date.now(), name = str(data.name, 40);
+    const now = nowMs(), name = str(data.name, 40);
     let phone = String(data.phone || '').replace(/\D/g, '').replace(/^(?:0020|20)(?=1\d{9}$)/, '');
     if (/^1\d{9}$/.test(phone)) phone = '0' + phone;
     if (name.length < 2) fail(400, 'name_required');
@@ -94,11 +94,11 @@ module.exports = function bookings({ db, tx, route, broadcast, getSettings, plan
     tx(() => {
       const b = db.prepare('SELECT * FROM booking_requests WHERE id = ?').get(Number(params.id));
       if (!b) refuse(404, 'Not found', 'مش موجود');
-      if (b.status !== 'pending' || b.start_at < Date.now()) refuse(409, 'This request was already answered, or its time has passed', 'الطلب ده اترد عليه، أو وقته فات');
+      if (b.status !== 'pending' || b.start_at < nowMs()) refuse(409, 'This request was already answered, or its time has passed', 'الطلب ده اترد عليه، أو وقته فات');
       let made = null;
       if (body.decision === 'accepted') {
         available(b.table_id, b.start_at, b.end_at);
-        made = Number(db.prepare('INSERT INTO reservations(table_id, customer_name, phone, start_at, end_at, notes, user_id, created_at) VALUES (?,?,?,?,?,?,?,?)').run(b.table_id, b.name, b.phone, b.start_at, b.end_at, b.notes, user.id, Date.now()).lastInsertRowid);
+        made = Number(db.prepare('INSERT INTO reservations(table_id, customer_name, phone, start_at, end_at, notes, user_id, created_at) VALUES (?,?,?,?,?,?,?,?)').run(b.table_id, b.name, b.phone, b.start_at, b.end_at, b.notes, user.id, nowMs()).lastInsertRowid);
       }
       db.prepare('UPDATE booking_requests SET status = ?, reservation_id = ?, reason = ?, handled_by = ? WHERE id = ?').run(body.decision, made, str(body.reason, 120), user.id, b.id);
     });
@@ -106,9 +106,9 @@ module.exports = function bookings({ db, tx, route, broadcast, getSettings, plan
   }
   function track(token) {
     const b = db.prepare(`SELECT b.status step, b.reason, t.name room, coalesce(r.start_at, b.start_at) start_at, coalesce(r.end_at, b.end_at) end_at, r.status outcome FROM booking_requests b
-      LEFT JOIN reservations r ON r.id = b.reservation_id JOIN cafe_tables t ON t.id = coalesce(r.table_id, b.table_id) WHERE b.token = ? AND coalesce(r.end_at, b.end_at) > ?`).get(token, Date.now() - 2 * DAY);
+      LEFT JOIN reservations r ON r.id = b.reservation_id JOIN cafe_tables t ON t.id = coalesce(r.table_id, b.table_id) WHERE b.token = ? AND coalesce(r.end_at, b.end_at) > ?`).get(token, nowMs() - 2 * DAY);
     if (!b) return null;
-    if (b.step === 'pending' && b.start_at < Date.now()) b.step = 'expired';
+    if (b.step === 'pending' && b.start_at < nowMs()) b.step = 'expired';
     if (['cancelled', 'no_show', 'arrived'].includes(b.outcome)) b.step = b.outcome;
     return b;
   }

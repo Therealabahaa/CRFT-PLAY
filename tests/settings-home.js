@@ -94,6 +94,7 @@ async function test() {
       'alerts',
       'consoles',
       'data',
+      'cloud',
       'devices',
       'account',
       'owner',

@@ -17,5 +17,10 @@ contextBridge.exposeInMainWorld('kurDesktop', {
   licenseActivate: key => ipcRenderer.invoke('kur:licenseActivate', key),
   licenseState: () => ipcRenderer.invoke('kur:licenseState'),
   checkUpdates: () => ipcRenderer.invoke('kur:checkUpdates'),
-  licenseLogin: (username, password) => ipcRenderer.invoke('kur:licenseLogin', username, password)
+  licenseLogin: (username, password) => ipcRenderer.invoke('kur:licenseLogin', username, password),
+  licenseChoose: pick => ipcRenderer.invoke('kur:licenseChoose', pick),
+  licenseBack: () => ipcRenderer.invoke('kur:licenseBack'),
+  account: token => ipcRenderer.invoke('kur:account', token),
+  accountSwitch: token => ipcRenderer.invoke('kur:accountSwitch', token),
+  accountLogout: (token, username, password) => ipcRenderer.invoke('kur:accountLogout', token, username, password)
 });

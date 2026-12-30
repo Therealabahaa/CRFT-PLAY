@@ -36,7 +36,11 @@ function appVersion() {
 }
 
 // plan_token: this build reads the bundle (license.js), so crft.live answers with a token that carries it
-const activate = (app, machine, username, password, label) => post('/api/app/activate', { app, machine, username, password, label, version: appVersion(), plan_token: true });
+// more: { branch: '<id>' } opens that branch of the account on this PC, { branch: 'new' } starts another one (desktop/branch-setup.js)
+const activate = (app, machine, username, password, label, more = {}) => post('/api/app/activate', { app, machine, username, password, label, ...more, version: appVersion(), plan_token: true });
+// the branches the account has, before signing in: nothing is registered
+// (with open: '<id>' also that branch's key, so its copy can be opened and checked here before anything moves)
+const branches = (app, machine, username, password, open) => post('/api/app/branches', { app, machine, username, password, open, version: appVersion() });
 const refresh = (app, machine, token) => post('/api/app/refresh', { app, machine, token, version: appVersion(), plan_token: true });
 // Updates are bought: may this PC install `version`? { ok, entitled, updates_until } — an activation key (not an
 // account) bought before accounts existed gets every update.
@@ -81,4 +85,4 @@ function keepFresh({ app, machineId, file, log = () => {}, valid = () => true, o
 const verifyCafeOwner = (machine, token, username, password) =>
   post('/api/app/verify-cafe-owner', { machine, token, username, password });
 
-module.exports = { activate, verifyCafeOwner, refresh, canUpdate, keepFresh, isToken };
+module.exports = { activate, branches, verifyCafeOwner, refresh, canUpdate, keepFresh, isToken };

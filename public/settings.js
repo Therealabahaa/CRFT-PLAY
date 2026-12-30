@@ -173,7 +173,8 @@ views.settings = {
       </div></div>
       ${
         isOwner()
-          ? ui`<div class="set-page" data-spage="account" hidden><div class="set-grid"><div class="card set-wide" id="crft-account"></div></div></div>
+          ? ui`<div class="set-page" data-spage="cloud" hidden><div class="set-grid" id="cloud-page"><div class="card set-wide"><div class="muted">Loading…</div></div></div></div>
+      <div class="set-page" data-spage="account" hidden><div class="set-grid"><div class="card set-wide" id="crft-account"></div><div class="card set-wide" id="crft-account-here" hidden></div></div></div>
       <div class="set-page" data-spage="owner" hidden><div class="set-grid">
       <div class="card set-wide" id="tab-prices"></div>
       <div class="card set-wide" style="border:2px solid var(--accent, #ff5a1f)" id="own-card"><h3>👑 Owner — what managers can do</h3><div class="muted">Loading…</div></div>
@@ -666,6 +667,11 @@ views.settings = {
     };
     maxCard($('#wa-card', el), waCard, tr('✈️ Telegram — alerts and the owners’ bot'));
     maxCard($('#tg-log', el), tgLogCard, tr('📝 Changes made from Telegram'));
+    if ($('#cloud-page', el))
+      el.querySelector('[data-spage=cloud]').addEventListener(
+        'settings-open',
+        safe(() => CloudPage.show($('#cloud-page', el)))
+      );
     if (window.kurDesktop?.autostart) startupCard($('#startup-card', el));
     networkCard($('#network-card', el));
     devicesCard($('#devices-card', el));

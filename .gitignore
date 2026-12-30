@@ -23,3 +23,4 @@ tests/tmp/
 .idea/
 .cursor/
 .vscode/
+cloud-host/host-data/

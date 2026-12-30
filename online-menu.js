@@ -7,14 +7,15 @@
 // crft.live checks with crft's public key, so only this PC can change or remove its menu.
 // Only customer-facing items are sent. The site asks for missing thumbnails by their content hash.
 const crypto = require('crypto');
+const http = require('http');
 const https = require('https');
 
-const HOST = 'crft.live';
+const SITE = new URL(process.env.CRFT_MENU_URL || 'https://crft.live'); // CRFT_MENU_URL: tests only
 
 function call(method, path, body) {
   return new Promise((resolve) => {
     const data = body ? Buffer.from(JSON.stringify(body)) : null;
-    const req = https.request({ host: HOST, path, method, timeout: 20000,
+    const req = (SITE.protocol === 'http:' ? http : https).request({ host: SITE.hostname, port: SITE.port || undefined, path, method, timeout: 20000,
       headers: { 'User-Agent': 'crft-app', ...(data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {}) } }, (res) => {
       let s = ''; res.setEncoding('utf8');
       res.on('data', (d) => { s += d; });
@@ -31,7 +32,7 @@ const cleanSlug = (s) => String(s || '').trim().toLowerCase().replace(/[\s_]+/g,
 
 /* onlineMenu({ app, machineId(), key(), config() -> { on, slug }, menu() -> menu, log })
    menu: { name, lang: 'ar' | 'en', note, sections: [{ title, items: [{ name, description, price, soldOut, options: [{ name, price }] }] }] } */
-module.exports = function onlineMenu({ app, machineId, key, config, menu, photo, log = () => {} }) {
+module.exports = function onlineMenu({ app, machineId, key, config, menu, photo, paused = () => false, log = () => {} }) {
   const state = { ok: false, at: null, error: '', url: '', busy: false, sentHash: '', sentAt: 0, removed: true };
 
   function credentials() {
@@ -41,7 +42,7 @@ module.exports = function onlineMenu({ app, machineId, key, config, menu, photo,
   }
 
   async function sync(force = false) {
-    if (state.busy) return state; state.busy = true;
+    if (state.busy || paused()) return state; state.busy = true; // paused: the café's main copy on the crft server keeps the menu
     try {
       const c = config(), slug = cleanSlug(c.slug);
       const cred = credentials();

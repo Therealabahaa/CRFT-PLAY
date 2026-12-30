@@ -1,0 +1,39 @@
+# /etc/systemd/system/crft-play.service: the lounges of crft Play in the cloud (cloud-host/host.js), https://play.crft.live: each lounge's cloud copy
+# as the full app, and the main copy of the lounges that are Always on
+[Unit]
+Description=crft play server (play.crft.live)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=crftplay
+Group=crftplay
+WorkingDirectory=/opt/crft-play/app
+Environment=HOST_PORT=8092
+Environment=HOST_ADDR=127.0.0.1
+Environment=HOST_DATA=/opt/crft-play/host-data
+Environment=HOST_URL=https://play.crft.live
+Environment=HOST_SECURE=1
+Environment=CRFT_CLOUD_URL=https://crft.live
+Environment=TZ=Africa/Cairo
+ExecStart=/usr/bin/node /opt/crft-play/app/cloud-host/host.js
+Restart=always
+RestartSec=3
+# the lounges are this service's children: they close their data when its stdin line to them ends, and nothing stays behind
+KillMode=mixed
+TimeoutStopSec=30
+# crft cafe's and crft store's servers are on the same machine: this one may not take the memory they need
+MemoryHigh=1200M
+MemoryMax=1500M
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths=/opt/crft-play/host-data
+
+[Install]
+WantedBy=multi-user.target

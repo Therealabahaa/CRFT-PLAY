@@ -5,13 +5,14 @@ const path = require('node:path');
 const os = require('node:os');
 
 // Which bundle this PC has, and what each bundle opens.
-module.exports = function bundles() {
+module.exports = function bundles(machineId = () => require('../../license.js').machineId()) {
   /* ---------- 📦 bundles: Starter / Pro / Max ----------
    The crft account's bundle travels inside its signed token (license.js), so editing a file can't change it. An activation
    key sold before bundles, a token from before them, or a copy run from source gets everything (max). Nothing is ever
    deleted: what a bundle doesn't include is only locked — shown with 🔒 in the app — and opens again after an upgrade.
    Pro adds: stock & recipes, reports, expenses, attendance & payroll, customers. Max adds: the online menu,
-   opening crft Play from home, QR order tracking & phone orders, and the Telegram bot. (crft.live checks its own parts too.) */
+   opening crft Play from home, QR order tracking & phone orders, the Telegram bot, and the lounge on its
+   crft account (cloud copy, always on, more branches). (crft.live checks its own parts too.) */
   const PLAN_RANK = { starter: 1, pro: 2, max: 3 };
   let planSeen = { at: 0, plan: 'max' };
   function readPlan() {
@@ -24,7 +25,7 @@ module.exports = function bundles() {
         path.join(process.env.LOCALAPPDATA || os.homedir(), 'PlayStation Cyber', 'license.key'),
         'utf8'
       );
-      const st = lic.status(lic.machineId(), saved);
+      const st = lic.status(machineId(), saved);
       activatedMax = st.ok && st.plan === 'max' && saved.includes('.');
       if (st.ok && PLAN_RANK[st.plan]) plan = st.plan;
     } catch {
@@ -49,12 +50,12 @@ module.exports = function bundles() {
       'pro',
       /^\/api\/(reservations|booking-requests|inventory|ingredients|ing-categories|purchases|suppliers|waste-items|payables|recipe-book|reports|expenses|money|attendance|clock|payroll|customers)(\/|$)|^\/api\/items\/\d+\/(recipe|ready)$/,
     ],
-    ['max', /^\/api\/(online-menu|telegram|whatsapp|track-info|phone-orders)(\/|$)/],
+    ['max', /^\/api\/(online-menu|telegram|whatsapp|track-info|phone-orders|branches|tablets)(\/|$)/],
   ];
   const planLocked = (pathname) =>
     PLAN_ROUTES.find(([need, re]) => re.test(pathname) && !planAllows(need))?.[0] || null;
   // what Max adds that is switched on in Settings: read as off below Max (kept as set, so an upgrade brings it straight back)
-  const MAX_SETTINGS = ['qr_tracking', 'phone_orders', 'online_menu'];
+  const MAX_SETTINGS = ['qr_tracking', 'phone_orders', 'online_menu', 'cloud_on']; // cloud_on: the lounge's data on crft
 
-  return { readPlan, currentPlan, planAllows, PLAN_NAME, planLocked, MAX_SETTINGS };
+  return { readPlan, currentPlan, planAllows, PLAN_NAME, planLocked, MAX_SETTINGS, readPlanAgain: () => (planSeen.at = 0) };
 };

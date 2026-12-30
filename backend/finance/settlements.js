@@ -24,6 +24,7 @@ module.exports = function settlements({
   validMethods,
   paymentNames,
   AR_METHOD,
+  twin,
 }) {
   // Where the money for a delivery or an expense came from: the cashier's drawer, the owner's cash or the bank / online balance. For the
   // last one, paid_with says which of the lounge's payment methods it was (Settings → Payments)
@@ -40,6 +41,11 @@ module.exports = function settlements({
     return { method, paid_with: paidWith, name: AR_METHOD[paidWith] || paymentNames()[paidWith] };
   }
   function drawerOut(expenseId, amount, reason, user) {
+    if (twin)
+      throw new HttpError(
+        400,
+        messageText('Money from the drawer is taken at the lounge — choose another way it was paid')
+      );
     const s = currentShift();
     if (!s)
       throw new HttpError(

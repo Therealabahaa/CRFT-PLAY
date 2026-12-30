@@ -35,6 +35,7 @@ const core = [
   'table-bills',
   'vat-shifts',
   'devices',
+  'device-jobs',
   'roles',
   'continuity',
   'menu-sync',
@@ -42,6 +43,19 @@ const core = [
   'order-integrity',
   'payment-integrity',
   'frontend-assets',
+  'cloud',
+  'hybrid',
+  'branches',
+  'crft-account',
+  'main-copy',
+  'main-copy-clash',
+  'main-copy-online',
+  'main-copy-rooms',
+  'main-copy-rooms-storm',
+  'main-copy-consoles',
+  'main-copy-storm',
+  'main-copy-plan',
+  'no-pc',
 ];
 const ui = [
   'settings-home',
@@ -52,6 +66,11 @@ const ui = [
   'suppliers-ui',
   'delivery-fixes-ui',
   'count-ui',
+  'cloud-ui',
+  'signin-ui',
+  'main-copy-ui',
+  'no-pc-ui',
+  'device-jobs-ui',
 ];
 const mode = process.argv[2] || '--core';
 const groups = {

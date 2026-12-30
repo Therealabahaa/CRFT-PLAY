@@ -4,7 +4,7 @@
 // server.js calls this once at start-up, handing over the shared pieces it needs, and gets back the four things the rest of crft Play uses.
 // The Arabic formatting helpers (arMoney, waWhen, arQ…) and reading the bot's settings (waConfig) stay in server.js — the whole app uses them.
 
-module.exports = function telegramBot({ playing, playtime, expenseBook, reporting, arabicCurrency, currencyDigits, db, route, routes, getSettings, HttpError, str, roundMoney, q4, logError, currentShift, ing, shiftSummary, reportTotals, todayMinutes, inDays, utcMs, REMAKE_REASONS, waConfig, waReady, arMoney, waWhen, arQ, AR_UNIT, AR_WASTE, AR_REMAKE, AR_EXPENSE, AR_METHOD }) {
+module.exports = function telegramBot({ playing, playtime, expenseBook, reporting, arabicCurrency, currencyDigits, db, route, routes, getSettings, HttpError, str, roundMoney, q4, logError, currentShift, ing, shiftSummary, reportTotals, todayMinutes, inDays, utcMs, REMAKE_REASONS, waConfig, waReady, arMoney, waWhen, arQ, AR_UNIT, AR_WASTE, AR_REMAKE, AR_EXPENSE, AR_METHOD, away }) {
 async function waSend(cfg, text) {
   if (!waReady(cfg)) throw new Error('Telegram bot token and chat id are not set');
   const send = chat => fetch(`https://api.telegram.org/bot${cfg.telegram_token}/sendMessage`, { method: 'POST', signal: AbortSignal.timeout(15000), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: chat, text }) });
@@ -782,7 +782,7 @@ function tgFollowChat(newId) {
 async function tgLoop() {
   for (;;) {
     const cfg = waConfig();
-    if (cfg.provider !== 'telegram' || !cfg.telegram_token || !cfg.telegram_chat || cfg.commands === false) { tgOffset = null; await new Promise(r => setTimeout(r, 20000)); continue; }
+    if (away() || cfg.provider !== 'telegram' || !cfg.telegram_token || !cfg.telegram_chat || cfg.commands === false) { tgOffset = null; await new Promise(r => setTimeout(r, 20000)); continue; }
     try {
       if (tgOffset === null) { // starting up: skip whatever was sent while crft Play was closed
         const j = await tgApi(cfg, 'getUpdates', { offset: -1, timeout: 0 });

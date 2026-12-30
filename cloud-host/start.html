@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>crft Play</title><meta name="robots" content="noindex"><meta name="theme-color" content="#0e0e0e">
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#0e0e0e;color:#f4f4f2;font:16px/1.6 system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;display:grid;place-items:center;padding:24px 16px}
+main{width:100%;max-width:440px}
+.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px}
+.top b{font-size:22px;letter-spacing:-.02em}
+.card{background:#181817;border:1px solid #2c2c2a;border-radius:20px;padding:26px}
+h1{font-size:24px;line-height:1.3;margin:0 0 6px}
+p{margin:0 0 18px;color:#aaa9a4}
+label{display:block;font-size:14px;color:#c9c8c3;margin:0 0 16px}
+input{display:block;width:100%;margin-top:6px;font:inherit;color:inherit;background:#0e0e0e;border:1px solid #3a3a37;border-radius:12px;padding:13px 14px;min-height:50px}
+input:focus-visible,button:focus-visible{outline:2px solid #ffb257;outline-offset:2px}
+button{font-family:inherit;font-size:16px;font-weight:600;line-height:1.3;cursor:pointer;min-height:50px;border-radius:12px;border:1px solid #3a3a37;background:none;color:inherit;padding:12px 18px}
+button.main{width:100%;background:#f4f4f2;color:#111;border-color:#f4f4f2}
+button:disabled{opacity:.5;cursor:default}
+button.link{border:0;min-height:44px;padding:8px 4px;color:#c9c8c3;text-decoration:underline;text-underline-offset:3px;font-weight:500;font-size:14px}
+.err{color:#ff9a8a;margin:0 0 14px}.err:empty{display:none}
+.lounge{border:1px solid #2c2c2a;border-radius:14px;padding:14px 16px;margin-bottom:12px}
+.lounge .row{display:flex;gap:12px;align-items:center;justify-content:space-between}
+.lounge b{overflow-wrap:anywhere}
+.note{font-size:14px;border-inline-start:3px solid #ffb257;padding-inline-start:12px;color:#c9c8c3}
+.or{margin:22px 0 14px;border-top:1px solid #2c2c2a;padding-top:20px}
+.wait{text-align:center;padding:26px 0}.wait i{display:block;width:34px;height:34px;margin:0 auto 18px;border:3px solid #3a3a37;border-top-color:#f4f4f2;border-radius:50%;animation:r 1s linear infinite}
+@keyframes r{to{transform:rotate(1turn)}}@media (prefers-reduced-motion:reduce){.wait i{animation-duration:4s}}
+</style></head>
+<body><main><div class="top"><b dir="ltr">crft.</b><button class="link" type="button" id="lang"></button></div><div class="card" id="card"></div></main>
+<script>
+(() => {
+  const T = {
+    ar: { other: 'English', owner: 'المحل شغال على كمبيوتر وعايز تتابعه؟ افتحه من', title: 'افتح المحل على الجهاز ده', sub: 'ادخل بحساب crft. مش محتاج كمبيوتر.', user: 'اسم المستخدم', pass: 'كلمة سر crft', go: 'دخول',
+      yours: 'المحلات بتاعتك', open: 'افتح هنا', forgot: 'نسيت كلمة سر المالك؟', newPin: 'كلمة سر جديدة للمالك', savePin: 'احفظ وافتح', noName: 'محل من غير اسم', device: 'اسم الجهاز ده', deviceEg: 'مثلا: تابلت الكاشير', ownerPin: 'كلمة سر مالك المحل', link: 'وصّل الجهاز ده', once: 'مرة واحدة بس. بعدها المحل هيفتكر الجهاز ده.',
+      make: 'ابدأ محل جديد', makeSub: 'هيبقى جاهز في أقل من دقيقة، وتبدأ تضيف المنيو.', lounge: 'اسم المحل', pin: 'كلمة سر للمالك', pinHint: '4 حروف أو أرقام على الأقل. بتدخل بيها كل يوم، ومش كلمة سر حساب crft.', start: 'ابدأ المحل', another: 'ابدأ محل أو فرع تاني', other_acc: 'مش حسابك؟ ادخل بحساب تاني', passFor: (u) => `كلمة سر حساب crft (${u})`,
+      pc: (n) => `${n} شغال من جهاز المحل. عشان تبيع من التابلت، افتح هناك الإعدادات ← السحابة والفروع، وشغّل «شغال على طول».`,
+      full: 'كل المحلات أو الأجهزة اللي في اشتراكك مستخدمة. كلّم crft عشان تضيف محل.', making: 'بنجهّز المحل بتاعك…', opening: 'بنفتح المحل…', net: 'مفيش إنترنت. اتأكد من النت وجرّب تاني.', back: 'رجوع', honest: 'بيانات المحل بتبقى محفوظة على سيرفر crft، وcrft يقدر يفتحها. وبتتعمل منها نسخة احتياطية لوحدها.' },
+    en: { other: 'العربية', owner: 'Your lounge runs on a PC and you want to look at it? Open it from', title: 'Open your lounge on this device', sub: 'Sign in with your crft account. No PC needed.', user: 'Username', pass: 'crft password', go: 'Sign in',
+      yours: 'Your lounges', open: 'Open here', forgot: 'Forgot the owner password?', newPin: 'New owner password', savePin: 'Save and open', noName: 'Unnamed lounge', device: 'Name of this device', deviceEg: 'e.g. Counter tablet', ownerPin: 'The lounge’s owner password', link: 'Link this device', once: 'Only once. The lounge remembers this device after that.',
+      make: 'Start a new lounge', makeSub: 'It is ready in less than a minute, then you add your menu.', lounge: 'Lounge name', pin: 'Owner password', pinHint: 'At least 4 characters. You sign in with it every day. It is not your crft account password.', start: 'Start the lounge', another: 'Start another lounge or branch', other_acc: 'Not your account? Use another', passFor: (u) => `crft password (${u})`,
+      pc: (n) => `${n} runs from its lounge PC. To sell on tablets, open Settings → Cloud & branches there and switch on “Always on”.`,
+      full: 'All the lounges or devices in your subscription are in use. Contact crft to add a lounge.', making: 'Getting your lounge ready…', opening: 'Opening the lounge…', net: 'No internet. Check it and try again.', back: 'Back', honest: 'The lounge’s data is kept on crft’s server, and crft is able to open it. It is backed up by itself.' },
+  };
+  let lang = (navigator.language || 'ar').startsWith('ar') ? 'ar' : 'en', who = null, seen = null, show = () => {}, card = document.getElementById('card');
+  const L = () => T[lang];
+  const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter((k) => k !== null && k !== undefined)); return e; };
+  const field = (label, props, hint) => el('label', {}, label, el('input', props), hint ? el('small', { textContent: hint, style: 'color:#aaa9a4;display:block;margin-top:6px' }) : null);
+  const draw = (...kids) => { card.replaceChildren(...kids.filter(Boolean)); card.querySelector('input,button')?.focus(); };
+  const wait = (text) => draw(el('div', { className: 'wait' }, el('i'), el('b', { textContent: text })));
+  async function ask(what, more = {}) {
+    let r, j;
+    try { r = await fetch('/host/api/start/' + what, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...who, ...more, touch: navigator.maxTouchPoints > 1 }) }); j = await r.json(); }
+    catch { throw new Error(L().net); }
+    if (!r.ok) throw new Error((lang === 'ar' && j.error_ar) || j.error);
+    return j;
+  }
+  // a form that keeps what was typed when it is refused
+  function form(kids, button, send) {
+    const err = el('p', { className: 'err' }), go = el('button', { className: 'main', textContent: button }), f = el('form', {}, ...kids, err, go);
+    err.setAttribute('role', 'alert');
+    f.onsubmit = async (e) => {
+      e.preventDefault(); err.textContent = ''; go.disabled = true;
+      try { await send(Object.fromEntries(new FormData(f))); }
+      catch (x) { if (!f.isConnected) draw(...was); err.textContent = x.message; }
+      finally { go.disabled = false; }
+    };
+    let was = []; f.keep = () => { was = [...card.childNodes]; };
+    return f;
+  }
+  function login() {
+    show = login; seen = null;
+    draw(el('h1', { textContent: L().title }), el('p', { textContent: L().sub }), form([
+      field(L().user, { name: 'username', required: true, autocomplete: 'username', autocapitalize: 'none', dir: 'ltr', maxLength: 60, value: who?.username || '' }),
+      field(L().pass, { name: 'password', type: 'password', required: true, autocomplete: 'current-password', dir: 'ltr', maxLength: 1024 }),
+    ], L().go, async (v) => { who = v; seen = await ask('look'); list(); }), el('p', { style: 'font-size:13px;margin:18px 0 0' }, L().owner + ' ', el('a', { href: 'https://crft.live/owner', textContent: 'crft.live/owner', dir: 'ltr', style: 'color:inherit' })));
+  }
+  async function enter(vault, f, more = {}) {
+    f?.keep(); wait(L().opening);
+    await ask('open', { vault, ...more }); location.replace('/');
+  }
+  function list() {
+    show = list;
+    if (!seen.lounges.length && !seen.elsewhere.length) return make();
+    const parts = [el('h1', { textContent: L().yours }), el('p', { textContent: seen.name })];
+    for (const c of seen.lounges) {
+      const err = el('p', { className: 'err' }), open = el('button', { type: 'button', textContent: L().open }), forgot = el('button', { type: 'button', className: 'link', textContent: L().forgot });
+      const box = el('div', { className: 'lounge' }, el('div', { className: 'row' }, el('b', { textContent: c.name || L().noName }), open), forgot, err);
+      const called = () => field(L().device, { name: 'device', required: true, maxLength: 40, autocomplete: 'off', placeholder: L().deviceEg });
+      // the crft account alone does not let a device in: the owner's lounge password is asked for too
+      open.onclick = () => {
+        const f = form([called(), field(L().ownerPin, { name: 'owner', type: 'password', required: true, maxLength: 40, autocomplete: 'current-password' }), el('p', { textContent: L().once, style: 'font-size:14px;margin:0 0 14px' })], L().link, (v) => enter(c.vault, f, v));
+        box.querySelector('form')?.remove(); open.hidden = true; forgot.before(f); f.querySelector('input').focus();
+      };
+      forgot.onclick = () => { box.querySelector('form')?.remove(); open.hidden = true; const f = form([called(), who ? null : field(L().passFor(seen.username), { name: 'password', type: 'password', required: true, autocomplete: 'current-password', dir: 'ltr', maxLength: 1024 }), field(L().newPin, { name: 'pin', type: 'password', required: true, minLength: 4, maxLength: 40, autocomplete: 'new-password' })].filter(Boolean), L().savePin, (v) => enter(c.vault, f, who ? v : { ...v, username: seen.username })); forgot.replaceWith(f); f.querySelector('input').focus(); };
+      parts.push(box);
+    }
+    for (const n of seen.elsewhere) parts.push(el('p', { className: 'note', textContent: L().pc(n || L().noName) }));
+    const more = el('div', { className: 'or' });
+    if (seen.full) more.append(el('p', { textContent: L().full, style: 'margin:0' }));
+    else more.append(el('button', { type: 'button', textContent: L().another, onclick: make, style: 'width:100%' }));
+    draw(...parts, more, other());
+  }
+  // signed in from crft.live, with nothing typed: another account may be meant
+  const other = () => (who ? null : el('button', { type: 'button', className: 'link', textContent: L().other_acc, onclick: login }));
+  const alertIn = (text) => { const p = el('p', { className: 'err', textContent: text }); p.setAttribute('role', 'alert'); card.prepend(p); };
+  function make() {
+    show = make;
+    const f = form([
+      field(L().lounge, { name: 'lounge', required: true, maxLength: 60, autocomplete: 'organization' }),
+      field(L().pin, { name: 'pin', type: 'password', required: true, minLength: 4, maxLength: 40, autocomplete: 'new-password' }, L().pinHint),
+    ], L().start, async (v) => {
+      f.keep(); wait(L().making);
+      await ask('new', { ...v, language: lang, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }); location.replace('/');
+    });
+    draw(el('h1', { textContent: L().make }), el('p', { textContent: L().makeSub }), f, el('p', { textContent: L().honest, style: 'font-size:13px;margin:16px 0 0' }),
+      seen.lounges.length || seen.elsewhere.length ? el('button', { type: 'button', className: 'link', textContent: L().back, onclick: list }) : null, other());
+  }
+  const button = document.getElementById('lang');
+  function speak() { document.documentElement.lang = lang; document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr'; button.textContent = L().other; show(); }
+  button.onclick = () => { if (card.querySelector('.wait')) return; lang = lang === 'ar' ? 'en' : 'ar'; speak(); };
+  // back from crft.live, which knew this browser: straight to the lounges
+  const known = new URLSearchParams(location.search).get('in') === 'yes';
+  if (location.search) history.replaceState(null, '', '/start');
+  if (!known) { show = login; return speak(); }
+  speak(); wait(L().opening);
+  ask('look').then((a) => { seen = a; list(); }, (x) => { login(); alertIn(x.message); });
+})();
+</script></body></html>
