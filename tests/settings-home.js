@@ -92,6 +92,7 @@ async function test() {
       'receipts',
       'online',
       'alerts',
+      'consoles',
       'data',
       'devices',
       'account',

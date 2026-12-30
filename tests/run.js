@@ -21,6 +21,7 @@ const core = [
   'import-data',
   'tables',
   'lounge',
+  'consoles',
   'old-play',
   'waiters',
   'permissions',
@@ -37,7 +38,7 @@ const core = [
   'payment-integrity',
   'frontend-assets',
 ];
-const ui = ['settings-home', 'till-ui', 'lounge-ui'];
+const ui = ['settings-home', 'till-ui', 'lounge-ui', 'consoles-ui'];
 const mode = process.argv[2] || '--core';
 const groups = {
   '--core': core,

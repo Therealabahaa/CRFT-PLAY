@@ -14,7 +14,7 @@ const TIME_SETTINGS = { play_round_to: 1000, play_min_minutes: 600, play_grace_m
 module.exports = function rooms({
   db, tx, route, addCol, broadcast, getSettings, roundMoney, OPEN_TABLE, OWED,
   recalc, nextOrderNumber, enforceDiscountCap, needAbility, can, requireOwnShift, customerForSale, orderFull,
-  removeTable, sameTableName, waNotify, discountGiven, arMoney, waWhen, planAllows, guestBase, qrDataUri,
+  removeTable, sameTableName, waNotify, discountGiven, arMoney, waWhen, planAllows, guestBase, qrDataUri, consoles,
 }) {
   addCol('cafe_tables', 'kind', "TEXT NOT NULL DEFAULT ''"); // '' = a plain table: drinks only, no clock
   addCol('cafe_tables', 'rate', 'REAL NOT NULL DEFAULT 0'); // price per hour
@@ -43,6 +43,8 @@ module.exports = function rooms({
   addCol('play_sessions', 'discount_big', 'INTEGER NOT NULL DEFAULT 0');
   addCol('play_sessions', 'discount_by', 'INTEGER'); // who gave it: the owner is told when it lands on the bill
   addCol('play_sessions', 'start_was', 'INTEGER'); // 🕐 the start time before anyone corrected it; NULL = never corrected
+  // 🎮 the agreed minutes at which the console went off by itself (consoles.js): the clock waits there, and a longer time or "Continue" goes on from it
+  addCol('play_sessions', 'time_up', 'INTEGER');
   function newCode() {
     for (;;) {
       const code = String(randomInt(1000, 10000));
@@ -77,7 +79,7 @@ module.exports = function rooms({
   const priced = (s, at = Date.now()) => { const p = Pricing.compute(s, pricing(), at); return { ...s, minutes: p.minutes, amount: roundMoney(p.amount), net: roundMoney(Pricing.afterDiscount(s, p.amount)), overtime: p.overtime }; };
   // drinks a customer has just asked for from their phone go where the bill goes
   const phoneFollows = (from, to) => db.prepare("UPDATE phone_orders SET table_id = ?, tbl = (SELECT name FROM cafe_tables WHERE id = ?) WHERE table_id = ? AND status = 'pending'").run(to, to, from);
-  const changed = () => { broadcast('tables'); broadcast('orders'); };
+  const changed = () => { broadcast('tables'); broadcast('orders'); consoles()?.sync(); };
   const hm = m => { const n = Math.round(m); return Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0'); };
   const clock = ms => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
@@ -90,7 +92,7 @@ module.exports = function rooms({
     const last = live ? null : db.prepare(`SELECT s.id, s.ended_at, s.minutes, s.amount FROM play_sessions s JOIN orders o ON o.id = s.order_id
       WHERE s.table_id = ? AND s.ended_at > ? AND o.table_id = s.table_id AND ${OPEN_TABLE} AND NOT EXISTS (SELECT 1 FROM order_payments p WHERE p.order_id = o.id)
       ORDER BY s.ended_at DESC LIMIT 1`).get(tableId, Date.now() - 30 * 60000) || null;
-    return { ...r, session: live ? priced(shown(live)) : null, last, now: Date.now(), pricing: pricing() };
+    return { ...r, session: live ? priced(shown(live)) : null, last, now: Date.now(), pricing: pricing(), console: consoles()?.shown(tableId) ?? null };
   }
 
   function floor() {
@@ -103,7 +105,7 @@ module.exports = function rooms({
     return {
       now, pricing: pricing(), packages: packages(), kinds: KINDS,
       requests: planAllows('pro') ? db.prepare("SELECT COUNT(*) n FROM booking_requests WHERE status = 'pending' AND start_at >= ?").get(now).n : 0,
-      rooms: list.map(t => ({ ...t, total: roundMoney(t.total), session: live.get(t.id) || null, reservation: next.get(t.id) || null })),
+      rooms: list.map(t => ({ ...t, total: roundMoney(t.total), session: live.get(t.id) || null, reservation: next.get(t.id) || null, console: consoles()?.shown(t.id) ?? null })),
     };
   }
 
@@ -176,6 +178,26 @@ module.exports = function rooms({
     tx(() => { const s = mustBeLive(params.id); if (s.status !== 'paused') refuse(409, 'The clock is already running', 'الوقت شغال بالفعل'); openSegment(s.id, roomRow(params.id), Date.now()); db.prepare("UPDATE play_sessions SET status = 'active' WHERE id = ?").run(s.id); });
     changed(); return roomOf(Number(params.id));
   }
+  // ---- the agreed time is over and the room's console goes off by itself (consoles.js) ----
+  const stoppedByTime = s => s.status === 'paused' && !!s.time_up && s.time_up === s.planned_minutes;
+  const overBy = s => (s.status === 'active' && s.planned_minutes && s.time_up !== s.planned_minutes ? Pricing.compute(s, pricing(), Date.now()).minutes - s.planned_minutes : -1);
+  // the rooms whose time has just run out, once for each time agreed
+  const due = () => db.prepare("SELECT * FROM play_sessions WHERE status = 'active' AND planned_minutes > 0 AND time_up IS NOT planned_minutes").all().map(withSegments).filter(s => overBy(s) >= 0).map(s => s.table_id);
+  // off = the console did go off: the clock waits with it. The seconds that took are not charged; when nobody was there to turn it off (this PC was
+  // closed) they did play on, and that is. → false when more time was agreed meanwhile
+  function timeUp(tableId, off = true) {
+    const done = tx(() => {
+      const s = liveOn(tableId), over = s ? overBy(s) : -1;
+      if (over < 0) return false;
+      db.prepare('UPDATE play_sessions SET time_up = planned_minutes WHERE id = ?').run(s.id);
+      if (!off) return true;
+      closeSegment(s.id, over <= 2 ? Math.floor(Date.now() - over * 60000) : Date.now());
+      db.prepare("UPDATE play_sessions SET status = 'paused' WHERE id = ?").run(s.id);
+      return true;
+    });
+    if (done) changed();
+    return done;
+  }
   // more (or less) time agreed, when they came in, a package, a discount, players, the customer's name, a note
   function change({ params, body, user }) {
     const later = tx(() => {
@@ -196,6 +218,10 @@ module.exports = function rooms({
       }
       db.prepare('UPDATE play_sessions SET planned_minutes = ?, players = ?, customer_name = ?, note = ? WHERE id = ?').run(planned,
         body.players === undefined ? s.players : Math.min(99, Math.max(0, parseInt(body.players) || 0)), body.customer_name === undefined ? s.customer_name : str(body.customer_name || customer?.name, 60), body.note === undefined ? s.note : str(body.note, 200), s.id);
+      if (stoppedByTime(s) && planned !== s.planned_minutes && (!planned || planned > priced(s).minutes)) { // more time for a room whose console went off: they play on
+        openSegment(s.id, r, Date.now());
+        db.prepare("UPDATE play_sessions SET status = 'active' WHERE id = ?").run(s.id);
+      }
       return later;
     });
     if (later) waNotify('important', `🕐 وقت البداية اتأخر — ${later.name}\nكان ${clock(later.from)} وبقى ${clock(later.to)} (أقل ${hm((later.to - later.from) / 60000)})\nبواسطة ${user.name} — ${waWhen()}`);
@@ -380,7 +406,7 @@ module.exports = function rooms({
       if (!(n >= 0 && n <= max)) refuse(400, 'Check the time and rounding numbers', 'راجع أرقام الوقت والتقريب');
       put(k, String(n));
     }
-    for (const k of ['play_sound', 'online_booking']) if (body[k] !== undefined) put(k, body[k] === '1' || body[k] === true ? '1' : '0');
+    for (const k of ['play_sound', 'online_booking', 'ps_control', 'ps_time_up_off']) if (body[k] !== undefined) put(k, body[k] === '1' || body[k] === true ? '1' : '0');
   }
 
   const TILL = ['cashier', 'waiter'];
@@ -401,5 +427,5 @@ module.exports = function rooms({
   route('PUT', '/api/play-packages/:id', [], savePackage);
   route('DELETE', '/api/play-packages/:id', [], deletePackage);
   const isPlaytime = orderId => !!db.prepare('SELECT 1 FROM play_sessions WHERE order_id = ?').get(Number(orderId));
-  return { KINDS, roomOf, floor, playing, packages, saveSettings, isPlaytime, say };
+  return { KINDS, roomOf, floor, playing, packages, saveSettings, isPlaytime, say, due, timeUp };
 };

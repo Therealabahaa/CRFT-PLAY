@@ -194,7 +194,7 @@ test('a start time put right, a package changed, a discount in % or money', asyn
 
 // a pretend Telegram: what the lounge's bot would have sent to the owner
 async function withTelegram(t, extra = {}) {
-  const tg = 49500 + Math.floor(Math.random() * 400), fake = path.join(__dirname, 'fake-telegram.js').replace(/\\/g, '/');
+  const tg = 49100 + Math.floor(Math.random() * 400), fake = path.join(__dirname, 'fake-telegram.js').replace(/\\/g, '/');
   const it = await lounge(t, { FAKE_TG_PORT: String(tg), NODE_OPTIONS: `--require "${fake}"`, ...extra });
   const sent = async () => (await (await fetch(`http://127.0.0.1:${tg}/calls`)).json()).calls.filter(c => c.method === 'sendMessage').map(c => c.body.text);
   const heard = async (n, wait = 9000) => { for (const end = Date.now() + wait; Date.now() < end;) { const all = await sent(); if (all.length >= n) return all; await delay(100); } return sent(); };

@@ -27,6 +27,7 @@ views.settings = {
       </div></div>
 
       ${roomSetup.page()}
+      ${consoleSetup.page()}
       <div class="set-page" data-spage="sales" hidden><div class="set-grid">
       <div class="card" id="svc-card"><h3 style="margin-bottom:10px">🥤 ${say('Drinks & snacks', 'المشروبات والسناكس')}</h3>
         <label class="check" style="margin-bottom:6px"><input type="checkbox" name="board_on" ${s.board_on === '1' ? 'checked' : ''}> <span>${say('Separate buffet screen', 'شاشة منفصلة للبوفيه')}</span></label>
@@ -185,6 +186,7 @@ views.settings = {
     ExpenseUI.settings(el);
     settingsHome(el, activePart);
     roomSetup.bindPage(el, save);
+    consoleSetup.bindPage(el, save);
     el.querySelector('[name=board_on]').onchange = safe(async (e) => {
       try {
         await save({ board_on: e.target.checked ? '1' : '0' });

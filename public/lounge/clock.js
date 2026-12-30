@@ -2,7 +2,7 @@
 
 /* The clock at the top of a room's bill window (tables.js → tableModal): stop and pay, pause, more time, another room, one bill for two rooms. */
 (() => {
-  const { t, long, short, time, perHour, price, leftText, isUp } = loungeUI;
+  const { t, long, short, time, perHour, price, leftText, isUp, ended } = loungeUI;
   const post = (t0, action, body = {}) => api(`/api/rooms/${t0.id}/${action}`, 'POST', body);
   const reopen = (id, m) => { m.close(); return tableModal(id); };
 
@@ -16,12 +16,13 @@
       <span class="row wrap">${r.last && till ? `<button class="btn small" id="lc-reopen">↩ ${t('Continue the clock', 'كمّل الوقت')}</button>` : ''}${clock ? `<button class="btn small" id="lc-start">▶ ${t('Start on this bill', 'ابدأ على نفس الفاتورة')}</button>` : ''}</span></div>`;
     const p = price(s);
     return `<div class="lg-panel" data-status="${isUp(s) ? 'up' : s.status === 'paused' ? 'paused' : 'playing'}">
-      <div><span class="lg-clock" data-clock="${t0.id}">${long(p.minutes)}</span><small>${s.status === 'paused' ? t('Paused', 'متوقف مؤقتًا') + ' · ' : ''}<span data-left="${t0.id}">${leftText(s)}</span> · ${t('from', 'من')} ${time(s.started_at)}${s.start_was && s.start_was !== s.started_at ? ` (${t('was', 'كان')} ${time(s.start_was)})` : ''}${s.customer_name ? ' · ' + esc(s.customer_name) : ''}${s.package_name ? ' · ' + esc(s.package_name) : ''}</small>${s.code ? `<small class="lg-code">📱 ${t('Room code', 'كود الأوضة')} <b>${s.code}</b></small>` : ''}</div>
+      <div><span class="lg-clock" data-clock="${t0.id}">${long(p.minutes)}</span><small>${s.status === 'paused' && !ended(s) ? t('Paused', 'متوقف مؤقتًا') + ' · ' : ''}<span data-left="${t0.id}">${leftText(s)}</span> · ${t('from', 'من')} ${time(s.started_at)}${s.start_was && s.start_was !== s.started_at ? ` (${t('was', 'كان')} ${time(s.start_was)})` : ''}${s.customer_name ? ' · ' + esc(s.customer_name) : ''}${s.package_name ? ' · ' + esc(s.package_name) : ''}</small>${s.code ? `<small class="lg-code">📱 ${t('Room code', 'كود الأوضة')} <b>${s.code}</b></small>` : ''}${consoleSetup.says(r.console, s.status === 'active') ? `<small class="lg-ps">🎮 ${consoleSetup.says(r.console, s.status === 'active')}</small>` : ''}</div>
       <div class="lg-money"><small>${t('Time', 'الوقت')}</small><b data-amount="${t0.id}">${money(p.amount)}</b>${s.discount_value ? `<small>${t('Discount', 'خصم')} ${loungeUI.discountText(loungeUI.discountOf(s))}</small>` : ''}</div>
       <div class="row wrap lg-acts">${till ? `<button class="btn primary" id="lc-stop">⏹ ${t('Stop & pay', 'اقفل وحصّل')}</button>` : ''}
         ${!clock ? '' : s.status === 'paused' ? `<button class="btn" id="lc-resume">▶ ${t('Continue', 'كمّل')}</button>` : `<button class="btn" id="lc-pause">⏸ ${t('Pause', 'إيقاف مؤقت')}</button>`}
         ${clock ? `<button class="btn" id="lc-time">✏️ ${t('Edit time', 'تعديل الوقت')}</button>` : ''}
         ${till && able('move_tables') ? `<button class="btn" id="lc-move">⇄ ${t('Another room', 'أوضة تانية')}</button>` : ''}
+        ${clock && r.console && s.status === 'active' && r.console.seen && r.console.on !== true && !r.console.busy ? `<button class="btn" id="lc-ps">🎮 ${t('Turn it on', 'شغّل البلايستيشن')}</button>` : ''}
         ${s.code ? `<button class="btn" id="lc-slip">🖨 ${t('Order slip', 'ورقة الطلب')}</button>` : ''}
         ${till && able('cancel_orders') ? `<button class="btn danger" id="lc-cancel">${t('Cancel time', 'إلغاء الوقت')}</button>` : ''}</div></div>`;
   };
@@ -38,6 +39,7 @@
     on('lc-reopen', async () => { await post(t0, 'reopen'); toast(t('The clock goes on ✔', 'الوقت كمّل ✔')); await loungeUI.watch(); await reopen(t0.id, m); });
     on('lc-pause', async () => { await post(t0, 'pause'); await loungeUI.watch(); await reopen(t0.id, m); });
     on('lc-resume', async () => { await post(t0, 'resume'); await loungeUI.watch(); await reopen(t0.id, m); });
+    on('lc-ps', async () => { await post(t0, 'console/again'); toast(t('Turning on…', 'بيشتغل…')); await reopen(t0.id, m); });
     on('lc-stop', () => stopModal(t0, m));
     on('lc-time', () => loungeUI.editModal(t0.room, t0.room.session, { after: () => reopen(t0.id, m) }));
     on('lc-move', () => moveModal(t0, m));

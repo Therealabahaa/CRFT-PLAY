@@ -6,6 +6,7 @@ function settingsHome(el, initial) {
   const paths = {
     rooms:
       'M7 7h10a5 5 0 0 1 5 6l-1 4a2 2 0 0 1-4 1l-2-3H9l-2 3a2 2 0 0 1-4-1l-1-4a5 5 0 0 1 5-6M8 9v4M6 11h4M16 10h.01M18 12h.01',
+    power: 'M12 3v9M7 6a8 8 0 1 0 10 0',
     account: 'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21a8 7 0 0 1 16 0',
     owner: 'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3',
     devices: 'M14 17H3V4h18v5M6 21h7M10 17v4M16 11h6v10h-6z',
@@ -34,6 +35,15 @@ function settingsHome(el, initial) {
       'Rooms, price per hour, packages and bookings',
       'الأوض وسعر الساعة والباقات والحجز',
       'playstation ps5 console billiards ping pong price hour package minutes rounding sound reservation table أوض بلايستيشن جهاز ترابيزة سعر ساعة باقة دقايق تقريب صوت حجز بلياردو',
+    ],
+    [
+      'consoles',
+      'power',
+      'PlayStation control',
+      'التحكم في البلايستيشن',
+      'On and off by themselves with the room’s clock',
+      'تشتغل وتقفل لوحدها مع وقت الأوضة',
+      'ps4 ps5 console turn on off remote play link lock online بلايستيشن جهاز يقفل يشتغل ربط',
     ],
     [
       'general',
@@ -154,7 +164,7 @@ function settingsHome(el, initial) {
     ],
   ].filter(([key]) => el.querySelector(`[data-spage="${key}"]`));
   const groups = [
-    [t('Orders & checkout', 'الطلبات والدفع'), ['rooms', 'sales', 'tax', 'receipts']],
+    [t('Orders & checkout', 'الطلبات والدفع'), ['rooms', 'consoles', 'sales', 'tax', 'receipts']],
     [t('Daily operations', 'التشغيل اليومي'), ['staff', 'stock', 'expenses', 'online']],
     [t('Business & access', 'النشاط والصلاحيات'), ['general', 'owner', 'account']],
     [t('Connections & data', 'الاتصال والبيانات'), ['devices', 'alerts', 'data']],

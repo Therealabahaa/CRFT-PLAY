@@ -21,7 +21,8 @@ const loungeUI = (() => {
   const now = () => Date.now() + data.skew;
   // amount = after the discount agreed with them; full = before it
   const price = s => { const p = Pricing.compute(s, data.pricing, now()); return { ...p, full: p.amount, amount: roundMoney(Pricing.afterDiscount(s, p.amount)) }; };
-  const left = s => (s.planned_minutes ? s.planned_minutes - price(s).minutes : null);
+  const ended = s => s.status === 'paused' && !!s.time_up && s.time_up === s.planned_minutes; // its PlayStation went off with the agreed time, and the clock waits there
+  const left = s => (!s.planned_minutes ? null : ended(s) ? 0 : s.planned_minutes - price(s).minutes);
   const isUp = s => s.planned_minutes && left(s) <= 0;
   const told = new Set(); // sessions whose time was already announced on this screen
   let watching = null;
@@ -37,15 +38,39 @@ const loungeUI = (() => {
     if (state.view === views.tables && $('#lg-grid')) views.tables.draw();
   }
   function stopWatch() { clearInterval(watching); watching = null; }
+  const ring = () => { if (state.settings.play_sound !== '0') { beep(); setTimeout(beep, 500); setTimeout(beep, 1000); } };
+  // 🎮 what the till has to know about a room's PlayStation, said once (backend/lounge/consoles.js)
+  const ABOUT = {
+    not_on: n => t(`${n}: the PlayStation didn’t turn on. Turn it on by hand.`, `${n}: البلايستيشن مشتغلش. شغّله بإيدك.`),
+    not_off: n => t(`${n}: the PlayStation didn’t turn off. Turn it off by hand.`, `${n}: البلايستيشن مقفلش. اقفله بإيدك.`),
+    no_clock: n => t(`${n}: the PlayStation was on with no clock. It was turned off.`, `${n}: البلايستيشن كان شغال من غير وقت واتقفل.`),
+    time_up: n => t(`${n}: the PlayStation is off and the clock stopped. Add time or take the payment.`, `${n}: البلايستيشن اتقفل والوقت وقف. زوّد وقت أو حصّل الحساب.`),
+  };
+  function consoleNews(r) {
+    const a = r.console?.alert, s = r.session;
+    if (a && !told.has('ps' + a.id + ':' + a.at)) {
+      told.add('ps' + a.id + ':' + a.at);
+      if (a.kind === 'time_up' && s) told.add(s.id + ':' + s.planned_minutes); // this says it all
+      if (now() - a.at < 60000) { ring(); toast(ABOUT[a.kind](r.name), 'err', 9000); }
+    }
+    if (!r.console || !s || s.status !== 'active' || state.settings.ps_time_up_off === '0' || !(s.planned_minutes > 5)) return;
+    const rest = left(s), key = s.id + ':soon:' + s.planned_minutes;
+    if (rest <= 5 && rest > 0 && !told.has(key)) {
+      told.add(key);
+      if (rest > 4) { ring(); toast(t(`${r.name}: 5 minutes left, then the PlayStation turns off`, `${r.name}: باقي ٥ دقايق والبلايستيشن هيقفل`), '', 9000); }
+    }
+  }
   function tick() {
     if (!state.user) return stopWatch();
     for (const r of data.rooms) {
+      consoleNews(r);
       const s = r.session;
       if (!s) continue;
-      if (isUp(s) && !told.has(s.id + ':' + s.planned_minutes)) {
+      const goingOff = r.console?.on && s.status === 'active' && state.settings.ps_time_up_off !== '0' && left(s) > -1; // it is told when its PlayStation is off
+      if (isUp(s) && !goingOff && !told.has(s.id + ':' + s.planned_minutes)) {
         told.add(s.id + ':' + s.planned_minutes);
         if (left(s) > -10) { // just now — not every room that ran over before this screen was opened
-          if (state.settings.play_sound !== '0') { beep(); setTimeout(beep, 500); setTimeout(beep, 1000); }
+          ring();
           toast(t(`${r.name}: time is up`, `${r.name}: الوقت خلص`), 'err', 8000);
         }
         if (state.view === views.tables) views.tables.draw();
@@ -56,12 +81,13 @@ const loungeUI = (() => {
       for (const el of $$(`[data-bar="${r.id}"]`)) el.style.width = Math.min(100, (price(s).minutes / s.planned_minutes) * 100) + '%';
     }
   }
-  const leftText = s => { const l = left(s); return l === null ? t('Open time', 'وقت مفتوح') : l > 0 ? t(`${short(l)} left`, `باقي ${short(l)}`) : t(`${short(-l)} over`, `زيادة ${short(-l)}`); };
+  const leftText = s => { const l = left(s); return l === null ? t('Open time', 'وقت مفتوح') : l > 0 ? t(`${short(l)} left`, `باقي ${short(l)}`) : ended(s) ? t('Time is up', 'الوقت خلص') : t(`${short(-l)} over`, `زيادة ${short(-l)}`); };
   const byId = id => data.rooms.find(r => r.id === id);
 
   // ---- one card ----
   const status = r => (r.status === 'maintenance' ? 'closed' : r.session ? (isUp(r.session) ? 'up' : r.session.status === 'paused' ? 'paused' : 'playing') : r.open_orders ? 'bill' : 'free');
   const STATUS = { free: ['Free', 'فاضية'], playing: ['Playing', 'شغالة'], paused: ['Paused', 'متوقفة'], up: ['Time is up', 'الوقت خلص'], bill: ['Not paid', 'لم تُدفع'], closed: ['Maintenance', 'صيانة'] };
+  const consoleLine = r => consoleSetup.says(r.console, r.session?.status === 'active');
   function card(r) {
     const st = status(r), s = r.session, p = s && price(s);
     const about = s ? [s.customer_name, s.package_name, loungeUI.discountText(loungeUI.discountOf(s))].filter(Boolean).join(' · ') : '';
@@ -74,6 +100,7 @@ const loungeUI = (() => {
         ${s.code ? `<small class="lg-code">📱 ${t('Room code', 'كود الأوضة')} <b>${s.code}</b></small>` : ''}`
         : r.open_orders ? `<span class="lg-due">${money(r.total)}</span><small>${t(`${r.open_orders} order${r.open_orders > 1 ? 's' : ''}`, `${r.open_orders} طلب`)} · ${tableAge(r.since)}</small>`
           : `<span class="lg-rate">${r.kind ? perHour(r.rate) : `${r.seats} ${tr('seats')}`}</span><small>${r.kind ? kindName(r.kind) : ''}</small>`}
+      ${consoleLine(r) ? `<small class="lg-ps">🎮 ${consoleLine(r)}</small>` : ''}
       ${r.reservation ? `<span class="lg-res">📅 ${time(r.reservation.start_at)} · ${esc(r.reservation.customer_name)}</span>` : ''}</button>`;
   }
 
@@ -114,7 +141,7 @@ const loungeUI = (() => {
     if (r.kind && !r.session && !r.open_orders && able('rooms_clock')) return loungeUI.startModal(r); // session-form.js
     return tableModal(id);
   }
-  return { t, KINDS, icon, kindName, long, short, time, perHour, data, now, price, left, isUp, leftText, watch, card, status, STATUS, visits, guestFields, guestSearch, open, byId };
+  return { t, KINDS, icon, kindName, long, short, time, perHour, data, now, price, left, isUp, ended, leftText, watch, card, status, STATUS, visits, guestFields, guestSearch, open, byId };
 })();
 
 // the Tables screen of the till becomes the floor: the rooms first, then any plain tables

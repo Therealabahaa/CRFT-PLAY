@@ -84,6 +84,8 @@ const DEFAULT_SETTINGS = {
   board_on: process.env.KUR_PLAIN ? '1' : '0', // '1' = 🔔 a separate buffet screen: whoever makes the drinks sees them there and marks them ready (Settings → Sales)
   play_round_to: '1', play_min_minutes: '0', play_grace_minutes: '0', // 🎮 the playtime: rounded up to this much money, the least time charged, the first free minutes (backend/lounge/rooms.js)
   play_sound: '1',     // a sound at the till when a room's time is up
+  ps_control: '0',     // '1' = 🎮 the PlayStations go on and off with the rooms' clocks (backend/lounge/consoles.js); needs them online, so it is off until the owner asks for it
+  ps_time_up_off: '1', // and go off by themselves when the agreed time is over
   online_booking: '1', // customers may ask for a room on crft.live/m/<name> (with the online menu on)
   work_display: 'hours',
   barcode_sales: '0',
@@ -1080,7 +1082,11 @@ const { cancelOrder } = require('./backend/orders/cancellation')({
 lounge = require('./backend/lounge/rooms')({
   db, tx, route, addCol, broadcast, getSettings, roundMoney, OPEN_TABLE, OWED,
   recalc, nextOrderNumber, enforceDiscountCap, needAbility, can, requireOwnShift, customerForSale, orderFull,
-  removeTable, sameTableName, waNotify, discountGiven, arMoney, waWhen, planAllows, qrDataUri, guestBase: () => phone.guestBase(),
+  removeTable, sameTableName, waNotify, discountGiven, arMoney, waWhen, planAllows, qrDataUri, guestBase: () => phone.guestBase(), consoles: () => consoles,
+});
+const consoles = require('./backend/lounge/consoles')({
+  db, tx, route, broadcast, getSettings, lounge: () => lounge, logError, waNotify, waWhen, needAbility,
+  ...(process.env.KUR_PS_TEST ? JSON.parse(process.env.KUR_PS_TEST) : {}), // the tests' own PlayStations, on this PC only
 });
 bookings = require('./backend/lounge/bookings')({
   db, tx, route, broadcast, getSettings, planAllows, waNotify, waWhen, guestBase: () => phone.guestBase(), publicMenu: () => phone.publicMenu(),
@@ -1121,7 +1127,7 @@ global.kurBackupNow = () => { try { makeBackup(); } catch { /* already logged */
 // when the app is really quitting: fold the write-ahead log back into play.db and close it, so play.db on its own holds everything
 // (someone copying just that one file to another PC gets the latest sales too)
 global.kurCloseDb = () => {
-  remoteLink.stopPolling();
+  remoteLink.stopPolling(); consoles.stop();
   try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); db.close(); } catch (e) { logError('closing the database', e); }
 };
 const broughtOver = require('./backend/lounge/old-play')({ db, tx, DATA_DIR, logError, roundMoney, q4, KINDS: lounge.KINDS }); // the first start on a PC that had crft Play 1
